@@ -1,0 +1,72 @@
+name: Reassemble APK and attach to Release
+
+# Usage:
+#   Split a large APK into pieces and commit them under apk-parts/, e.g.
+#     split -b 50m app-v1.0.0.apk apk-parts/app-v1.0.0.apk.part
+#   producing app-v1.0.0.apk.partaa, .partab, ... (or .part001, .part002, ...).
+#   Pushing to main reassembles the pieces in name order, verifies the APK
+#   (zip integrity + sha256), then uploads it to the Release whose tag
+#   matches the version in the file name (created if missing).
+#   With no pieces present the run succeeds and does nothing.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apk-parts/**"
+      - ".github/workflows/reassemble-apk-release.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: reassemble-apk-release
+  cancel-in-progress: false
+
+jobs:
+  reassemble:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Reassemble split APK parts and upload to Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          parts=(apk-parts/*.part*)
+          if [ ${#parts[@]} -eq 0 ]; then
+            echo "::notice::No split parts under apk-parts/; nothing to reassemble."
+            exit 0
+          fi
+          mkdir -p dist
+          declare -A bases=()
+          for part in "${parts[@]}"; do
+            bases["${part%.part*}"]=1
+          done
+          for base in "${!bases[@]}"; do
+            name="$(basename "$base")"
+            out="dist/$name"
+            echo "Reassembling $name from:"
+            printf '  %s\n' "$base".part*
+            cat "$base".part* > "$out"
+            ls -lh "$out"
+            python3 -m zipfile -t "$out"
+            (cd dist && sha256sum "$name" > "$name.sha256")
+            version="$(printf '%s' "$name" | grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)"
+            if [ -z "$version" ]; then
+              version="$(gh release list --limit 1 --json tagName --jq '.[0].tagName // empty')"
+            fi
+            if [ -z "$version" ]; then
+              echo "::error::No version in file name and no existing Release to attach to."
+              exit 1
+            fi
+            if ! gh release view "$version" >/dev/null 2>&1; then
+              gh release create "$version" --title "$version" --notes "Release $version. APK reassembled from split parts by GitHub Actions."
+            fi
+            gh release upload "$version" "$out" "$out.sha256" --clobber
+            echo "Uploaded $name to Release $version"
+          done
