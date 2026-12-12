@@ -1,0 +1,42 @@
+# NEXORA 中国版 v4.9.0 分片上传工作流（父代理挂到 GitHub 用）
+# 状态：part-000..017 已全部上传（链接 2026-12-14T21:02-21:04Z 过期，过期前挂载）。
+name: upload-v4-9-0-asset
+on:
+  push:
+    paths: ['.github/workflows/upload-v4-9-0.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download parts and reassemble
+        run: |
+          curl -fL --retry 3 -o part-000 "https://muse.ai/files/1401272276400654/1149542194662341/2zq6s2zfs4sd1dypg2cwgp8z/cn490-part-000"
+          curl -fL --retry 3 -o part-001 "https://muse.ai/files/1401272276400654/1450678363448408/xiw59e5vc3sfrkbb0zjg89c2/cn490-part-001"
+          curl -fL --retry 3 -o part-002 "https://muse.ai/files/1401272276400654/2597027954112222/7p4jun6f2it1iz2fldj99qin/cn490-part-002"
+          curl -fL --retry 3 -o part-003 "https://muse.ai/files/1401272276400654/1849981832722546/ijqv2qxvp967s2v9x7kt8dfd/cn490-part-003"
+          curl -fL --retry 3 -o part-004 "https://muse.ai/files/1401272276400654/1201046569019760/emncyxqybarn6jaduy9csi4c/cn490-part-004"
+          curl -fL --retry 3 -o part-005 "https://muse.ai/files/1401272276400654/1986316089442648/5qhzxwhn6nm47mn0id85lb2j/cn490-part-005"
+          curl -fL --retry 3 -o part-006 "https://muse.ai/files/1401272276400654/2254381742625764/foj3zx7dz2sbanz9anfgw7ek/cn490-part-006"
+          curl -fL --retry 3 -o part-007 "https://muse.ai/files/1401272276400654/1700647671758719/zqekms80z879s8h4qdjgp3cy/cn490-part-007"
+          curl -fL --retry 3 -o part-008 "https://muse.ai/files/1401272276400654/1825193125404824/3o0igjyj9jfa7qorhxdfyx52/cn490-part-008"
+          curl -fL --retry 3 -o part-009 "https://muse.ai/files/1401272276400654/2296111257992941/cisce4zndzmle3m9b2kei5yw/cn490-part-009"
+          curl -fL --retry 3 -o part-010 "https://muse.ai/files/1401272276400654/2249419562622096/a95f2p6bz2y4wst3c6kv1mci/cn490-part-010"
+          curl -fL --retry 3 -o part-011 "https://muse.ai/files/1401272276400654/1542939857897254/jzukhajms8ia69iecae0xhuz/cn490-part-011"
+          curl -fL --retry 3 -o part-012 "https://muse.ai/files/1401272276400654/1108211452245320/ami1svj1ay7iqw1wy99bf6h6/cn490-part-012"
+          curl -fL --retry 3 -o part-013 "https://muse.ai/files/1401272276400654/1179707017803415/81qe4gmx8xa0488xud8wjulo/cn490-part-013"
+          curl -fL --retry 3 -o part-014 "https://muse.ai/files/1401272276400654/1149273484603145/20l462moccyybywlmcfe92qt/cn490-part-014"
+          curl -fL --retry 3 -o part-015 "https://muse.ai/files/1401272276400654/1529603059062988/dw7vjxl9bpcrkalh2ol6nwc3/cn490-part-015"
+          curl -fL --retry 3 -o part-016 "https://muse.ai/files/1401272276400654/1947454552907273/poz2pgam6ndcf53f0s0u8fdi/cn490-part-016"
+          curl -fL --retry 3 -o part-017 "https://muse.ai/files/1401272276400654/1063744070069484/1orv41hbjtctwc09nojzh9gq/cn490-part-017"
+          cat part-* > nexora-china-app-v4.9.0.apk
+          echo "d60bf6e672685f44b930da4d0583969e85909686d873205aeb7a59f116045461  nexora-china-app-v4.9.0.apk" | sha256sum -c -
+          ls -lh nexora-china-app-v4.9.0.apk
+      - name: Upload to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view v4.9.0 --repo ${{ github.repository }} >/dev/null 2>&1 || gh release create v4.9.0 --repo ${{ github.repository }} --title "NEXORA 奈索拉中国版 v4.9.0 标准版" --notes "更新公告发布者王铃友。主页大改：他人主页深色封面加白底圆角片加三列作品网格，打开时顶部频道栏和底部导航消失，举报拉黑分享收进更多菜单；自己主页去杂，作品两列瓷砖。各页面去掉应用图标图片，开屏去掉跳过二字；修真机选图选视频进不了相册。不显示用户IP，心收藏星点赞健康分不变，四条内容线不变（哔哩哔哩/快手/虎牙斗鱼/小红书，公开链接加来源标注，点开跳原平台）。APK约355MB，versionCode 13，包名不变可覆盖升级。debug签名，未真机实测。云数据库未部署。"
+          gh release upload v4.9.0 nexora-china-app-v4.9.0.apk --clobber --repo ${{ github.repository }}
