@@ -1,0 +1,40 @@
+name: upload-v4-5-0-asset
+on:
+  push:
+    paths: ['.github/workflows/upload-v4-5-0.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download parts and reassemble
+        run: |
+          curl -fL --retry 3 -o part-000 "https://muse.ai/files/1401272276400654/1126457460394292/8d121j3qdt1mvn6q3vzq59b8/cn450-part-000"
+          curl -fL --retry 3 -o part-001 "https://muse.ai/files/1401272276400654/1484617746331132/8wed9r8o6ax3bt2nb7o9qi3p/cn450-part-001"
+          curl -fL --retry 3 -o part-002 "https://muse.ai/files/1401272276400654/2628592357553320/usqs243zampbal9udr5dj87i/cn450-part-002"
+          curl -fL --retry 3 -o part-003 "https://muse.ai/files/1401272276400654/1171573285348910/8js96j00kpr7kym2j3ffy8wy/cn450-part-003"
+          curl -fL --retry 3 -o part-004 "https://muse.ai/files/1401272276400654/1480302914311939/q2s1rc5oy74in84ee19xa04w/cn450-part-004"
+          curl -fL --retry 3 -o part-005 "https://muse.ai/files/1401272276400654/1911391726878832/08905v6sbn80rbmuqy13ttx2/cn450-part-005"
+          curl -fL --retry 3 -o part-006 "https://muse.ai/files/1401272276400654/1884687539353305/5s7kvnq9bwem8kdyve28gkhk/cn450-part-006"
+          curl -fL --retry 3 -o part-007 "https://muse.ai/files/1401272276400654/4769812413250831/ybrbpxvyq5s4j16jkapd1a46/cn450-part-007"
+          curl -fL --retry 3 -o part-008 "https://muse.ai/files/1401272276400654/1714330516896175/umyfkoemxhtviwgx9ivarqb2/cn450-part-008"
+          curl -fL --retry 3 -o part-009 "https://muse.ai/files/1401272276400654/1173941401683059/pzncb0ztcy0lj0y05driskx4/cn450-part-009"
+          curl -fL --retry 3 -o part-010 "https://muse.ai/files/1401272276400654/1729615245456428/a53nai3gh1pdkdjsht4myfz9/cn450-part-010"
+          curl -fL --retry 3 -o part-011 "https://muse.ai/files/1401272276400654/1187453960446702/4orpi3111fo9645sjdtlcsma/cn450-part-011"
+          curl -fL --retry 3 -o part-012 "https://muse.ai/files/1401272276400654/1626076579541357/njqnlbr8j529h1hn21zwux67/cn450-part-012"
+          curl -fL --retry 3 -o part-013 "https://muse.ai/files/1401272276400654/1441363374826763/spmn5f2f8n97jswnazsds11q/cn450-part-013"
+          curl -fL --retry 3 -o part-014 "https://muse.ai/files/1401272276400654/1743396860680403/jxueoahkocn7u4tkstgjggl9/cn450-part-014"
+          curl -fL --retry 3 -o part-015 "https://muse.ai/files/1401272276400654/1692656472403526/wq811nq10an870nb13bs71eo/cn450-part-015"
+          curl -fL --retry 3 -o part-016 "https://muse.ai/files/1401272276400654/1814660566264166/z62jtm49teg2k1mx3o0xlkbr/cn450-part-016"
+          curl -fL --retry 3 -o part-017 "https://muse.ai/files/1401272276400654/1540691844909913/3u8f9jgm82e56t5gpztdlvgc/cn450-part-017"
+          cat part-* > nexora-china-app-v4.5.0.apk
+          echo "352c0a0b2941e79fde50ffae89027f779ed9659386d235485563b0f0d3e47670  nexora-china-app-v4.5.0.apk" | sha256sum -c -
+          ls -lh nexora-china-app-v4.5.0.apk
+      - name: Upload to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view v4.5.0 --repo ${{ github.repository }} >/dev/null 2>&1 || gh release create v4.5.0 --repo ${{ github.repository }} --title "NEXORA 奈索拉中国版 v4.5.0 标准版" --notes "更新公告发布者王铃友。评论换圆润气泡图标，星星点赞小心心收藏，不显示用户IP，主页标注账号健康分，违规扣分与账号重置禁止关注。APK约355MB，包名不变可覆盖升级。debug签名，未真机实测。云数据库未部署。"
+          gh release upload v4.5.0 nexora-china-app-v4.5.0.apk --clobber --repo ${{ github.repository }}
