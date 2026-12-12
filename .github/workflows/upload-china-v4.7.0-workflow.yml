@@ -1,0 +1,40 @@
+name: upload-v4-7-0-asset
+on:
+  push:
+    paths: ['.github/workflows/upload-v4-7-0.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download parts and reassemble
+        run: |
+          curl -fL --retry 3 -o part-000 "https://muse.ai/files/1401272276400654/4281321915338638/oo4fphskk8v7jk0ca8fye333/cn470-part-000"
+          curl -fL --retry 3 -o part-001 "https://muse.ai/files/1401272276400654/1883412586330096/k2v6rszl3cnfwjb6fd6v5ic8/cn470-part-001"
+          curl -fL --retry 3 -o part-002 "https://muse.ai/files/1401272276400654/1947414383363425/maqc0q9pyr3ruxn12vs2uzkm/cn470-part-002"
+          curl -fL --retry 3 -o part-003 "https://muse.ai/files/1401272276400654/1476627717977431/bykn6fh9658eohqv1qo44hqj/cn470-part-003"
+          curl -fL --retry 3 -o part-004 "https://muse.ai/files/1401272276400654/2274734623385545/jagx7eym9q8x006axlyvhpdb/cn470-part-004"
+          curl -fL --retry 3 -o part-005 "https://muse.ai/files/1401272276400654/1082573068200428/rveejo3xkye85g130vwa5p8k/cn470-part-005"
+          curl -fL --retry 3 -o part-006 "https://muse.ai/files/1401272276400654/2334205693981971/qbdobe030hpvwk04fa7h68b6/cn470-part-006"
+          curl -fL --retry 3 -o part-007 "https://muse.ai/files/1401272276400654/1161248146674681/xz4in4owgatyo755r3huhtjw/cn470-part-007"
+          curl -fL --retry 3 -o part-008 "https://muse.ai/files/1401272276400654/2072921016744916/aiwxhv4gc5ydydilp75x4zow/cn470-part-008"
+          curl -fL --retry 3 -o part-009 "https://muse.ai/files/1401272276400654/1768311228051909/dvi5mapwgxgnh6invvjsgwwp/cn470-part-009"
+          curl -fL --retry 3 -o part-010 "https://muse.ai/files/1401272276400654/1518104496905555/0y90b4p5pv25jw7k4tcfyoti/cn470-part-010"
+          curl -fL --retry 3 -o part-011 "https://muse.ai/files/1401272276400654/1164630189312735/hxxz610pxg4kqfbholsn7f99/cn470-part-011"
+          curl -fL --retry 3 -o part-012 "https://muse.ai/files/1401272276400654/2408125113290501/5my8dnbov6564i47jj6um4nt/cn470-part-012"
+          curl -fL --retry 3 -o part-013 "https://muse.ai/files/1401272276400654/1151160860977801/nrd8f2ve69dtpqg04dt3fey0/cn470-part-013"
+          curl -fL --retry 3 -o part-014 "https://muse.ai/files/1401272276400654/1165146899439984/djzs626h7ykalnyr20o5oam0/cn470-part-014"
+          curl -fL --retry 3 -o part-015 "https://muse.ai/files/1401272276400654/29342055212130596/miqnfkoskj7k9nt3bekkn8tg/cn470-part-015"
+          curl -fL --retry 3 -o part-016 "https://muse.ai/files/1401272276400654/1587152753221889/mmnbwuq5me8izk19ghipw07d/cn470-part-016"
+          curl -fL --retry 3 -o part-017 "https://muse.ai/files/1401272276400654/987934594127286/ujmo1j3s0739qmmk6r2smhtj/cn470-part-017"
+          cat part-* > nexora-china-app-v4.7.0.apk
+          echo "8fdf0245a70eefe6344f7bd203db098e5fecac561a3e156f447d0aa31374a576  nexora-china-app-v4.7.0.apk" | sha256sum -c -
+          ls -lh nexora-china-app-v4.7.0.apk
+      - name: Upload to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view v4.7.0 --repo ${{ github.repository }} >/dev/null 2>&1 || gh release create v4.7.0 --repo ${{ github.repository }} --title "NEXORA 奈索拉中国版 v4.7.0 标准版" --notes "更新公告发布者王铃友。长视频接入哔哩哔哩，图文短视频短日常接入快手，直播接入虎牙斗鱼，同城按定位判断城市接入小红书，四条线混排进推荐。全部公开链接加来源标注，点开跳原平台。APK约355MB，包名不变可覆盖升级。debug签名，未真机实测。云数据库未部署。"
+          gh release upload v4.7.0 nexora-china-app-v4.7.0.apk --clobber --repo ${{ github.repository }}
