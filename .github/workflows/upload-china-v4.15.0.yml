@@ -1,0 +1,41 @@
+name: upload-china-v4.15.0
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/upload-china-v4.15.0.yml'
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download parts and assemble
+        run: |
+          curl -fL --retry 3 -o cn415-part-000 'https://muse.ai/files/1401272276400654/1523797242980257/a7369m09eewcobq4zwrsepvl/cn415-part-000'
+          curl -fL --retry 3 -o cn415-part-001 'https://muse.ai/files/1401272276400654/1561055169197103/ecachp92cxsvxza8zcx479sw/cn415-part-001'
+          curl -fL --retry 3 -o cn415-part-002 'https://muse.ai/files/1401272276400654/1957940258912625/8ezz1a8yjhu376nkcdwy7yj5/cn415-part-002'
+          curl -fL --retry 3 -o cn415-part-003 'https://muse.ai/files/1401272276400654/1570066201597162/8up6cepmoqvmwbvddivciffc/cn415-part-003'
+          curl -fL --retry 3 -o cn415-part-004 'https://muse.ai/files/1401272276400654/1806378577139611/q9r4apsojnsetz2iem8dxjr5/cn415-part-004'
+          curl -fL --retry 3 -o cn415-part-005 'https://muse.ai/files/1401272276400654/1700873518233227/yrlsg78a9cwta2534xv4b06y/cn415-part-005'
+          curl -fL --retry 3 -o cn415-part-006 'https://muse.ai/files/1401272276400654/1479234537755443/xufqt37oxxm7oit598xiqek8/cn415-part-006'
+          curl -fL --retry 3 -o cn415-part-007 'https://muse.ai/files/1401272276400654/1794940002221729/zkcof19fmlu5upgeehi3yx9m/cn415-part-007'
+          curl -fL --retry 3 -o cn415-part-008 'https://muse.ai/files/1401272276400654/1196187886396023/zgq380ghy2nt13554cb3emav/cn415-part-008'
+          curl -fL --retry 3 -o cn415-part-009 'https://muse.ai/files/1401272276400654/2285414152036845/j558vp0v92z1rzmv6t8q0bgk/cn415-part-009'
+          curl -fL --retry 3 -o cn415-part-010 'https://muse.ai/files/1401272276400654/1711511097024018/wvloz2qy3oj4fkmf6oypz837/cn415-part-010'
+          curl -fL --retry 3 -o cn415-part-011 'https://muse.ai/files/1401272276400654/1633709365168106/2cotjyzk339n7xuu77ylwb4h/cn415-part-011'
+          curl -fL --retry 3 -o cn415-part-012 'https://muse.ai/files/1401272276400654/1215411468100517/avffh0vxg6mrxth0rrq6ph1h/cn415-part-012'
+          curl -fL --retry 3 -o cn415-part-013 'https://muse.ai/files/1401272276400654/4659012721043650/i7msz9dbhedrvfzn9fvjp7to/cn415-part-013'
+          curl -fL --retry 3 -o cn415-part-014 'https://muse.ai/files/1401272276400654/1805839720715028/nyzu2xe8tjswszu43iunp48b/cn415-part-014'
+          curl -fL --retry 3 -o cn415-part-015 'https://muse.ai/files/1401272276400654/3821384151370835/9tmcek4640oskpm16md3ual1/cn415-part-015'
+          curl -fL --retry 3 -o cn415-part-016 'https://muse.ai/files/1401272276400654/2270692190511186/q4zo0vs8pbad3thdsl3mf5l7/cn415-part-016'
+          curl -fL --retry 3 -o cn415-part-017 'https://muse.ai/files/1401272276400654/4446553382261455/1gobs8npdmb1matk8m4d7q6r/cn415-part-017'
+          cat cn415-part-000 cn415-part-001 cn415-part-002 cn415-part-003 cn415-part-004 cn415-part-005 cn415-part-006 cn415-part-007 cn415-part-008 cn415-part-009 cn415-part-010 cn415-part-011 cn415-part-012 cn415-part-013 cn415-part-014 cn415-part-015 cn415-part-016 cn415-part-017 > nexora-china-app-v4.15.0.apk
+          echo '8ddbae3051b27fcd99e9eca47489aa86c79a9848a9d306a278b120934e1195a5  nexora-china-app-v4.15.0.apk' | sha256sum -c -
+          ls -lh nexora-china-app-v4.15.0.apk
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view v4.15.0 --repo ${{ github.repository }} >/dev/null 2>&1 || gh release create v4.15.0 --repo ${{ github.repository }} --title 'Nexora China v4.15.0' --notes 'Nexora China v4.15.0 early-access APK. Debug-signed sideload build.'
+          gh release upload v4.15.0 nexora-china-app-v4.15.0.apk --repo ${{ github.repository }} --clobber
