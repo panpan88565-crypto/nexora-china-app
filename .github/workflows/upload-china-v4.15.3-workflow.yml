@@ -1,0 +1,44 @@
+name: upload-v4.15.3
+on:
+  push:
+    paths: ['.github/workflows/upload-v4.15.3.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download parts and reassemble
+        run: |
+          curl -fL --retry 3 -o part-000 "https://muse.ai/files/1401272276400654/1452544660196645/1depc41lz9icgkevx7uk1kal/part-000"
+          curl -fL --retry 3 -o part-001 "https://muse.ai/files/1401272276400654/1165758625811876/qrddo3pl4q4hgecyueeik3bc/part-001"
+          curl -fL --retry 3 -o part-002 "https://muse.ai/files/1401272276400654/1712337766907331/br524zkyevdwwg8mvx09q5mc/part-002"
+          curl -fL --retry 3 -o part-003 "https://muse.ai/files/1401272276400654/1920507189123904/sqwkjh5o4flujvhjg7ixna57/part-003"
+          curl -fL --retry 3 -o part-004 "https://muse.ai/files/1401272276400654/2448770542595125/g499ln6wvvi1hwita29yea6t/part-004"
+          curl -fL --retry 3 -o part-005 "https://muse.ai/files/1401272276400654/1531047462170577/r67q41i8chk6j60cbs87rv9q/part-005"
+          curl -fL --retry 3 -o part-006 "https://muse.ai/files/1401272276400654/1854759139051269/vjye9esz5frcaanhxkfc2ns6/part-006"
+          curl -fL --retry 3 -o part-007 "https://muse.ai/files/1401272276400654/1157436317075521/ao07whx97eslvtny4w6uexy2/part-007"
+          curl -fL --retry 3 -o part-008 "https://muse.ai/files/1401272276400654/3893766760781681/pj55nvfn905ykul77vir1mep/part-008"
+          curl -fL --retry 3 -o part-009 "https://muse.ai/files/1401272276400654/1973291447388972/mlhjm57gvzd7qgj9751ap9qh/part-009"
+          curl -fL --retry 3 -o part-010 "https://muse.ai/files/1401272276400654/2048959592453630/68kznk4eu5vvhlskjqa1bz4a/part-010"
+          curl -fL --retry 3 -o part-011 "https://muse.ai/files/1401272276400654/1746264073774276/0keijlroqvs0azpvxcnn10ye/part-011"
+          curl -fL --retry 3 -o part-012 "https://muse.ai/files/1401272276400654/1835335541065818/zu5z9p5w0munn00sektaccbm/part-012"
+          curl -fL --retry 3 -o part-013 "https://muse.ai/files/1401272276400654/1558741622977312/b00x09wla3mlrz9jzb4xawnd/part-013"
+          curl -fL --retry 3 -o part-014 "https://muse.ai/files/1401272276400654/1893125625207404/c1lgvi31a89kzgumqp2bxzsb/part-014"
+          curl -fL --retry 3 -o part-015 "https://muse.ai/files/1401272276400654/1761688955587652/90czvvhss5plw1u9l2fg2t5t/part-015"
+          curl -fL --retry 3 -o part-016 "https://muse.ai/files/1401272276400654/1842808813426897/lyfktekcsc3bul3y7tas1kob/part-016"
+          curl -fL --retry 3 -o part-017 "https://muse.ai/files/1401272276400654/1662926221330130/bddgyettjld7k13u2uxrnml2/part-017"
+          curl -fL --retry 3 -o part-018 "https://muse.ai/files/1401272276400654/2064773674186410/4fjo1gnaknod1a7w1ea7osj0/part-018"
+          curl -fL --retry 3 -o part-019 "https://muse.ai/files/1401272276400654/2029433401087041/8yrmh7tgw86v60llfer9mcju/part-019"
+          curl -fL --retry 3 -o part-020 "https://muse.ai/files/1401272276400654/2497273717469108/fb438qcrlnjhi9oahu5l2d1e/part-020"
+          curl -fL --retry 3 -o part-021 "https://muse.ai/files/1401272276400654/1712442067280254/1aolu8j8ywqyhl02b7ltz7t1/part-021"
+          cat part-* > nexora-china-app-v4.15.3.apk
+          echo "d6dd82b4f3c16caa6178faa16933c399a288d4ace57440035c895549b56be4c9  nexora-china-app-v4.15.3.apk" | sha256sum -c -
+          ls -lh nexora-china-app-v4.15.3.apk
+      - name: Upload to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view v4.15.3 --repo ${{ github.repository }} >/dev/null 2>&1 || gh release create v4.15.3 --repo ${{ github.repository }} --title "奈索拉中国版 v4.15.3" --notes "更新公告发布者：王铃友。经验板块空白、评论15-20分钟30%回复盖楼、顶部频道按截图、V标对齐、右栏间距、点赞蓝块去掉、邮箱有效性检测、相关搜索仅高赞高流量、详情页、布局松开、验证可取消、协议可点读。debug签名，未真机测试，云数据库未部署本机模式。"
+          gh release upload v4.15.3 nexora-china-app-v4.15.3.apk --clobber --repo ${{ github.repository }}
