@@ -1,0 +1,41 @@
+name: upload-v4-14-0-asset
+on:
+  push:
+    paths: ['.github/workflows/upload-v4-14-0.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download parts and reassemble
+        # Part URLs expire 2026-12-15T02:23:18+00:00 .. 2026-12-15T02:27:36+00:00 (UTC).
+        run: |
+          curl -fL --retry 3 -o part-000 "https://muse.ai/files/1401272276400654/1334531618806940/gtdk9p44w8h6hghj00paed68/cn414-part-000"
+          curl -fL --retry 3 -o part-001 "https://muse.ai/files/1401272276400654/2634855540329150/en5e989x03r2ngqgauv30e4x/cn414-part-001"
+          curl -fL --retry 3 -o part-002 "https://muse.ai/files/1401272276400654/1118752497833979/q4tb84adedtl67r3jdj0dzly/cn414-part-002"
+          curl -fL --retry 3 -o part-003 "https://muse.ai/files/1401272276400654/1551786370125107/2nlm1hxyuuib4shjcc275u3x/cn414-part-003"
+          curl -fL --retry 3 -o part-004 "https://muse.ai/files/1401272276400654/4241645646132975/lmw9685n8ds5obvzxm5id67w/cn414-part-004"
+          curl -fL --retry 3 -o part-005 "https://muse.ai/files/1401272276400654/2356730718593207/yfj12a6714q6vl8yuxdslv99/cn414-part-005"
+          curl -fL --retry 3 -o part-006 "https://muse.ai/files/1401272276400654/4804386503039774/onoppwumbvp7w52xx8mxq7nk/cn414-part-006"
+          curl -fL --retry 3 -o part-007 "https://muse.ai/files/1401272276400654/1605953758242300/m3n1cesebhvep5fmu0f01iyi/cn414-part-007"
+          curl -fL --retry 3 -o part-008 "https://muse.ai/files/1401272276400654/1163423069921802/hibpo4y6c7o4ifkvosuotyup/cn414-part-008"
+          curl -fL --retry 3 -o part-009 "https://muse.ai/files/1401272276400654/1177506898165043/brzpv8jbwjilr6occrtr2vtw/cn414-part-009"
+          curl -fL --retry 3 -o part-010 "https://muse.ai/files/1401272276400654/1679460773639401/w3rxjoluctrbq7r84o5e5hrp/cn414-part-010"
+          curl -fL --retry 3 -o part-011 "https://muse.ai/files/1401272276400654/29701503889534886/jpslffyxnw3xn5v6am7blvm1/cn414-part-011"
+          curl -fL --retry 3 -o part-012 "https://muse.ai/files/1401272276400654/1571969084311316/klfl5558ed2472rnsalvqgo4/cn414-part-012"
+          curl -fL --retry 3 -o part-013 "https://muse.ai/files/1401272276400654/3111587882525550/nmi3ut4e5jmmycqt2b0at3qx/cn414-part-013"
+          curl -fL --retry 3 -o part-014 "https://muse.ai/files/1401272276400654/2197018704542829/garlr5vobavj7bu94wm9bsr0/cn414-part-014"
+          curl -fL --retry 3 -o part-015 "https://muse.ai/files/1401272276400654/1879232549773706/7bcwahxgfqlienw0qr4egmmd/cn414-part-015"
+          curl -fL --retry 3 -o part-016 "https://muse.ai/files/1401272276400654/2383109105822775/exp3j7cgizmhzsm0t5u7f79v/cn414-part-016"
+          curl -fL --retry 3 -o part-017 "https://muse.ai/files/1401272276400654/1183501104313156/fhshh9plhod7djsmwv16c4qy/cn414-part-017"
+          cat part-* > nexora-china-app-v4.14.0.apk
+          echo "b22df979b54d0f010b58ec2c29c7ec9bf87bd7f6d61fd479e10554aa9f7746c7  nexora-china-app-v4.14.0.apk" | sha256sum -c -
+          ls -lh nexora-china-app-v4.14.0.apk
+      - name: Upload to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view v4.14.0 --repo ${{ github.repository }} >/dev/null 2>&1 || gh release create v4.14.0 --repo ${{ github.repository }} --title "奈索拉中国版 v4.14.0 标准版" --notes "更新公告发布者：王铃友。本版新增 emoji 系统（iPhone 风格系统 emoji+颜文字，私信/评论表情面板、分类搜索最近使用）、圣诞节默认表情包、我的表情（自制/添加/收藏表情包）、Apple Music 歌单推荐（应用内预览标注来源）、心=喜欢星=收藏、互动栏饱满化（实心大图标，唱片不挡底部 emoji）、朋友页限时日常、外部内容应用内播放标注来源。APK 约355MB，versionCode 18，同包名可覆盖升级。debug 签名，未真机测试；云数据库未部署，无服务器时本机模式。"
+          gh release upload v4.14.0 nexora-china-app-v4.14.0.apk --clobber --repo ${{ github.repository }}
