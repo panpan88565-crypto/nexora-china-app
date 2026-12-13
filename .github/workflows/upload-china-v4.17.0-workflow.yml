@@ -1,0 +1,34 @@
+name: upload-v4.17.0
+on:
+  push:
+    paths: ['.github/workflows/upload-v4.17.0.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download parts and reassemble
+        run: |
+          curl -fL --retry 3 -o part-000 "https://muse.ai/files/1401272276400654/1167068439262340/965b0h0pf5lphvmym4l4cf6j/part-000"
+          curl -fL --retry 3 -o part-001 "https://muse.ai/files/1401272276400654/2435847766947686/mcf30xl71y7hgbii195l19ut/part-001"
+          curl -fL --retry 3 -o part-002 "https://muse.ai/files/1401272276400654/2967167373662356/21eke2bl1gi2vnh6ef31ykj4/part-002"
+          curl -fL --retry 3 -o part-003 "https://muse.ai/files/1401272276400654/2348512712361747/w95tijn2ujdqhnzlr3d1ryts/part-003"
+          curl -fL --retry 3 -o part-004 "https://muse.ai/files/1401272276400654/1205248055293183/pzq3384r8co7riqrfgsje7kl/part-004"
+          curl -fL --retry 3 -o part-005 "https://muse.ai/files/1401272276400654/1959645835416738/awtg40j1bcg5jnpwnk81xd9c/part-005"
+          curl -fL --retry 3 -o part-006 "https://muse.ai/files/1401272276400654/1470719944621555/vhlgckrlfmr76mo6zq6sf8uj/part-006"
+          curl -fL --retry 3 -o part-007 "https://muse.ai/files/1401272276400654/1926447298735253/1h53c6qddlz18wtgt2vgqwbw/part-007"
+          curl -fL --retry 3 -o part-008 "https://muse.ai/files/1401272276400654/1014844587871851/j25fpiglu1e1blab7y6x2iyv/part-008"
+          curl -fL --retry 3 -o part-009 "https://muse.ai/files/1401272276400654/2088742575161799/oqnj2lssiysj4xwe7vockx19/part-009"
+          curl -fL --retry 3 -o part-010 "https://muse.ai/files/1401272276400654/1121259254227598/dug4csbcvbxna136ck57hkdl/part-010"
+          curl -fL --retry 3 -o part-011 "https://muse.ai/files/1401272276400654/1888858972124732/w25txwan88vdar0slkrjmuww/part-011"
+          cat part-* > nexora-china-app-v4.17.0.apk
+          echo "da17eff3d048d17494eb9c8f038ad644cd567c9f9d1e6bdf3ded448b44ee114a  nexora-china-app-v4.17.0.apk" | sha256sum -c -
+          ls -lh nexora-china-app-v4.17.0.apk
+      - name: Upload to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view v4.17.0 --repo ${{ github.repository }} >/dev/null 2>&1 || gh release create v4.17.0 --repo ${{ github.repository }} --title "奈索拉中国版 v4.17.0" --notes "更新公告发布者：王铃友。本次版本更新最大亮点：修复显示bug，修复已知问题，视频扩容入库201条、轮播199条（违规禁止发），720P压缩，点赞率约90%，解决卡顿，启动15秒内，更新可取消。非强制更新。debug签名，云数据库未部署本机模式，安卓7+。"
+          gh release upload v4.17.0 nexora-china-app-v4.17.0.apk --clobber --repo ${{ github.repository }}
