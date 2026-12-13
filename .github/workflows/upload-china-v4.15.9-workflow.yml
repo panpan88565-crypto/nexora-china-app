@@ -1,0 +1,38 @@
+name: upload-v4.15.9
+on:
+  push:
+    paths: ['.github/workflows/upload-v4.15.9.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download parts and reassemble
+        run: |
+          curl -fL --retry 3 -o part-000 "https://muse.ai/files/1401272276400654/1491098026325987/ya86jqmwom2mn0qs7wqvaghu/part-000"
+          curl -fL --retry 3 -o part-001 "https://muse.ai/files/1401272276400654/1495471321919190/m27x36yco3hhqg2h4lp0c4vx/part-001"
+          curl -fL --retry 3 -o part-002 "https://muse.ai/files/1401272276400654/1200899465712700/pje8ktajxrucuox0dcdz1ms6/part-002"
+          curl -fL --retry 3 -o part-003 "https://muse.ai/files/1401272276400654/30054375180813484/7s8i296zfrubyilpx2cmahy1/part-003"
+          curl -fL --retry 3 -o part-004 "https://muse.ai/files/1401272276400654/3908015752679447/m5lqgd484nnp1hhkwzogknlb/part-004"
+          curl -fL --retry 3 -o part-005 "https://muse.ai/files/1401272276400654/1465467675721246/4mr4pd4wmmdmqyo726ezhatg/part-005"
+          curl -fL --retry 3 -o part-006 "https://muse.ai/files/1401272276400654/3096975543996277/7hmld4n0l0a3xob2jn3jjbwf/part-006"
+          curl -fL --retry 3 -o part-007 "https://muse.ai/files/1401272276400654/41937781089153879/w4py4iqxg1oimlgdqgl7zmcs/part-007"
+          curl -fL --retry 3 -o part-008 "https://muse.ai/files/1401272276400654/2267654140515553/04qhing4k1jqrknmfwn6k47n/part-008"
+          curl -fL --retry 3 -o part-009 "https://muse.ai/files/1401272276400654/1424290372846104/csrwnxinxxsrb289h55b13kl/part-009"
+          curl -fL --retry 3 -o part-010 "https://muse.ai/files/1401272276400654/1160450573510367/3fg28jav3wa0sn21h1gq5dhz/part-010"
+          curl -fL --retry 3 -o part-011 "https://muse.ai/files/1401272276400654/2335606597233733/u9jrzjtmtp2ks6w8ys1j38im/part-011"
+          curl -fL --retry 3 -o part-012 "https://muse.ai/files/1401272276400654/3093626214317363/7r8miv3bvy9xz0cwbf6e4pc8/part-012"
+          curl -fL --retry 3 -o part-013 "https://muse.ai/files/1401272276400654/923308460803665/0d8s34hpxmb8z0vj8vt89pl6/part-013"
+          curl -fL --retry 3 -o part-014 "https://muse.ai/files/1401272276400654/2265326211027027/5dv12x428cwxk90mu1xh4t5n/part-014"
+          curl -fL --retry 3 -o part-015 "https://muse.ai/files/1401272276400654/1160947063340347/hhxce5milkgl9spisqaw4g61/part-015"
+          cat part-* > nexora-china-app-v4.15.9.apk
+          echo "1b070fc00e3f8b871e14c0184ac2fb060ecea7e98f0eb75a95754fbf492ba747  nexora-china-app-v4.15.9.apk" | sha256sum -c -
+          ls -lh nexora-china-app-v4.15.9.apk
+      - name: Upload to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view v4.15.9 --repo ${{ github.repository }} >/dev/null 2>&1 || gh release create v4.15.9 --repo ${{ github.repository }} --title "奈索拉中国版 v4.15.9" --notes "更新公告发布者：王铃友。本次版本更新最大亮点：修复显示bug，修复已知问题，新增9条轮播视频并随机优先推荐。非强制更新。debug签名，云数据库未部署本机模式，安卓7+。"
+          gh release upload v4.15.9 nexora-china-app-v4.15.9.apk --clobber --repo ${{ github.repository }}
