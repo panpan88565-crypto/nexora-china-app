@@ -1,0 +1,24 @@
+name: upload-media-299-308
+on:
+  push:
+    paths: ['.github/workflows/upload-media-299-308.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Assemble and verify 299-308 pack
+        run: |
+          cat media-parts-299-308/part-* > media-299-308.tar
+          echo "d5525ed1f000a3168ada0f77bba6d3a5f486fc97a33a6a9e2847d1a3c05c30ad  media-299-308.tar" | sha256sum -c -
+          mkdir media && tar -xf media-299-308.tar -C media && ls -lh media/
+          python3 -c "import json;m=json.load(open('media/rotation-manifest.json'));assert m['count']==308 and len(m['items'])==308;print('manifest 308 ok')"
+      - name: Upload to media-v1 release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload media-v1 media/internal-299.mp4 media/internal-300.mp4 media/internal-301.mp4 media/internal-302.mp4 media/internal-303.mp4 media/internal-304.mp4 media/internal-305.mp4 media/internal-306.mp4 media/internal-307.mp4 media/internal-308.mp4 media/rotation-manifest.json --clobber --repo ${{ github.repository }}
+          gh release view media-v1 --repo ${{ github.repository }} --json assets --jq '.assets[] | select(.name|test("internal-30[0-8]|internal-299|rotation-manifest")) | "\(.name) \(.size) \(.state)"'
