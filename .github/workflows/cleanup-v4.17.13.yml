@@ -1,0 +1,19 @@
+name: cleanup-v4.17.13
+on:
+  push:
+    paths:
+      - ".github/workflows/cleanup-v4.17.13.yml"
+permissions:
+  contents: write
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Clean up temp
+        run: |
+          git rm -r --ignore-unmatch release-parts-v4.17.13
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Clean up temp v4.17.13"
+          git push
