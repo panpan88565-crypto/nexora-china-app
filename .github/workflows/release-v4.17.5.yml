@@ -1,0 +1,25 @@
+name: release-v4.17.5
+on:
+  push:
+    paths: [".github/workflows/release-v4.17.5.yml", "release-parts-v4.17.5/**"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Assemble APK and verify hash
+        run: |
+          cat release-parts-v4.17.5/part-* > nexora-china-app-v4.17.5.apk
+          echo "e2c3b9d5fbecca83af36875a131669d4cce227ab9910ad640ffa81f5e7f05ee0  nexora-china-app-v4.17.5.apk" | sha256sum -c -
+          ls -l nexora-china-app-v4.17.5.apk
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v4.17.5 nexora-china-app-v4.17.5.apk \
+            --title "奈索拉中国版 v4.17.5" \
+            --notes "发布者：王铃友。远程视频仓轮播（新视频入库无需发版、原比例原画质、双击首页/推荐刷新）、显示修复（用户名单行、顶栏、加号居中、弹幕分轨滚出、弹幕开关随文案定位）、板块全屏填满、种子/评论头像覆盖、卡顿优化。更新非强制，可取消继续刷视频。覆盖安装即可（与 v4.17.4 同一正式开发者证书），账号和作品都在。SHA256: e2c3b9d5fbecca83af36875a131669d4cce227ab9910ad640ffa81f5e7f05ee0，大小 436766639 字节。" \
+            || gh release upload v4.17.5 nexora-china-app-v4.17.5.apk --clobber
