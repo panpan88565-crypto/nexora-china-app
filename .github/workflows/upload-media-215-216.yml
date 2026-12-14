@@ -1,0 +1,24 @@
+name: upload-media-215-216
+on:
+  push:
+    paths: ['.github/workflows/upload-media-215-216.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Assemble and verify 215-216 pack
+        run: |
+          cat media-parts-215-216/part-* > media-215-216.tar
+          echo "2b2310b5effeb0237660cbe53d6e13c64ab48cec91a697a5163a1c41bfc36fa9  media-215-216.tar" | sha256sum -c -
+          mkdir media && tar -xf media-215-216.tar -C media && ls -lh media/
+          python3 -c "import json;m=json.load(open('media/rotation-manifest.json'));assert m['count']==216 and len(m['items'])==216;print('manifest 216 ok')"
+      - name: Upload to media-v1 release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload media-v1 media/internal-215.mp4 media/internal-216.mp4 media/rotation-manifest.json --clobber --repo ${{ github.repository }}
+          gh release view media-v1 --repo ${{ github.repository }} --json assets --jq '.assets[] | select(.name|test("internal-21[56]|rotation-manifest")) | "\(.name) \(.size) \(.state)"'
