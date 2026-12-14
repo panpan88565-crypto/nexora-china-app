@@ -3,9 +3,9 @@
   "resourceVersion": "4.17.15",
   "shellVersion": 45,
   "minShellVersion": 36,
-  "notes": "奈索拉 v4.17.15：最后一次版本升级，之后只走应急维护不再升版：登录/注册/找回/帮助页不再串出首页频道栏；朋友页只显示已关注账号的限时日常，没关注是干净空状态，右栏收紧一屏看全、分享纸飞机摆正居中；新增紧急维护公告远程开关，维护结束自动消失。推荐流播放修复：镜像优先竞速、首帧看门狗快速切换、下一条预加载，不再灰屏大播放键无法播放；切后台默认暂停画面与音频，回前台恢复。更新非强制，可取消，覆盖安装不用卸载，账号作品都在。",
+  "notes": "奈索拉 v4.17.15：最后一次版本升级，之后只走应急维护不再升版：登录/注册/找回/帮助页不再串出首页频道栏；朋友页只显示已关注账号的限时日常，没关注是干净空状态，右栏收紧一屏看全、分享纸飞机摆正居中；新增紧急维护公告远程开关，维护结束自动消失。推荐流播放修复：镜像优先竞速、下一条预加载、切后台停声停画。弹幕贴题：按主题词库走，好评占绝大部分，词库可远程更新。更新非强制，可取消，覆盖安装不用卸载，账号作品都在。",
   "apkUrl": "https://github.com/panpan88565-crypto/nexora-china-app/releases/download/v4.17.15/nexora-china-app-v4.17.15.apk",
-  "generatedAt": "2026-12-14T14:22:55.543Z",
+  "generatedAt": "2026-12-14T15:23:13.098Z",
   "files": [
     {
       "path": "index.html",
@@ -51,8 +51,8 @@
     },
     {
       "path": "social.js",
-      "hash": "d5af905044b049ec84da0fc86052fde915bbb60021c7b28c684419978b2430eb",
-      "size": 336132,
+      "hash": "a914f20f008232682026969860d8407da2805417ce4cc8661d2a97bf67bdecc4",
+      "size": 351423,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/social.js"
     },
     {
@@ -171,8 +171,8 @@
     },
     {
       "path": "remote-rotation.js",
-      "hash": "ecba247d6d74f3855d01575b74e278d019f4e919c07595b8d05186a40e2d4ed0",
-      "size": 11494,
+      "hash": "a8fba4a01aa44647222af4c2ee423040a7d32bfa20befe007dd50b0439605869",
+      "size": 11463,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/remote-rotation.js"
     },
     {
@@ -243,21 +243,27 @@
     },
     {
       "path": "v41714.js",
-      "hash": "045a5d0d9fccbadb1dce43d56cbd1bdd6d774147a71c784798d1bdc2f13f0bb7",
-      "size": 21537,
+      "hash": "bd587c1edf5b1cad2f197e88cf28ce1b901680f556f8816d40a53456082d8f1a",
+      "size": 27490,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/v41714.js"
     },
     {
       "path": "v41714.css",
-      "hash": "2d3615daabef41043294039aba86cc8882b50d4b96a0abef64109995a190f077",
-      "size": 18112,
+      "hash": "e883f2ac6b93e2dea5504df9f70f0ff3b17ca79ed45544b7db0057c38dca4022",
+      "size": 19197,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/v41714.css"
     },
     {
       "path": "maintenance.json",
-      "hash": "c23d7cbb031a311b0d7e0cc329fc97d0df2dd538242084e0e82bcd1dfc8670e6",
+      "hash": "18e2fac4bdf6d25357b3abbc8db4dbbf8e7b0363bb427b28b5238cf020f305a4",
       "size": 309,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maintenance.json"
+    },
+    {
+      "path": "lexicon.json",
+      "hash": "11d92b360bc377271ae961682b9304b4681f7b7a7c7bcdf401f0ea168eb43c50",
+      "size": 4243,
+      "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/lexicon.json"
     }
   ]
 }
