@@ -1,0 +1,522 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>奈索拉 NEXORA · 中国版</title>
+<meta name="description" content="奈索拉中国版4.16.0：新表情面板（半透明/原创大黄脸/带字小贴/圣诞限时包）+专属开场动画+消息页清爽+官方开发日常第一条+强制更新检查，官方AI助理有应必答。">
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#000000">
+<link rel="icon" href="assets/icon-192.png">
+<link rel="apple-touch-icon" href="assets/icon-180.png">
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="ui-screenshot.css">
+<link rel="stylesheet" href="v411.css">
+<link rel="stylesheet" href="v413.css">
+<link rel="stylesheet" href="v414.css">
+<link rel="stylesheet" href="v415.css">
+<link rel="stylesheet" href="v416.css">
+<link rel="stylesheet" href="safekb.css">
+<link rel="stylesheet" href="v4176.css">
+<link rel="stylesheet" href="v4179.css">
+<link rel="stylesheet" href="v41710.css">
+<link rel="stylesheet" href="v41711.css">
+<link rel="stylesheet" href="v41712.css">
+<link rel="stylesheet" href="v41714.css">
+<style>html{background:#000}</style>
+</head>
+<body style="background:#000">
+<div id="nexoraSplash" role="img" aria-label="奈索拉" style="position:fixed;inset:0;z-index:9999;background:#000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:28px;opacity:1;transition:opacity .4s ease"><img src="assets/icon-512.png" alt="" style="width:min(42vw,180px);height:min(42vw,180px);border-radius:36px;display:block"><div style="color:#fff;font-size:44px;font-weight:800;letter-spacing:.22em;text-indent:.22em">奈索拉</div><div class="nx-splash-ver" style="position:absolute;left:0;right:0;bottom:calc(env(safe-area-inset-bottom) + 34px);text-align:center;color:rgba(255,255,255,.62);font-size:13px;letter-spacing:.08em">v4.17.15 · 资源 r20261215</div></div>
+<header hidden>
+  <div class="row wrap" id="userBar"><span class="muted small">Loading…</span></div>
+  <nav class="tabs" id="tabs">
+    <button type="button" data-tab="feed" class="active">首页</button>
+    <button type="button" data-tab="groups">朋友</button>
+    <button type="button" data-tab="chat">消息<span id="msgBadge" class="msgbadge" hidden></span></button>
+    <button type="button" data-tab="explore">发现</button>
+    <button type="button" data-tab="me">我</button>
+  </nav>
+</header>
+
+<!-- Region gate: china edition 中国版分区 -->
+<div id="regionGate" class="gate" hidden>
+  <div class="gate-box card">
+    <div class="nx-wordmark">奈索拉<span>NEXORA</span></div>
+    <h2 id="regionTitle">正在核验地区…</h2>
+    <p class="muted small" id="regionNote">奈索拉中国版会反复核验：IP地区、设备时区、电话卡（SIM）所在地区、（授权后）设备位置。</p>
+    <div id="regionBlocked" hidden>
+      <p>🇨🇳 这是<b>中国版</b>。你的当前信号更像中国大陆以外地区，中国版暂不支持当前地区，误判可申诉。</p>
+      <p class="muted small">在中国大陆境内但被误判？请验证设备位置、确认电话卡地区，或输入管理员发放的<b>通行码</b> / 提交申诉人工审核。</p>
+      <div class="row wrap"><button type="button" id="regionLocate">📍 验证设备位置</button></div>
+      <form id="passForm" class="row"><input id="passCode" placeholder="通行码" style="flex:1"><button type="submit">使用通行码</button></form>
+      <form id="appealForm">
+        <input id="appealEmail" type="email" placeholder="你的邮箱（同一邮箱两版通用）">
+        <textarea id="appealText" rows="2" maxlength="300" placeholder="申诉说明：如人在成都，IP被误判…"></textarea>
+        <button type="submit">提交申诉（人工审核）</button><p id="appealMsg" class="small muted"></p>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- Auth gate：白底登录页（邮箱优先，未注册邮箱验证通过后自动注册；4.11 谷歌式选图+滑动人机验证，无邀请码） -->
+<div id="authGate" class="gate nx-login" hidden>
+  <div class="nx-login-top">
+    <button type="button" id="authClose" class="nx-login-x" aria-label="关闭">✕</button>
+    <button type="button" id="authHelp" class="nx-login-help">帮助</button>
+  </div>
+  <div class="nx-login-main">
+    <h1 id="authTitle" class="nx-login-title">登录发现更多精彩</h1>
+    <p id="authSubtitle" class="nx-login-sub">未注册的邮箱验证通过后将自动注册</p>
+    <form id="authForm" class="nx-login-form">
+      <input id="authName" class="nx-login-input" placeholder="昵称（注册时填）" maxlength="24" autocomplete="nickname" style="display:none">
+      <input id="authInvite" class="nx-login-input" placeholder="邀请码（选填，邀请就送积分100）" maxlength="32" autocomplete="off">
+      <input id="authEmail" class="nx-login-input" type="email" placeholder="请输入邮箱" required autocomplete="email">
+      <input id="authPassword" class="nx-login-input" type="password" placeholder="请输入密码（8位以上）" autocomplete="current-password" style="display:none">
+      <input id="authCode" class="nx-login-input" placeholder="邮箱找回码" maxlength="6" inputmode="numeric" style="display:none">
+      <div class="nx-login-captcha" id="authCaptchaRow">
+        <div class="nx-cap-head"><span id="captchaQ">人机验证加载中…</span>
+        <button type="button" id="captchaRefresh">换一题</button></div>
+        <div id="captchaBox"></div>
+      </div>
+      <input id="authHoneypot" name="website" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px" aria-hidden="true">
+      <label class="nx-login-sim" id="authSimRow" style="display:none">电话卡（SIM）所在地区
+        <select id="authSim">
+          <option value="">自动检测 / 未选择</option>
+          <option value="CN">中国大陆 +86</option>
+          <option value="HK">中国香港 +852</option>
+          <option value="MO">中国澳门 +853</option>
+          <option value="TW">中国台湾 +886</option>
+          <option value="OTHER">其他国家/地区</option>
+        </select></label>
+      <button type="button" id="authPwToggle" class="nx-login-link">⇄ 密码登录</button>
+      <button type="submit" id="authSubmit" class="nx-login-primary">验证并登录</button>
+      <label class="nx-login-agree"><input type="checkbox" id="authAgree">
+        <span>已阅读并同意 <a href="#" id="agreeLink">用户协议</a> 和 <a href="#" id="privacyLink">隐私政策</a>，未同意不能进行邮箱验证与注册/登录。密码哈希存储，绝不存明文。</span></label>
+      <p id="authMsg" class="nx-login-msg"></p>
+      <div class="nx-login-tabs">
+        <button type="button" id="tabLogin">登录</button><span>·</span>
+        <button type="button" id="tabRegister">注册</button><span>·</span>
+        <button type="button" id="tabForgot">找回密码</button>
+      </div>
+    </form>
+  </div>
+  <div class="nx-login-bottom">
+    <button type="button" id="authRecover" class="nx-login-entry">
+      <span class="nx-login-circle"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="8" r="3.4" fill="currentColor"/><path fill="currentColor" d="M3.5 19.5c.8-3.2 3.4-4.8 6.5-4.8 1.2 0 2.3.2 3.3.7-.5.6-.8 1.3-.9 2.1-.7-.3-1.5-.4-2.4-.4-2.2 0-4 1-4.6 2.4H3.5z"/><path fill="currentColor" d="M17.8 13.2a4.6 4.6 0 1 1-1.4 4.6l1.5 1.5a6.2 6.2 0 1 0 1.6-6.1h-3.4v1.6h1.7z"/></svg></span>
+      <span>找回账号</span></button>
+    <button type="button" id="authOther" class="nx-login-entry">
+      <span class="nx-login-circle nx-login-dots">···</span>
+      <span>其他方式登录</span></button>
+  </div>
+  <div id="authOtherSheet" class="nx-login-sheetwrap" hidden>
+    <div class="nx-login-sheet" role="dialog" aria-label="其他方式登录">
+      <div class="nx-login-sheet-title">其他方式登录</div>
+      <button type="button" class="nx-login-provider" data-provider="qq"><span class="nx-prov-ic nx-prov-qq">Q</span>QQ邮箱</button>
+      <button type="button" class="nx-login-provider" data-provider="163"><span class="nx-prov-ic nx-prov-163">163</span>163邮箱</button>
+      <button type="button" class="nx-login-provider" id="authQrLogin"><span class="nx-prov-ic">▦</span>二维码扫码登录</button>
+      <p class="nx-login-sheet-note">QQ邮箱 / 163邮箱用邮箱直接登录，偏好会记在你的账号上。扫码登录：已登录设备在设置里出二维码，新设备扫码后等待确认。</p>
+      <button type="button" id="authOtherClose" class="nx-login-sheet-cancel">取消</button>
+    </div>
+  </div>
+  <div id="authHelpSheet" class="nx-login-sheetwrap" hidden>
+    <div class="nx-login-sheet" role="dialog" aria-label="帮助">
+      <div class="nx-login-sheet-title">帮助</div>
+      <p class="nx-login-helptext">用邮箱登录：输入邮箱，点「验证并登录」，再填密码即可；未注册的邮箱验证通过后将自动注册。已有账号也可以点「密码登录」直接输密码。忘记密码点下方「找回账号」获取邮箱找回码。登录后可在消息里私信官方AI助理，有应必答。</p>
+      <button type="button" class="nx-login-provider" id="authHelpAgree">《奈索拉用户服务协议》</button>
+      <button type="button" class="nx-login-provider" id="authHelpPrivacy">《隐私政策》</button>
+      <button type="button" id="authHelpClose" class="nx-login-sheet-cancel">关闭</button>
+    </div>
+  </div>
+</div>
+
+<!-- 用户协议（主流短视频式使用规则，中国版自有文本） -->
+<div id="agreeModal" class="gate" hidden>
+  <div class="gate-box card agree-box">
+    <h2 id="agreeTitle">《奈索拉用户服务协议》</h2>
+    <div id="agreeBody" class="agree-body small"></div>
+    <div class="row wrap"><button type="button" id="agreeOk">我已阅读并同意</button>
+      <button type="button" id="agreeClose" class="danger">关闭</button></div>
+  </div>
+</div>
+
+<main>
+<div class="tabpage" id="page-feed">
+  <div class="channels" id="homeChannels" hidden>
+    <button type="button" data-channel="recommend" class="active">✨ 推荐</button>
+    <button type="button" data-channel="following">👀 关注</button>
+    <button type="button" data-channel="video">🎬 视频</button>
+    <button type="button" data-channel="local">📍 同城</button>
+  </div>
+  <section id="videoSection">
+    <div id="videoFeed" class="videofeed"><p class="muted">视频加载中…</p></div>
+  </section>
+  <section class="card" id="topicCard" hidden>
+    <div class="row wrap"><button type="button" id="topicBack">← 返回</button><h2 id="topicTitle">话题</h2></div>
+    <div id="topicBox"><p class="muted">Loading…</p></div>
+  </section>
+  <section class="card" id="feedCard" hidden><div class="row wrap"><h2 id="feedTitle">🏠 推荐</h2><span class="spacer"></span>
+    <button type="button" id="feedRefresh">↻</button></div>
+    <div class="row wrap" id="feedSort">
+      <button type="button" data-sort="recommend" class="active">✨ 推荐</button>
+      <button type="button" data-sort="latest">🕐 最新</button>
+      <button type="button" data-sort="hot">🔥 热门</button>
+    </div>
+    <div id="feed"><p class="muted">Loading…</p></div>
+  </section>
+  <section class="card" id="hotCard" hidden><div class="row wrap"><h2>🔥 热搜</h2><span class="muted small">每小时整点快照</span><span class="spacer"></span>
+    <button type="button" id="hotRefresh">↻</button></div>
+    <div class="chips" id="hotCategories"></div>
+    <div id="hotList"><p class="muted">Loading…</p></div></section>
+</div>
+
+<div class="tabpage" id="page-chat" hidden>
+  <section class="card nx-msgcard">
+    <div class="nx-msg-head">
+      <button type="button" class="nx-msg-tool" data-msg-action="menu" aria-label="菜单">☰</button>
+      <button type="button" class="nx-msg-tool" data-msg-action="dress" aria-label="装扮">👕</button>
+      <span class="nx-msg-title">消息</span>
+      <button type="button" class="nx-msg-tool" data-msg-action="search" aria-label="搜索">⌕</button>
+      <button type="button" class="nx-msg-tool nx-msg-plus" data-msg-action="newgroup" aria-label="新建群聊">⊕</button>
+    </div>
+    <button type="button" class="nx-msg-banner" id="msgNotifyBanner">
+      <span>ⓘ 当前无法接收朋友的消息提醒</span><span class="nx-msg-banner-link">打开提醒 ›</span>
+    </button>
+    <div class="nx-msg-shortcuts">
+      <button type="button" data-msg-shortcut="fans"><span class="nx-sc nx-sc-blue">👥</span>粉丝</button>
+      <button type="button" data-msg-shortcut="likes"><span class="nx-sc nx-sc-gold">★</span>赞与其他</button>
+      <button type="button" data-msg-shortcut="comments"><span class="nx-sc nx-sc-cyan"><svg class="nx-comment-icon nx-sc-comment" viewBox="0 0 48 48" aria-hidden="true"><path fill="currentColor" d="M24 4c11 0 20 7.6 20 17 0 9.4-9 17-20 17-2.4 0-4.7-.4-6.8-1.1L8 42c-.9.5-2-.2-1.9-1.3l.7-6.2C4.9 31.4 4 26.4 4 21 4 11.6 13 4 24 4z"/><circle cx="15" cy="21" r="3.1" fill="#12b5e5"/><circle cx="24" cy="21" r="3.1" fill="#12b5e5"/><circle cx="33" cy="21" r="3.1" fill="#12b5e5"/></svg></span>评论弹幕</button>
+      <button type="button" data-msg-shortcut="group"><span class="nx-sc nx-sc-green">✓</span>群通知</button>
+      <button type="button" data-msg-shortcut="daily"><span class="nx-sc nx-sc-daily">奈</span>限时日常</button>
+    </div>
+    <div id="msgPane-dm">
+      <div id="msgConvList"><p class="muted small" style="padding:12px 16px">会话加载中…</p></div>
+    </div>
+    <div id="nxChatPage" class="chatgrid" hidden>
+      <span id="chatTitle" hidden></span>
+      <div id="nxChatMenu" class="nx-chat-menu" hidden>
+        <button type="button" id="chatBlockBtn">🚫 拉黑</button>
+        <button type="button" id="chatReportBtn">🚩 举报骚扰</button>
+      </div>
+      <div id="chatBox" class="chatbox"></div>
+      <form id="chatForm" class="row"><input id="chatInput" placeholder="发消息…" maxlength="500" style="flex:1">
+        <button type="submit">发送</button></form>
+    </div>
+    <div id="msgPane-fans" hidden>
+      <div class="nx-msg-panehead"><button type="button" class="nx-msg-back" data-msg-back="dm">‹ 返回消息</button><b>粉丝</b><span></span></div>
+      <div id="fansNotifyList"></div>
+    </div>
+    <div id="msgPane-likes" hidden>
+      <div class="nx-msg-panehead"><button type="button" class="nx-msg-back" data-msg-back="dm">‹ 返回消息</button><b>赞与其他</b><span></span></div>
+      <div id="likesNotifyList"></div>
+    </div>
+    <div id="msgPane-comments" hidden>
+      <div class="nx-msg-panehead"><button type="button" class="nx-msg-back" data-msg-back="dm">‹ 返回消息</button><b>评论弹幕</b><span></span></div>
+      <div id="commentsNotifyList"></div>
+    </div>
+    <div id="msgPane-groupnotify" hidden>
+      <div class="nx-msg-panehead"><button type="button" class="nx-msg-back" data-msg-back="dm">‹ 返回消息</button><b>群通知</b><span></span></div>
+      <div id="groupNotifyList"></div>
+    </div>
+    <div id="msgPane-group" hidden>
+      <div class="nx-msg-panehead"><button type="button" class="nx-msg-back" data-msg-back="dm">‹ 返回私信</button><b>群聊</b><span></span></div>
+      <form id="groupChatForm" class="row wrap">
+        <input id="groupChatName" placeholder="新群聊名称" maxlength="30" required>
+        <span class="muted small">勾选成员：</span><span id="groupChatMembers" class="row wrap"></span>
+        <button type="submit">创建群聊</button>
+      </form>
+      <div class="chatgrid">
+        <div><h3>我的群聊</h3><div id="groupChatList"></div></div>
+        <div><h3 id="groupChatTitle">选择群聊</h3>
+          <div id="groupChatBox" class="chatbox"><p class="muted small">群消息在这里。</p></div>
+          <form id="groupChatSendForm" class="row"><input id="groupChatInput" placeholder="发群消息…" maxlength="500" style="flex:1">
+            <button type="submit">发送</button></form>
+        </div>
+      </div>
+    </div>
+    <div id="msgPane-notify" hidden>
+      <div class="nx-msg-panehead"><button type="button" class="nx-msg-back" data-msg-back="dm">‹ 返回私信</button><b>互动通知</b><button type="button" class="nx-msg-switch" data-msg-switch="system">系统通知 ›</button></div>
+      <div class="row wrap"><span class="muted small">点赞/评论/转发/收藏/关注/社区与群聊邀请</span>
+        <span class="spacer"></span><button type="button" id="notifyReadAll">全部已读</button></div>
+      <div id="notifyList"></div>
+    </div>
+    <div id="msgPane-system" hidden>
+      <div class="nx-msg-panehead"><button type="button" class="nx-msg-back" data-msg-back="dm">‹ 返回私信</button><b>系统通知</b><button type="button" class="nx-msg-switch" data-msg-switch="notify">‹ 互动通知</button></div>
+      <div id="systemList"></div></div>
+  </section>
+</div>
+
+<div class="tabpage" id="page-groups" hidden>
+  <section class="card"><h2>👥 社区</h2><div id="groupList"></div>
+    <form id="groupForm" class="row wrap">
+      <input id="groupName" placeholder="新社区名称" maxlength="30" required>
+      <input id="groupDesc" placeholder="一句话介绍" maxlength="120"><input id="groupCategory" placeholder="兴趣分类，如：旅行" maxlength="20" style="max-width:150px">
+      <button type="submit">创建社区</button>
+    </form>
+  </section>
+</div>
+
+<div class="tabpage" id="page-explore" hidden>
+  <section class="card nx-searchcard" id="nxSearchHome">
+    <div class="nx-searchbar-row">
+      <button type="button" class="nx-back" data-search-action="back" aria-label="返回">‹</button>
+      <form id="siteSearchForm" class="nx-searchbar">
+        <input id="siteSearchInput" type="search" placeholder="搜用户 / 动态 / 视频 / 话题 / 社区" autocomplete="off">
+        <button type="button" class="nx-cam" data-search-action="camera" aria-label="拍照搜索">◎</button>
+        <button type="submit" class="nx-search-go">搜索</button>
+      </form>
+    </div>
+    <div id="searchHistoryBox"></div>
+    <div id="searchHotWords"></div>
+    <div class="nx-search-webrow">
+      <span id="geoNote" class="muted small"></span><span class="spacer"></span>
+      <button type="button" id="webSearchBtn" class="nx-websearch">🌐 用百度搜</button>
+      <button type="button" id="engineToggle" class="nx-websearch">搜索引擎：自动</button>
+    </div>
+    <form id="webSearchForm" hidden><input id="webSearchInput" type="search"></form>
+    <div class="nx-guess-tabs" id="guessTabs">
+      <button type="button" data-guesstab="guess" class="active">猜你想看</button>
+      <button type="button" data-guesstab="hot">奈索拉热榜</button>
+      <button type="button" data-guesstab="city">同城榜</button>
+      <button type="button" data-guesstab="live">直播榜</button>
+      <button type="button" data-guesstab="groupbuy">团购榜</button>
+    </div>
+    <div id="guessBox"><p class="muted small" style="padding:10px 2px">加载中…</p></div>
+  </section>
+  <section class="card nx-warindex" id="nxWarIndex">
+    <h2>🌍 战争/和平指数</h2>
+    <div id="warIndexList"><p class="muted small">加载中…</p></div>
+  </section>
+  <section class="card nx-searchcard" id="nxSearchResultsWrap" hidden>
+    <div class="nx-searchbar-row">
+      <button type="button" class="nx-back" data-search-action="back-results" aria-label="返回">‹</button>
+      <form id="siteSearchForm2" class="nx-searchbar">
+        <input id="siteSearchInput2" type="search" placeholder="搜索" autocomplete="off">
+        <button type="button" class="nx-clear" data-search-action="clear" aria-label="清空">✕</button>
+        <button type="submit" class="nx-search-go">搜索</button>
+      </form>
+    </div>
+    <div class="nx-result-tabs" id="searchTypes">
+      <button type="button" data-stype="all" class="active">综合</button>
+      <button type="button" data-stype="videos">视频</button>
+      <button type="button" data-stype="users">用户</button>
+      <button type="button" data-stype="goods">商品</button>
+      <button type="button" data-stype="live">直播</button>
+      <button type="button" data-stype="music">音乐</button>
+      <span class="spacer"></span>
+      <button type="button" data-search-action="filter" aria-label="筛选">⛃</button>
+    </div>
+    <div class="nx-result-chips" id="searchSortChips">
+      <button type="button" data-ssort="all" class="active">综合</button>
+      <button type="button" data-ssort="latest">最新</button>
+      <button type="button" data-ssort="likes">最多点赞</button>
+      <button type="button" data-ssort="comments">最多评论</button>
+      <button type="button" data-ssort="collects">最多收藏</button>
+    </div>
+    <div id="siteSearchResults"><p class="muted small">输入关键词后分类展示结果。</p></div>
+    <button type="button" id="aiAskBtn" class="nx-ai-ask">✦AI 继续追问</button>
+  </section>
+  <section class="card"><h2>🎨 兴趣社区</h2><div id="interestGroups"></div></section>
+  <section class="card"><h2>🔥 热搜（每小时更新）</h2>
+    <div class="chips" id="hotCategories2"></div><div id="trending"></div></section>
+  <section class="card"><h2>🧭 旅游推荐</h2><div id="travelList"></div>
+    <p class="muted small">仅供参考，出行前请查官方通知与实时天气。</p></section>
+  <section class="card"><h2>🛡️ 安全指数（战争/犯罪）</h2>
+    <form id="safetyForm" class="row"><input id="safetyInput" type="search" placeholder="国家/地区">
+      <button type="submit">查询</button></form>
+    <div id="safetyList"></div>
+    <p class="muted small">公开资料整理的信息性指数，0最安全、100最危险；非实时，不构成法律定性。</p>
+  </section>
+  <section class="card clock-card">
+    <div class="clock-main"><canvas id="analog" width="150" height="150"></canvas>
+      <div><div id="digital" class="digital">--:--:--</div>
+      <div id="dateLine" class="muted">—</div><div id="tzLine" class="muted small">—</div></div></div>
+    <div id="worldClocks" class="world"></div>
+  </section>
+  <section class="card">
+    <div class="row wrap"><h2>🌦️ 天气（辅助）</h2><span id="updatedAt" class="muted small"></span><span class="spacer"></span>
+      <button id="refreshBtn" type="button">↻</button><button id="locateBtn" type="button">📍 用我的位置</button></div>
+    <form id="searchForm" class="row"><input id="searchInput" type="search" placeholder="城市：成都 / 北京 / 香港">
+      <button type="submit">Search</button></form>
+    <div id="searchResults" class="results"></div><div id="quickCities" class="chips"></div>
+    <div id="weatherBox"><p class="muted">Loading weather…</p></div>
+    <h3>未来24小时</h3><div id="hourly" class="hourly"></div>
+    <h3>未来7天</h3><div id="daily" class="daily"></div>
+    <p class="muted small">Open-Meteo实时API，每15分钟自动刷新。</p>
+  </section>
+  <section class="card"><h2>📋 今日简报</h2><div id="brief"><p class="muted">按实时天气生成。</p></div></section>
+</div>
+
+<div class="tabpage" id="page-me" hidden>
+  <section class="card" id="profileCard"><div id="profileHeader"></div>
+      <form id="profileForm" class="nx-edit-list" hidden>
+        <label class="nx-edit-row"><span>昵称</span><input id="pfName" placeholder="昵称" maxlength="24"></label>
+        <label class="nx-edit-row"><span>奈索拉号</span><input id="pfUsername" placeholder="自定义ID（5-16位数字与英文）" maxlength="16"></label>
+        <label class="nx-edit-row"><span>简介</span><input id="pfBio" placeholder="简介" maxlength="160"></label>
+        <label class="nx-edit-row"><span>头像</span><input id="pfAvatar" placeholder="头像图片URL"></label>
+        <label class="nx-edit-row"><span>本地头像</span><input id="pfAvatarFile" type="file" accept="image/*"></label>
+        <label class="nx-edit-row"><span>背景封面</span><input id="pfCover" placeholder="背景封面图片URL"></label>
+        <label class="nx-edit-row"><span>本地封面</span><input id="pfCoverFile" type="file" accept="image/*"></label>
+        <label class="nx-edit-row nx-edit-switch"><span>公开我的收藏</span><input type="checkbox" id="pfShowCollects" checked></label>
+        <label class="nx-edit-row nx-edit-switch"><span>允许陌生人私信</span><input type="checkbox" id="pfAllowDm" checked></label>
+        <label class="nx-edit-row nx-edit-switch"><span>公开粉丝列表</span><input type="checkbox" id="pfShowFollowers" checked></label>
+        <label class="nx-edit-row nx-edit-switch"><span>公开关注列表</span><input type="checkbox" id="pfShowFollowing" checked></label>
+        <label class="nx-edit-row nx-edit-switch"><span>私密账号（需密码+验证码验证）</span><input type="checkbox" id="pfPrivateAccount"></label>
+        <div class="nx-edit-row"><span>实名认证</span><button type="button" id="realNameBtn">去认证</button></div>
+        <div class="nx-edit-row"><span>自拍验证</span><span id="selfieVerifyState" class="muted small"></span><button type="button" id="selfieVerifyBtn">开始验证</button></div>
+        <p class="muted small">自拍验证在本机完成：照片不上传、不保存、不做人脸识别，只记录验证时间。</p>
+        <p class="muted small">实名入口预留：服务器上线后将强制实名配合监管；当前未实名，不假装已实名。</p>
+        <button type="submit" class="nx-edit-save">保存资料</button>
+        <p id="profileMsg" class="small muted"></p>
+      </form>
+    <div class="row wrap" id="profileTabs">
+      <button type="button" data-ptab="works" class="active">作品</button>
+      <button type="button" data-ptab="daily">日常</button>
+      <button type="button" data-ptab="music">音乐</button>
+      <button type="button" data-ptab="collects">收藏</button>
+      <button type="button" data-ptab="likes">喜欢</button>
+      <button type="button" data-ptab="comments">评论 🔒</button>
+    </div>
+    <div id="profileList"></div>
+  </section>
+  <div id="nxSettingsPage" hidden>
+  <div class="nx-settings-head"><button type="button" id="nxSettingsBack">‹</button><b>设置</b><span></span></div>
+  <p class="nx-settings-group">账号与安全</p>
+  <section class="card"><h2>👤 账号</h2><div id="meBox"></div>
+    <div class="row wrap">
+      <button type="button" id="checkinBtn">每日签到 +10</button>
+      <button type="button" id="redeem7">300积分 → 7天会员</button>
+      <button type="button" id="redeem30">1000积分 → 30天会员</button>
+      <button type="button" id="logoutBtn" class="danger">退出登录</button>
+    </div>
+    <p class="muted small">积分换会员：注册送50，优质发帖+10，被赞/被分享/被关注得积分，举报属实+10，签到连满7天+30；300积分换7天、1000换30天会员。</p>
+  </section>
+  <p class="nx-settings-group">积分会员 · 健康分与奖惩 · 认证</p>
+  <section class="card"><h2>✅ 认证</h2>
+    <p class="small"><span class="badge red">V</span> 红V = 官方账号 ·
+    <span class="badge yellow">V</span> 黄V = 职业认证 ·
+    <span class="badge blue">V</span> 蓝V = 企业认证</p>
+    <form id="verifyForm" class="row wrap">
+      <select id="verifyType"><option value="red">🔴 红V · 官方/管理员</option><option value="yellow">🟡 黄V · 职业认证</option>
+        <option value="blue">🔵 蓝V · 企业认证</option></select>
+      <input id="verifyLabel" placeholder="身份，如：摄影师 / XX公司" maxlength="40" required>
+      <input id="verifyReason" placeholder="申请理由 / 职业 / 企业信息" maxlength="200">
+      <input id="verifyProof" placeholder="证明链接/说明" maxlength="200">
+      <button type="submit">申请认证</button>
+    </form><p id="verifyMsg" class="small muted"></p>
+  </section>
+  <p class="nx-settings-group" id="nxAdminGroup" hidden>管理</p>
+  <section class="card" id="adminCard" hidden><h2>🛠️ 管理入口</h2>
+    <p class="muted small">用户/内容/视频/热搜/话题/社区/举报/违规/系统通知/数据统计/操作审计日志</p>
+    <div id="adminBox"><p class="muted small">Loading…</p></div>
+    <h3>📡 实时活动流（仅管理员）</h3>
+    <div class="row wrap"><button type="button" id="adminActivityBtn">刷新活动流</button></div>
+    <div id="adminActivityBox"><p class="muted small">登录/发作品/点赞/评论/举报等事件实时记录。</p></div>
+    <h3>📣 系统通知</h3>
+    <form id="noticeForm" class="row wrap"><input id="noticeText" placeholder="发给全体用户的系统通知" maxlength="500" style="flex:1;min-width:220px">
+      <button type="submit">发送系统通知</button></form>
+    <form id="passCreateForm" class="row wrap"><input id="passNote" placeholder="通行码备注（发给谁）">
+      <button type="submit">发放通行码</button></form>
+    <p id="adminMsg" class="small muted"></p>
+  </section>
+  <section class="card"><h2>🗄️ 资源管理器</h2>
+    <div id="resourceBox"><p class="muted small">Loading…</p></div>
+    <div class="row wrap">
+      <button type="button" id="resRefresh">↻ 刷新占用</button>
+      <button type="button" id="resClearMedia">🧹 清理图片/视频缓存</button>
+      <button type="button" id="resCompact">🧩 数据库整理</button>
+      <button type="button" id="resSyncNow">☁️ 立即同步队列</button>
+    </div>
+    <p class="muted small">本地缓存预算为设备可用存储的 5%（提示线）。同步队列带唯一操作ID，离线暂存、联网增量同步、服务端幂等去重。</p>
+  </section>
+  <section class="card"><h2>🔐 隐私与安全</h2>
+    <h3>创作者中心</h3><div class="row wrap"><button type="button" id="creatorCenterBtn">打开创作者中心</button></div>
+    <h3>设备登录管理</h3><div id="deviceList"></div>
+    <h3>二维码登录</h3>
+    <p class="muted small">生成二维码供新设备扫码，扫码后在这里确认。本地版生成与确认流程，服务器上线后跨设备生效。</p>
+    <div class="row wrap"><button type="button" id="qrCreateBtn">生成登录二维码</button>
+    <button type="button" id="qrPendingBtn">查看待确认扫码</button></div>
+    <div id="qrBox"></div>
+    <div class="row wrap"><button type="button" id="deviceRevokeOthers">撤销其他全部设备</button></div>
+    <h3>拉黑屏蔽名单</h3><div id="blockList"></div>
+    <h3>申诉入口</h3>
+    <form id="accountAppealForm"><textarea id="accountAppealText" rows="2" maxlength="500" placeholder="账号/内容/处罚申诉说明…"></textarea>
+      <button type="submit">提交申诉</button><p id="accountAppealMsg" class="small muted"></p></form>
+    <h3>账号注销</h3>
+    <p class="muted small">注销后个人信息清除、内容下架、不可恢复。管理员须先转移权限。</p>
+    <form id="deleteAccountForm" class="row wrap">
+      <input id="deletePassword" type="password" placeholder="输入密码确认" autocomplete="current-password">
+      <input id="deleteConfirm" placeholder="输入「注销」二字" maxlength="4" style="max-width:140px">
+      <button type="submit" class="danger">注销账号</button>
+    </form><p id="deleteMsg" class="small muted"></p>
+  </section>
+  <section class="card"><h2>🎯 习惯</h2>
+    <div class="row wrap"><span id="habitStats" class="muted small"></span><span class="spacer"></span>
+      <button id="notifyBtn" type="button">提醒</button></div>
+    <form id="habitForm" class="row wrap"><input id="habitName" placeholder="新习惯" maxlength="30">
+      <input id="habitIcon" placeholder="图标" maxlength="2" size="4">
+      <input id="habitTime" type="time" value="09:00"><select id="habitCategory"></select>
+      <button type="submit">添加</button></form>
+    <div id="habitList"></div>
+    <div class="row wrap"><button id="exportBtn" type="button">导出JSON</button>
+      <button id="resetBtn" type="button" class="danger">重置习惯</button></div>
+  </section>
+  <section class="card"><h2>💡 修改与建议</h2>
+    <form id="feedbackForm"><textarea id="feedbackText" rows="3" maxlength="500" placeholder="建议、问题、想法…（也可直接私信奈索拉小助手）"></textarea>
+      <button type="submit">提交</button><p id="feedbackMsg" class="small muted"></p></form>
+  </section>
+  <section class="card"><h2>📍 地区复核</h2>
+    <p class="muted small" id="regionStatus">中国版反复核验IP、时区、电话卡地区与设备位置。</p>
+    <div class="row wrap"><select id="meSim">
+      <option value="">电话卡地区：自动/未选择</option><option value="CN">中国大陆 +86</option>
+      <option value="HK">中国香港 +852</option><option value="MO">中国澳门 +853</option>
+      <option value="TW">中国台湾 +886</option><option value="OTHER">其他国家/地区</option></select>
+      <button type="button" id="regionRecheck">立即复核地区</button></div>
+  </section>
+  <section class="card"><h2>⚙️ 云服务器</h2>
+    <p class="muted small" id="serverModeNote"></p>
+    <form id="serverForm" class="row wrap"><input id="serverUrl" placeholder="https://your-app.example.com" style="flex:1;min-width:220px">
+      <button type="submit">保存并连接</button></form>
+    <p class="muted small">填云服务器地址后账号/动态/聊天多设备同步；不填走本机模式（单设备）。</p>
+  </section>
+<section class="card"><h2>🎞️ 素材库</h2><div id="packLibrary"><p class="muted small">Loading…</p></div></section>
+<section class="card"><h2>📜 协议与规则（中国版独立体系）</h2><div id="agreementList" class="row wrap"></div><label class="small agree"><input type="checkbox" id="splashOff"> 关闭完整启动动画（简洁启动）</label><label class="small agree"><input type="checkbox" id="splashSound"> 启动音效（默认关闭）</label></section>
+  </div>
+</div>
+</main>
+<div id="userProfilePage" hidden></div>
+<script src="data.js"></script>
+<script src="dialog.js"></script>
+<script src="app.js"></script>
+<script src="assistant.js"></script>
+<script src="moderation.js"></script>
+<script src="v3.js"></script>
+<script src="seed-content.js"></script>
+<script src="update-notice.js"></script>
+<script src="captcha.js"></script>
+<script src="hot-share-open.js"></script>
+<script src="social.js"></script>
+<script src="pack-catalog.js"></script>
+<script src="agreements.js"></script>
+<script src="library.js"></script>
+<script src="splash.js"></script>
+<script src="v46.js"></script>
+<script src="ui-screenshot.js"></script>
+<script src="v411.js"></script>
+<script src="v413.js"></script>
+<script src="v414.js"></script>
+<script src="v415.js"></script>
+<script src="v416.js"></script>
+<script src="remote-rotation.js"></script>
+<script src="v4176.js"></script>
+<script src="v41710.js"></script>
+<script src="v41711.js"></script>
+<script src="v41712.js"></script>
+<script src="v41714.js"></script>
+<script src="safekb.js"></script>
+<script src="maintenance-board.js"></script>
+<script src="care.js"></script>
+<script src="age-gate.js"></script>
+<script src="verify.js"></script>
+<script src="messages.js"></script>
+</body>
+</html>

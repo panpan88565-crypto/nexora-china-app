@@ -1,16 +1,16 @@
 {
   "app": "nexora-china",
-  "resourceVersion": "4.17.15",
+  "resourceVersion": "r20261215",
   "shellVersion": 45,
   "minShellVersion": 36,
   "notes": "奈索拉 v4.17.15：最后一次版本升级，之后只走应急维护不再升版：登录/注册/找回/帮助页不再串出首页频道栏；朋友页只显示已关注账号的限时日常，没关注是干净空状态，右栏收紧一屏看全、分享纸飞机摆正居中；新增紧急维护公告远程开关，维护结束自动消失。推荐流播放修复：镜像优先竞速、下一条预加载、切后台停声停画。弹幕贴题：按主题词库走，好评占绝大部分，词库可远程更新。更新非强制，可取消，覆盖安装不用卸载，账号作品都在。",
   "apkUrl": "https://github.com/panpan88565-crypto/nexora-china-app/releases/download/v4.17.15/nexora-china-app-v4.17.15.apk",
-  "generatedAt": "2026-12-14T15:23:13.098Z",
+  "generatedAt": "2026-12-14T19:17:25.601Z",
   "files": [
     {
       "path": "index.html",
-      "hash": "b8bb96c7ff53b71ac4dddf53cafe96f931489de5f97c917aaf970d96863766fb",
-      "size": 35211,
+      "hash": "95f4a569fa48a5bbd7e57fc41502b5c1f535809c0e1c25b0980a5e738626b120",
+      "size": 35626,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/index.html"
     },
     {
@@ -39,8 +39,8 @@
     },
     {
       "path": "moderation.js",
-      "hash": "4892b2c41bfac4b2838513392c49f0b2381d7f22244d5798057554330de47f0a",
-      "size": 10143,
+      "hash": "38732e46d04eaa4ddbe6dce361d7ed1ccab8d5ee51426a7994000228b20fb009",
+      "size": 18295,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/moderation.js"
     },
     {
@@ -51,8 +51,8 @@
     },
     {
       "path": "social.js",
-      "hash": "a914f20f008232682026969860d8407da2805417ce4cc8661d2a97bf67bdecc4",
-      "size": 351423,
+      "hash": "a257d89873ab8d658cd04dc69e715de87b6e992ce87d1bcf3cb4fa0562abb29c",
+      "size": 351633,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/social.js"
     },
     {
@@ -69,8 +69,8 @@
     },
     {
       "path": "v411.js",
-      "hash": "aedd7665851150dc1dff573f36a390fdae080766e9d94afa81fc8c047db3f28a",
-      "size": 88997,
+      "hash": "ca5612bf42971300c9f5fe531d6b07918852a4854196d14bab5f20f6b0a3d863",
+      "size": 95023,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/v411.js"
     },
     {
@@ -105,8 +105,8 @@
     },
     {
       "path": "v415.js",
-      "hash": "4241b86c78564296e7c5f0c942915b3faa86d21032c9e584f9758ff57b7daeca",
-      "size": 33361,
+      "hash": "f4840d7fc1cfc5a9a3e1808c9496734a2164fc6681654deeb02a88945591713b",
+      "size": 34468,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/v415.js"
     },
     {
@@ -141,8 +141,8 @@
     },
     {
       "path": "seed-content.js",
-      "hash": "1baf5a65b2d90848a24b4c47368ca38ddba1a7c35efdb709f321ac0164ceaee9",
-      "size": 158255,
+      "hash": "4e14ed6273a12203b9eae92d922f166827772babc29ffe8a44d64bc5a44459dd",
+      "size": 158737,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/seed-content.js"
     },
     {
@@ -153,8 +153,8 @@
     },
     {
       "path": "splash.js",
-      "hash": "6a748b30c49cb476c3e2b0bc5fab7974918acc62b3c43ab68138cb17c36c88f7",
-      "size": 1450,
+      "hash": "679b65893801a2633b351774534f6d293309ebc758ca664c2a6abee310568590",
+      "size": 2999,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/splash.js"
     },
     {
@@ -171,14 +171,14 @@
     },
     {
       "path": "remote-rotation.js",
-      "hash": "a8fba4a01aa44647222af4c2ee423040a7d32bfa20befe007dd50b0439605869",
-      "size": 11463,
+      "hash": "1384ef058c369e902d9de3d1140a494effafd91cc78717e3d49608c1a80a0c76",
+      "size": 15775,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/remote-rotation.js"
     },
     {
       "path": "safekb.js",
-      "hash": "a03755e7b228797366d2bd03d96d95882c4f60cdfe51b4819fe4c541942488fa",
-      "size": 43808,
+      "hash": "f19ecc92ee50dd898e8a0e62db7a5b77f02544050aa57875457153490950f4f3",
+      "size": 152134,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/safekb.js"
     },
     {
@@ -243,8 +243,8 @@
     },
     {
       "path": "v41714.js",
-      "hash": "bd587c1edf5b1cad2f197e88cf28ce1b901680f556f8816d40a53456082d8f1a",
-      "size": 27490,
+      "hash": "72d60e7c80209b81ddc3e0ccbe0e107309d08ed99591f0cb8a5854369da23cd5",
+      "size": 28542,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/v41714.js"
     },
     {
@@ -261,9 +261,39 @@
     },
     {
       "path": "lexicon.json",
-      "hash": "11d92b360bc377271ae961682b9304b4681f7b7a7c7bcdf401f0ea168eb43c50",
-      "size": 4243,
+      "hash": "87de1133a48654d23e1798fe4efdf0db199f25f54b0722f6dc8787d5201fbe6a",
+      "size": 12303,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/lexicon.json"
+    },
+    {
+      "path": "maintenance-board.js",
+      "hash": "5b1edb61a83d038a02533cbd34d70bfa9ad8fbfe90440915379ad1e455584cb5",
+      "size": 17726,
+      "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maintenance-board.js"
+    },
+    {
+      "path": "care.js",
+      "hash": "7f3e5486df030a88d65a25f80baa6eae814e9b893df469c59cc0f8fe9eb23bdf",
+      "size": 9638,
+      "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/care.js"
+    },
+    {
+      "path": "age-gate.js",
+      "hash": "2f2b78cd9b60b5b250f8cde1523cb0bc37dca67129d4983b9700328cf5c71945",
+      "size": 13754,
+      "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/age-gate.js"
+    },
+    {
+      "path": "verify.js",
+      "hash": "745032e46547c3f6e510591fa0bed0a3b5a258fba85232fd7a8626342f34c91a",
+      "size": 22543,
+      "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/verify.js"
+    },
+    {
+      "path": "messages.js",
+      "hash": "a3c43c12b6aed6577c66698116cef81491e7af4d947121beea6caae84814c588",
+      "size": 16621,
+      "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/messages.js"
     }
   ]
 }
