@@ -1,0 +1,19 @@
+name: cleanup-maintenance-20261215
+on:
+  push:
+    paths: ['.github/workflows/cleanup-maintenance-20261215.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Remove ingest temp parts and workflows
+        run: |
+          git config user.name "nexora-maintenance"
+          git config user.email "maintenance@nexora.local"
+          git rm -r -q --ignore-unmatch media-parts-* .github/workflows/upload-media-*.yml .github/workflows/cleanup-maintenance-20261215.yml
+          git commit -m "清理入库临时分片与 workflow（manifest 521 不动）" || echo "nothing to clean"
+          git push
