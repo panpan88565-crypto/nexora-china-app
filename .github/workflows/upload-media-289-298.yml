@@ -1,0 +1,24 @@
+name: upload-media-289-298
+on:
+  push:
+    paths: ['.github/workflows/upload-media-289-298.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Assemble and verify 289-298 pack
+        run: |
+          cat media-parts-289-298/part-* > media-289-298.tar
+          echo "9317b29a8bb0f2ee0a03871e92d743f4c8ead40bc66f041a44c0ad141c16b2e6  media-289-298.tar" | sha256sum -c -
+          mkdir media && tar -xf media-289-298.tar -C media && ls -lh media/
+          python3 -c "import json;m=json.load(open('media/rotation-manifest.json'));assert m['count']==298 and len(m['items'])==298;print('manifest 298 ok')"
+      - name: Upload to media-v1 release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload media-v1 media/internal-289.mp4 media/internal-290.mp4 media/internal-291.mp4 media/internal-292.mp4 media/internal-293.mp4 media/internal-294.mp4 media/internal-295.mp4 media/internal-296.mp4 media/internal-297.mp4 media/internal-298.mp4 media/rotation-manifest.json --clobber --repo ${{ github.repository }}
+          gh release view media-v1 --repo ${{ github.repository }} --json assets --jq '.assets[] | select(.name|test("internal-29[0-8]|internal-289|rotation-manifest")) | "\(.name) \(.size) \(.state)"'
