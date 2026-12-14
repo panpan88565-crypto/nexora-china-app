@@ -1,0 +1,24 @@
+name: upload-media-377-386
+on:
+  push:
+    paths: ['.github/workflows/upload-media-377-386.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Assemble and verify 377-386 pack
+        run: |
+          cat media-parts-377-386/part-* > media-377-386.tar
+          echo "7dcc018b12cedcad9c621160da2217e2828e52d3a437af5dec8b3e98d3ce7202  media-377-386.tar" | sha256sum -c -
+          mkdir media && tar -xf media-377-386.tar -C media && ls -lh media/
+          python3 -c "import json;m=json.load(open('media/rotation-manifest.json'));assert m['count']==386 and len(m['items'])==386;print('manifest 386 ok')"
+      - name: Upload to media-v1 release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload media-v1 media/internal-377.mp4 media/internal-378.mp4 media/internal-379.mp4 media/internal-380.mp4 media/internal-381.mp4 media/internal-382.mp4 media/internal-383.mp4 media/internal-384.mp4 media/internal-385.mp4 media/internal-386.mp4 media/rotation-manifest.json --clobber --repo ${{ github.repository }}
+          gh release view media-v1 --repo ${{ github.repository }} --json assets --jq '.assets[] | select(.name|test("rotation-manifest")) | "\(.name) \(.size) \(.state)"'
