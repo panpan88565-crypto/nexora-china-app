@@ -1,0 +1,20 @@
+name: cleanup-v4.17.15
+on:
+  push:
+    paths:
+      - '.github/workflows/cleanup-v4.17.15.yml'
+permissions:
+  contents: write
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: remove temporary parts and workflow
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git rm -r --ignore-unmatch release-parts-v4.17.15
+          git rm --ignore-unmatch .github/workflows/release-v4.17.15.yml .github/workflows/cleanup-v4.17.15.yml
+          git commit -m "cleanup v4.17.15 temporary parts and workflow"
+          git push
