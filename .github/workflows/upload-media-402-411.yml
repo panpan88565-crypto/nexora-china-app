@@ -1,0 +1,24 @@
+name: upload-media-402-411
+on:
+  push:
+    paths: ['.github/workflows/upload-media-402-411.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Assemble and verify 402-411 pack
+        run: |
+          cat media-parts-402-411/part-* > media-402-411.tar
+          echo "293e7cb48f131631f1c2ebbfce5909d5dc94d5427c5714a33d79d54ef74d88ca  media-402-411.tar" | sha256sum -c -
+          mkdir media && tar -xf media-402-411.tar -C media && ls -lh media/
+          python3 -c "import json;m=json.load(open('media/rotation-manifest.json'));assert m['count']==411 and len(m['items'])==411;print('manifest 411 ok')"
+      - name: Upload to media-v1 release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload media-v1 media/internal-402.mp4 media/internal-403.mp4 media/internal-404.mp4 media/internal-405.mp4 media/internal-406.mp4 media/internal-407.mp4 media/internal-408.mp4 media/internal-409.mp4 media/internal-410.mp4 media/internal-411.mp4 media/rotation-manifest.json --clobber --repo ${{ github.repository }}
+          gh release view media-v1 --repo ${{ github.repository }} --json assets --jq '.assets[] | select(.name|test("rotation-manifest")) | "\(.name) \(.size) \(.state)"'
