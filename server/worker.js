@@ -106,6 +106,26 @@ export default {
       return token;
     };
 
+
+    if (p.startsWith("/media/")) {
+      /* A10-07 媒体代理:大陆直连GitHub/gh镜像不稳,经自有服务器流式转发
+         只允许本仓release资产,透传Range支持拖动/分段缓冲,边缘缓存 */
+      const tail = p.slice(7);
+      if (!/^(media-v\d+|v[\w.-]+)\/[\w.-]+$/.test(tail))
+        return json({ error: "bad media path" }, 400);
+      const upstream = "https://github.com/panpan88565-crypto/nexora-china-app/releases/download/" + tail;
+      const headers = {};
+      const range = req.headers.get("range");
+      if (range) headers.range = range;
+      const r = await fetch(upstream, { headers, redirect: "follow",
+        cf: { cacheEverything: true, cacheTtl: 86400 } });
+      const h = new Headers(r.headers);
+      h.set("access-control-allow-origin", "*");
+      h.set("accept-ranges", "bytes");
+      h.set("cache-control", "public, max-age=86400");
+      if (tail.endsWith(".mp4")) h.set("content-type", "video/mp4");
+      return new Response(r.body, { status: r.status, headers: h });
+    }
     if (p === "/api/health") {
       const c = await env.DB.prepare("SELECT (SELECT COUNT(*) FROM users) u,(SELECT COUNT(*) FROM posts) v").first();
       return json({ ok: true, app: "nexora-free-server", users: c.u, posts: c.v });
