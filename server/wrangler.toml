@@ -1,0 +1,16 @@
+name = "nexora-api"
+main = "worker.js"
+compatibility_date = "2026-12-14"
+workers_dev = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "nexora-db"
+database_id = "26bb2798-b31c-40ec-b666-579133c9d460"
+
+
+
+
+
+
+
