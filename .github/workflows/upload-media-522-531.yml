@@ -1,0 +1,24 @@
+name: upload-media-522-531
+on:
+  push:
+    paths: ['.github/workflows/upload-media-522-531.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Assemble and verify 522-531 pack
+        run: |
+          cat media-parts-522-531/part-* > media-522-531.tar
+          echo "5d5e9d5029dbfd8e08d26ff0924ae3b6efdbe2a7e74546b51aa36b7106105314  media-522-531.tar" | sha256sum -c -
+          mkdir media && tar -xf media-522-531.tar -C media && ls -lh media/
+          python3 -c "import json;m=json.load(open('media/rotation-manifest.json'));assert m['count']==531 and len(m['items'])==531 and m['items'][-1]['id']=='internal-531';print('manifest 531 ok')"
+      - name: Upload to media-v1 release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload media-v1 media/internal-522.mp4 media/internal-523.mp4 media/internal-524.mp4 media/internal-525.mp4 media/internal-526.mp4 media/internal-527.mp4 media/internal-528.mp4 media/internal-529.mp4 media/internal-530.mp4 media/internal-531.mp4 media/rotation-manifest.json --clobber --repo ${{ github.repository }}
+          gh release view media-v1 --repo ${{ github.repository }} --json assets --jq '.assets[] | select(.name|test("rotation-manifest")) | "\(.name) \(.size) \(.state)"'
