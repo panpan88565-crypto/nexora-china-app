@@ -1,0 +1,23 @@
+name: upload-media-548-556
+on:
+  push:
+    paths: ['.github/workflows/upload-media-548-556.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Assemble and verify 548-556 pack
+        run: |
+          cat media-parts-548-556/part-* > media-548-556.tar
+          echo "3771cd40aed36e637612d07e13e209df47d96b908fa7010a121603ef923a64c2  media-548-556.tar" | sha256sum -c -
+          mkdir media && tar -xf media-548-556.tar -C media && ls -lh media/
+          python3 -c "import json;m=json.load(open('media/rotation-manifest.json'));assert m['count']==556 and len(m['items'])==556 and m['items'][-1]['id']=='internal-556';print('manifest 556 ok')"
+      - name: Upload to media-v1 release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload media-v1 media/internal-548.mp4 media/internal-549.mp4 media/internal-550.mp4 media/internal-551.mp4 media/internal-552.mp4 media/internal-553.mp4 media/internal-554.mp4 media/internal-555.mp4 media/internal-556.mp4 media/rotation-manifest.json --clobber --repo ${{ github.repository }}
