@@ -1,0 +1,30 @@
+name: release-v4.18.0-A10-01
+on:
+  push:
+    paths: [".github/workflows/release-v4.18.0-A10-01.yml", "release-parts-v4.18.0-A10-01/**"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Assemble APK and verify hash
+        run: |
+          cat release-parts-v4.18.0-A10-01/part-* > nexora-china-app-v4.18.0-A10-01.tar
+          echo "e4e21fac925335be447da0bbcf6eda326bd9627fe3b5b24c1f60adde55286441  nexora-china-app-v4.18.0-A10-01.tar" | sha256sum -c -
+          tar --no-same-owner -xf nexora-china-app-v4.18.0-A10-01.tar
+          echo "2d56627147955bd2925c390aef5e32a2aabea5db2dc24807ecffd69ee46ff572  nexora-china-app-v4.18.0-A10-01.apk" | sha256sum -c -
+          test "$(stat -c%s nexora-china-app-v4.18.0-A10-01.apk)" = "436264595"
+          ls -l nexora-china-app-v4.18.0-A10-01.apk
+      - name: Create release (Latest)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create v4.18.0-A10-01 nexora-china-app-v4.18.0-A10-01.apk \
+            --latest \
+            --title "奈索拉中国版 v4.18.0-A10-01" \
+            --notes "发布者：王铃友。奈索拉 A10-01：修复音频默认静音不同步、简化登录人机验证、离线图册作品彻底删除不再进推荐、重启续播上次没刷完不重复、内容偏好设置、更新分级（4.13.0以前强制，4.13.0-4.17.15只提示每次启动自选）、标记不适宜未成年/18+内容只搜索可见永不推首页、种子头像改动漫/Emoji/真人实拍风生成池不再用离线图册截取（头像池不入包）。最后一次版本升级，之后不定期不停机维护资源下发，维护完提醒重启。轮播521条一轮不重复、封面重试、危险行为提示、内容分级、限时日常、相机权限、启动版本号、账号存档。覆盖安装不用卸载。未真机测试，以真机为准。" \
+          || { gh release upload v4.18.0-A10-01 nexora-china-app-v4.18.0-A10-01.apk --clobber && gh release edit v4.18.0-A10-01 --latest; }
+          gh release view v4.18.0-A10-01 --json tagName,url,assets --jq '{tag:.tagName,url:.url,assets:[.assets[]|{name,size,state}]}'
