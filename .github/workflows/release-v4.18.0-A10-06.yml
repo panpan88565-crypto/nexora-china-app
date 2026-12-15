@@ -1,0 +1,30 @@
+name: release-v4.18.0-A10-06
+on:
+  push:
+    paths: [".github/workflows/release-v4.18.0-A10-06.yml", "release-parts-v4.18.0-A10-06/**"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Assemble APK and verify hash
+        run: |
+          cat release-parts-v4.18.0-A10-06/part-* > nexora-china-app-v4.18.0-A10-06.tar
+          echo "175924986ec0ac1f945b9be488cf373013daff7af71a7fe1d789dd99562ea3e3  nexora-china-app-v4.18.0-A10-06.tar" | sha256sum -c -
+          tar --no-same-owner -xf nexora-china-app-v4.18.0-A10-06.tar
+          echo "77f91e92f4b6954f9842d687a0e8ba170cf113a8f904be6e68a23c9923804e9e  nexora-china-app-v4.18.0-A10-06.apk" | sha256sum -c -
+          test "$(stat -c%s nexora-china-app-v4.18.0-A10-06.apk)" = "4229974"
+          ls -l nexora-china-app-v4.18.0-A10-06.apk
+      - name: Create release (Latest)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create v4.18.0-A10-06 nexora-china-app-v4.18.0-A10-06.apk \
+            --latest \
+            --title "奈索拉中国版 v4.18.0-A10-06" \
+            --notes "发布者：王铃友。A10-06整合版：奈索拉体育文字图文模板（两张比赛图，信息源懂球帝/雷速体育/直播吧/虎扑，服务器实时下发）；服务器维护公告，不停机只公告、长维护全员踢出拦截；含此前全部修复（离线图册清除、评论/音频/鬼声/大陆镜像、官方头像、默认头像、登录服务器归档）。覆盖安装。未真机测试，以真机为准。" \
+          || { gh release upload v4.18.0-A10-06 nexora-china-app-v4.18.0-A10-06.apk --clobber && gh release edit v4.18.0-A10-06 --latest; }
+          gh release view v4.18.0-A10-06 --json tagName,url,assets --jq '{tag:.tagName,url:.url,assets:[.assets[]|{name,size,state}]}'
