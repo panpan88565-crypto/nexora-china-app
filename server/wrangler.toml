@@ -1,3 +1,4 @@
+# Founder Access deploy
 name = "nexora-api"
 main = "worker.js"
 compatibility_date = "2026-12-14"
@@ -7,6 +8,7 @@ workers_dev = true
 binding = "DB"
 database_name = "nexora-db"
 database_id = "26bb2798-b31c-40ec-b666-579133c9d460"
+
 
 
 
