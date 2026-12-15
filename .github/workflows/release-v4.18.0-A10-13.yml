@@ -1,0 +1,30 @@
+name: release-v4.18.0-A10-13
+on:
+  push:
+    paths: [".github/workflows/release-v4.18.0-A10-13.yml", "release-parts-v4.18.0-A10-13/**"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Assemble APK and verify hash
+        run: |
+          cat release-parts-v4.18.0-A10-13/part-* > nexora-china-app-v4.18.0-A10-13.tar
+          echo "21512d6928ede953c34e9fff28cd2b1bc6b8df808ebcccfef403dcad65d4afc4  nexora-china-app-v4.18.0-A10-13.tar" | sha256sum -c -
+          tar --no-same-owner -xf nexora-china-app-v4.18.0-A10-13.tar
+          echo "a28077499430d2f88c0ed2c8935ba83c280fab70693f3c7b0b3f7967ad180083  nexora-china-app-v4.18.0-A10-13.apk" | sha256sum -c -
+          test "$(stat -c%s nexora-china-app-v4.18.0-A10-13.apk)" = "6234255"
+          ls -l nexora-china-app-v4.18.0-A10-13.apk
+      - name: Create release (Latest)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create v4.18.0-A10-13 nexora-china-app-v4.18.0-A10-13.apk \
+            --latest \
+            --title "奈索拉中国版 v4.18.0-A10-13" \
+            --notes "发布者：王铃友。A10-13：中国版半视频仓半服务器流动库——当前批100条后台下载到本机本地播放,预计刷完前20分钟预下载下一批100,刷完删旧批本地文件周而复始;免存储权限。正式证书三签。覆盖安装。未真机测试,以真机为准。" \
+          || { gh release upload v4.18.0-A10-13 nexora-china-app-v4.18.0-A10-13.apk --clobber && gh release edit v4.18.0-A10-13 --latest; }
+          gh release view v4.18.0-A10-13 --json tagName,url,assets --jq '{tag:.tagName,url:.url,assets:[.assets[]|{name,size,state}]}'
