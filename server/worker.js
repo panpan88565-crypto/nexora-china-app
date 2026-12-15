@@ -113,18 +113,32 @@ export default {
       const tail = p.slice(7);
       if (!/^(media-v\d+|v[\w.-]+)\/[\w.-]+$/.test(tail))
         return json({ error: "bad media path" }, 400);
-      const upstream = "https://github.com/panpan88565-crypto/nexora-china-app/releases/download/" + tail;
-      const headers = {};
+      const direct = "https://github.com/panpan88565-crypto/nexora-china-app/releases/download/" + tail;
+      const headers = { "accept-encoding": "identity" };
       const range = req.headers.get("range");
       if (range) headers.range = range;
-      const r = await fetch(upstream, { headers, redirect: "follow",
-        cf: { cacheEverything: true, cacheTtl: 86400 } });
-      const h = new Headers(r.headers);
+      /* A10-11:旧代理复制content-length且cacheEverything缓存Range分片,
+         实测清单/视频均IncompleteRead截断=黑屏。改:gh-proxy上游优先,
+         Range请求不进边缘缓存,响应头白名单(不透传length/encoding)。 */
+      let r = null;
+      for (const up of ["https://gh-proxy.org/" + direct, direct]) {
+        try { r = await fetch(up, { headers, redirect: "follow",
+          cf: range ? { cacheTtl: 0 } : { cacheEverything: true, cacheTtl: 86400 } });
+          if (r.ok || r.status === 206) break; } catch (e) { r = null; }
+      }
+      if (!r) return json({ error: "upstream unavailable" }, 502);
+      const h = new Headers();
       h.set("access-control-allow-origin", "*");
+      h.set("access-control-expose-headers", "content-length,content-range,accept-ranges");
       h.set("accept-ranges", "bytes");
-      h.set("cache-control", "public, max-age=86400");
-      if (tail.endsWith(".mp4")) h.set("content-type", "video/mp4");
-      return new Response(r.body, { status: r.status, headers: h });
+      h.set("cache-control", range ? "no-store" : "public, max-age=86400");
+      for (const k of ["content-length", "content-range", "etag", "last-modified"])
+        if (r.headers.get(k)) h.set(k, r.headers.get(k));
+      h.set("content-type", tail.endsWith(".mp4") ? "video/mp4"
+        : tail.endsWith(".json") ? "application/json"
+        : tail.endsWith(".jpg") ? "image/jpeg" : "application/octet-stream");
+      return new Response(req.method === "HEAD" ? null : r.body,
+        { status: r.status, headers: h });
     }
     if (p === "/api/health") {
       const c = await env.DB.prepare("SELECT (SELECT COUNT(*) FROM users) u,(SELECT COUNT(*) FROM posts) v").first();
