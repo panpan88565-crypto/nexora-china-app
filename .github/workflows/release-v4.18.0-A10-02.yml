@@ -1,0 +1,30 @@
+name: release-v4.18.0-A10-02
+on:
+  push:
+    paths: [".github/workflows/release-v4.18.0-A10-02.yml", "release-parts-v4.18.0-A10-02/**"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Assemble APK and verify hash
+        run: |
+          cat release-parts-v4.18.0-A10-02/part-* > nexora-china-app-v4.18.0-A10-02.tar
+          echo "5d6e8529410b21ab8f6158065c923daa2c27bee75b842e3eeea01bb900bce2a3  nexora-china-app-v4.18.0-A10-02.tar" | sha256sum -c -
+          tar --no-same-owner -xf nexora-china-app-v4.18.0-A10-02.tar
+          echo "69fc80f516dbef7d0a4e603700250a5c1eca886acb22ae1e899ec04a84a47ec5  nexora-china-app-v4.18.0-A10-02.apk" | sha256sum -c -
+          test "$(stat -c%s nexora-china-app-v4.18.0-A10-02.apk)" = "436260499"
+          ls -l nexora-china-app-v4.18.0-A10-02.apk
+      - name: Create release (Latest)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v4.18.0-A10-02 nexora-china-app-v4.18.0-A10-02.apk \
+            --latest \
+            --title "奈索拉中国版 v4.18.0-A10-02" \
+            --notes "发布者：王铃友。A10-02紧急修复：大陆视频加载镜像链扩充（ghfast/gh-proxy/gh-proxy.org/geekertao/直连兜底，清单镜像优先、卡死1.8秒切源、只预载下一条、封面占位）；后台/搜索打开全部静音暂停根治鬼声（原生onPause/onStop双掐+play事件守卫）；只有当前条有声、playing才开声音画同起。覆盖安装不用卸载。未真机测试，以真机为准。" \
+          || { gh release upload v4.18.0-A10-02 nexora-china-app-v4.18.0-A10-02.apk --clobber && gh release edit v4.18.0-A10-02 --latest; }
+          gh release view v4.18.0-A10-02 --json tagName,url,assets --jq '{tag:.tagName,url:.url,assets:[.assets[]|{name,size,state}]}'
