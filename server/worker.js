@@ -249,6 +249,41 @@ export default {
         .bind(status, body.approve ? 0 : 1, String(body.id || "")).run();
       return json({ ok: true, reviewStatus: status });
     }
+
+    /* 维护公告/长维护踢人 + 奈索拉体育信息源(A10-06):运营(管理员)经服务器发布,
+       客户端30秒轮询 /api/maintenance;temporary=不停机只公告,long/full=全员踢出拦截。
+       体育条目由运营抓取懂球帝/雷速/直播吧/虎扑后入库,客户端10分钟拉取。 */
+    if (p === "/api/maintenance" || p === "/api/sports") {
+      await env.DB.prepare("CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY,v TEXT)").run();
+      await env.DB.prepare("CREATE TABLE IF NOT EXISTS sports_posts(id TEXT PRIMARY KEY,source TEXT,title TEXT,text TEXT,images TEXT,at INTEGER)").run();
+      if (req.method === "GET" && p === "/api/maintenance") {
+        const row = await env.DB.prepare("SELECT v FROM kv WHERE k='maintenance'").first();
+        return json(row ? JSON.parse(row.v) : { active: false, mode: "temporary", id: "none" });
+      }
+      if (req.method === "GET" && p === "/api/sports") {
+        const { results } = await env.DB.prepare("SELECT * FROM sports_posts ORDER BY at DESC LIMIT 50").all();
+        return json({ items: results.map(x => ({ id: x.id, source: x.source, title: x.title,
+          text: x.text, images: JSON.parse(x.images || "[]"), at: x.at })) });
+      }
+      const me = await auth();
+      if (!me || me.role !== "admin") return json({ error: "需要超级管理员" }, 403);
+      if (p === "/api/maintenance") {
+        const data = { active: !!body.active, mode: ["temporary","long","full"].includes(body.mode) ? body.mode : "temporary",
+          id: String(body.id || ("maint-" + Date.now())), title: String(body.title || "官方维护").slice(0,60),
+          reason: String(body.reason || "").slice(0,300), startsAt: body.startsAt || "",
+          endsAt: body.endsAt || "", etaText: String(body.etaText || "").slice(0,120),
+          resourceVersion: String(body.resourceVersion || "") };
+        await env.DB.prepare("INSERT INTO kv(k,v) VALUES('maintenance',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v")
+          .bind(JSON.stringify(data)).run();
+        return json({ ok: true, maintenance: data });
+      }
+      const id = String(body.id || ("s" + Date.now()));
+      await env.DB.prepare("INSERT INTO sports_posts(id,source,title,text,images,at) VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET source=excluded.source,title=excluded.title,text=excluded.text,images=excluded.images,at=excluded.at")
+        .bind(id, String(body.source || "").slice(0,20), String(body.title || "").slice(0,60),
+          String(body.text || "").slice(0,1000), JSON.stringify((body.images || []).slice(0,2)),
+          Number(body.at) || Date.now()).run();
+      return json({ ok: true, id });
+    }
     return json({ error: "not found" }, 404);
   }
 };
