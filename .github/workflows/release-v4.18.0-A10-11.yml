@@ -1,0 +1,30 @@
+name: release-v4.18.0-A10-11
+on:
+  push:
+    paths: [".github/workflows/release-v4.18.0-A10-11.yml", "release-parts-v4.18.0-A10-11/**"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Assemble APK and verify hash
+        run: |
+          cat release-parts-v4.18.0-A10-11/part-* > nexora-china-app-v4.18.0-A10-11.tar
+          echo "867c7114d59cf5136f3cb5ddbc0b76d1eae46958e854ae40a4576cf65460f731  nexora-china-app-v4.18.0-A10-11.tar" | sha256sum -c -
+          tar --no-same-owner -xf nexora-china-app-v4.18.0-A10-11.tar
+          echo "b22625015da5d82bfeae1c376b00c3020efd7dd1b7acf26fe23bc4c5b6cdb3f5  nexora-china-app-v4.18.0-A10-11.apk" | sha256sum -c -
+          test "$(stat -c%s nexora-china-app-v4.18.0-A10-11.apk)" = "6221901"
+          ls -l nexora-china-app-v4.18.0-A10-11.apk
+      - name: Create release (Latest)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create v4.18.0-A10-11 nexora-china-app-v4.18.0-A10-11.apk \
+            --latest \
+            --title "奈索拉中国版 v4.18.0-A10-11" \
+            --notes "发布者：王铃友。A10-11：修复黑屏无法加载——worker媒体代理截断降级,gh-proxy镜像优先,清单顺序拉取,内置6条低清starter秒开,首帧3.5秒切源。正式证书三签。覆盖安装。未真机测试,以真机为准。" \
+          || { gh release upload v4.18.0-A10-11 nexora-china-app-v4.18.0-A10-11.apk --clobber && gh release edit v4.18.0-A10-11 --latest; }
+          gh release view v4.18.0-A10-11 --json tagName,url,assets --jq '{tag:.tagName,url:.url,assets:[.assets[]|{name,size,state}]}'
