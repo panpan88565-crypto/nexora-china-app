@@ -1,0 +1,30 @@
+name: release-v4.18.0-A10-03
+on:
+  push:
+    paths: [".github/workflows/release-v4.18.0-A10-03.yml", "release-parts-v4.18.0-A10-03/**"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Assemble APK and verify hash
+        run: |
+          cat release-parts-v4.18.0-A10-03/part-* > nexora-china-app-v4.18.0-A10-03.tar
+          echo "2295cc9b3f3516628ed8915300d2ffb2ee6daba21a819a305c819d40474790d3  nexora-china-app-v4.18.0-A10-03.tar" | sha256sum -c -
+          tar --no-same-owner -xf nexora-china-app-v4.18.0-A10-03.tar
+          echo "b725263dbd82aad905c8c159a18cf0ee28c107af4fe4d39b76c30eedc2286c8b  nexora-china-app-v4.18.0-A10-03.apk" | sha256sum -c -
+          test "$(stat -c%s nexora-china-app-v4.18.0-A10-03.apk)" = "436260499"
+          ls -l nexora-china-app-v4.18.0-A10-03.apk
+      - name: Create release (Latest)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v4.18.0-A10-03 nexora-china-app-v4.18.0-A10-03.apk \
+            --latest \
+            --title "奈索拉中国版 v4.18.0-A10-03" \
+            --notes "发布者：王铃友。A10-03修复评论发不出：键盘打开时评论输入框和发送按钮被键盘盖住已修（弹层上移键盘上方）；回复填充评论/远程帖评论不再报错；本地库满自动瘦身评论不丢失。覆盖安装不用卸载。未真机测试，以真机为准。" \
+          || { gh release upload v4.18.0-A10-03 nexora-china-app-v4.18.0-A10-03.apk --clobber && gh release edit v4.18.0-A10-03 --latest; }
+          gh release view v4.18.0-A10-03 --json tagName,url,assets --jq '{tag:.tagName,url:.url,assets:[.assets[]|{name,size,state}]}'
