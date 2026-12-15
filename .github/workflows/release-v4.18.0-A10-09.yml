@@ -1,0 +1,30 @@
+name: release-v4.18.0-A10-09
+on:
+  push:
+    paths: [".github/workflows/release-v4.18.0-A10-09.yml", "release-parts-v4.18.0-A10-09/**"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Assemble APK and verify hash
+        run: |
+          cat release-parts-v4.18.0-A10-09/part-* > nexora-china-app-v4.18.0-A10-09.tar
+          echo "4f65538046fccd71317008e359de92e796abd027566ef0ea34521be1b0569f82  nexora-china-app-v4.18.0-A10-09.tar" | sha256sum -c -
+          tar --no-same-owner -xf nexora-china-app-v4.18.0-A10-09.tar
+          echo "8a3641ad09c3b842682940d910a9107c9d15e2cd9c563c6c4433b3fd8111d4af  nexora-china-app-v4.18.0-A10-09.apk" | sha256sum -c -
+          test "$(stat -c%s nexora-china-app-v4.18.0-A10-09.apk)" = "4246426"
+          ls -l nexora-china-app-v4.18.0-A10-09.apk
+      - name: Create release (Latest)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create v4.18.0-A10-09 nexora-china-app-v4.18.0-A10-09.apk \
+            --latest \
+            --title "奈索拉中国版 v4.18.0-A10-09" \
+            --notes "发布者：王铃友。A10-09：新增互关/关注/粉丝（粉丝指数卡）/朋友（密友分组）四页（搜索、页签、列表、关注/取关、批量管理）；修复默认关注15——新用户关注为0，存量默认15自动清除，含官方号在内可全部取关且重启/重装不复活（服务器归档同步）；搜索页抖音标准（AI生成回答卡/综合视频用户商品直播音乐页签/真实封面图/主页封面）、手写语音兜底、主页零歪斜、搜索快速打开；含此前修复（远程清单首成功竞态、大陆播放单音频同步、鬼声、官方头像、登录归档）。覆盖安装。未真机测试，以真机为准。" \
+          || { gh release upload v4.18.0-A10-09 nexora-china-app-v4.18.0-A10-09.apk --clobber && gh release edit v4.18.0-A10-09 --latest; }
+          gh release view v4.18.0-A10-09 --json tagName,url,assets --jq '{tag:.tagName,url:.url,assets:[.assets[]|{name,size,state}]}'
