@@ -1,0 +1,30 @@
+name: release-v4.18.0-A10-04
+on:
+  push:
+    paths: [".github/workflows/release-v4.18.0-A10-04.yml", "release-parts-v4.18.0-A10-04/**"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Assemble APK and verify hash
+        run: |
+          cat release-parts-v4.18.0-A10-04/part-* > nexora-china-app-v4.18.0-A10-04.tar
+          echo "3be9a2cd858a80ce54f67c3234acf2a62c04b70d98206591b5ad385354a7fc8e  nexora-china-app-v4.18.0-A10-04.tar" | sha256sum -c -
+          tar --no-same-owner -xf nexora-china-app-v4.18.0-A10-04.tar
+          echo "2fdcd9b3e77147e67ded72883b7890f1c3570cc8cad93f3c354ed9a0573a981a  nexora-china-app-v4.18.0-A10-04.apk" | sha256sum -c -
+          test "$(stat -c%s nexora-china-app-v4.18.0-A10-04.apk)" = "4098464"
+          ls -l nexora-china-app-v4.18.0-A10-04.apk
+      - name: Create release (Latest)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create v4.18.0-A10-04 nexora-china-app-v4.18.0-A10-04.apk \
+            --latest \
+            --title "奈索拉中国版 v4.18.0-A10-04" \
+            --notes "发布者：王铃友。A10-04：旧本地素材作品、头像、背景已全部清除，素材库代码与素材包整包删除（安装包从436MB降到约4MB），视频全走远程仓531条轮播；含A10-03评论修复与A10-02大陆加载/后台鬼声修复。覆盖安装不用卸载。未真机测试，以真机为准。" \
+          || { gh release upload v4.18.0-A10-04 nexora-china-app-v4.18.0-A10-04.apk --clobber && gh release edit v4.18.0-A10-04 --latest; }
+          gh release view v4.18.0-A10-04 --json tagName,url,assets --jq '{tag:.tagName,url:.url,assets:[.assets[]|{name,size,state}]}'
