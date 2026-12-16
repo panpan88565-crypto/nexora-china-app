@@ -3545,3 +3545,86 @@ document.addEventListener('visibilitychange',function(){
 window.NX_DOWNTIME47={check:check,decide:decide,
  blocked:function(){return blocked;},embed:EMBED,freezeApp:freezeApp};
 })();
+/* __NX_MAINT_EVILFIX48__ 4.18.48 恶性bug(2026-12-16录屏c4e0逐帧):
+   紫屏→开屏→巨型灰播放键占屏→黑屏冻帧→约6秒开屏动画重现(乱跳久了
+   自己返回启动动画)→半宽白边错位→弹幕压顶栏→播放键常驻冻住。
+   根因叠加:旧壳紫底;vivo原生overlay播放键不吃opacity;多条video
+   解码器常驻致WebView重载/乱跳;slide宽度被content-visibility/横竖
+   fit规则挤成半宽;弹幕层top被多版CSS反复覆盖;大陆境外源流式卡死。
+   本版:开屏每会话只出现一次、重插即删、reload连环拦截;video出帧前
+   visibility:hidden+clip只露封面;slide强制100vw;弹幕层固定顶栏下
+   3轨;解码器窗口只留当前条(邻条metadata、远条卸src);居中冻>1.4s
+   镜像轮换保留进度、>3.5s交cnroot本地下载优先。停机硬拦截不解除。
+   caveat:紫闪根除需新APK黑壳;大陆境外源不保证90ms/秒开。 */
+(function(){'use strict';if(window.__NX_EVILFIX48__)return;window.__NX_EVILFIX48__=1;
+var css='html,body{background:#000!important}'
++'#nexoraSplash{background:#000!important}'
++'.videoslide{width:100vw!important;min-width:100vw!important;max-width:100vw!important;margin:0!important;padding:0!important;background:#000!important;overflow:hidden!important;content-visibility:visible!important}'
++'.videofeed,.nx-feed{width:100vw!important;max-width:100vw!important;overflow-x:hidden!important;background:#000!important}'
++'.videoslide video{position:absolute!important;inset:0!important;width:100%!important;height:100%!important;object-fit:cover!important;background:#000!important}'
++'.videoslide video:not(.nx48-live){visibility:hidden!important;clip-path:inset(50%)!important}'
++'.videoslide video.nx48-live{visibility:visible!important;clip-path:none!important}'
++'video::-webkit-media-controls,video::-webkit-media-controls-overlay-play-button,video::-webkit-media-controls-start-playback-button{display:none!important;-webkit-appearance:none!important;opacity:0!important;visibility:hidden!important}'
++'.nx-danmaku-layer{top:calc(env(safe-area-inset-top,0px) + 54px)!important;height:102px!important;left:0!important;right:0!important;overflow:hidden!important;pointer-events:none!important}'
++'.nx-danmaku-item{font-size:15px!important;line-height:20px!important;max-height:20px!important}';
+try{var st=document.createElement('style');st.id='nx48css';st.textContent=css;
+ (document.head||document.documentElement).appendChild(st);}catch(e){}
+/* splash once per session; re-inserted splash (restart loop) removed */
+var splashDone=false;
+try{if(sessionStorage.getItem('nx48splash'))splashDone=true;}catch(e){}
+function killSplash(){var el=document.getElementById('nexoraSplash');
+ if(el&&(splashDone||Date.now()-boot>1400)){el.remove();return true;}return false;}
+var boot=Date.now();
+setTimeout(function(){splashDone=true;
+ try{sessionStorage.setItem('nx48splash','1');}catch(e){}killSplash();},1400);
+try{new MutationObserver(function(){killSplash();})
+ .observe(document.documentElement,{childList:true,subtree:true});}catch(e){}
+/* reload burst guard: >1 reload/20s in same session is the loop */
+try{var origReload=window.location.reload.bind(window.location);
+ window.location.reload=function(){var now=Date.now(),last=0;
+  try{last=+sessionStorage.getItem('nx48reload')||0;
+   sessionStorage.setItem('nx48reload',String(now));}catch(e){}
+  if(now-last<20000){killSplash();return;}origReload();};}catch(e){}
+function centered(v){var r=v.getBoundingClientRect();
+ return r.height>0&&r.top>-r.height*0.5&&r.bottom<innerHeight+r.height*0.5
+  &&Math.abs(r.top+r.height/2-innerHeight/2)<innerHeight*0.35;}
+function markLive(v){v.classList.add('nx48-live');v.__nx48frozen=0;}
+function bind(v){if(v.__nx48)return;v.__nx48=1;v.removeAttribute('controls');
+ v.controls=false;
+ if(!v.getAttribute('poster'))v.setAttribute('poster','data:image/gif;base64,R0lGODlhAQABAAAAACw=');
+ ['playing','canplay'].forEach(function(ev){
+  v.addEventListener(ev,function(){if(v.readyState>=2)markLive(v);});});
+ ['waiting','stalled','emptied','error'].forEach(function(ev){
+  v.addEventListener(ev,function(){v.classList.remove('nx48-live');});});
+ try{if(v.requestVideoFrameCallback)
+  v.requestVideoFrameCallback(function(){markLive(v);});}catch(e){}}
+var MIRRORS=['https://gh-proxy.org/','https://gh-proxy.com/','https://ghfast.top/',''];
+function rotate(v){var src=v.currentSrc||v.src||'';if(!src||src.indexOf('file:')===0)return;
+ var gh=src.match(/https:\/\/github\.com\/[^\s'"]+/);
+ var bare=gh?gh[0]:src.replace(/^https:\/\/(gh-proxy\.org|gh-proxy\.com|ghfast\.top)\//,'');
+ if(bare.indexOf('github.com')<0)return;
+ v.__nx48line=((v.__nx48line||0)+1)%MIRRORS.length;
+ var t=v.currentTime||0;v.src=MIRRORS[v.__nx48line]+bare;
+ try{v.currentTime=t;}catch(e){}
+ var p=v.play&&v.play();if(p&&p.catch)p.catch(function(){});}
+function patrol(){killSplash();
+ var vs=[].slice.call(document.querySelectorAll('.videoslide video,video'));
+ var cur=null;vs.forEach(function(v){bind(v);if(centered(v))cur=v;});
+ vs.forEach(function(v){if(v===cur)return;
+  try{v.pause();v.muted=true;}catch(e){}
+  v.preload='none';v.classList.remove('nx48-live');
+  var r=v.getBoundingClientRect();
+  if(Math.abs(r.top)>innerHeight*1.6&&(v.currentSrc||v.src)){
+   v.__nx48src=v.currentSrc||v.src;v.removeAttribute('src');
+   try{v.load();}catch(e){}}});
+ if(cur){if(!cur.src&&cur.__nx48src)cur.src=cur.__nx48src;
+  var frozen=cur.paused||cur.readyState<3;
+  if(frozen&&!cur.__nxUserPaused){cur.__nx48frozen=(cur.__nx48frozen||0)+1;
+   if(cur.__nx48frozen===3)rotate(cur);
+   if(cur.__nx48frozen>=7&&window.NX_CNROOT43&&NX_CNROOT43.kick)
+    try{NX_CNROOT43.kick(cur);}catch(e){}
+   var p=cur.play&&cur.play();if(p&&p.catch)p.catch(function(){});}
+  else cur.__nx48frozen=0;}}
+setInterval(patrol,500);patrol();
+window.NX_EVILFIX48={patrol:patrol,rotate:rotate,killSplash:killSplash};
+})();
