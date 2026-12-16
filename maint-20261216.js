@@ -2836,3 +2836,105 @@
  window.NX_CNMAINLAND42={lines:lines,ordered:ordered,record:record,
   keyOf:keyOf,tick:tick,scores:function(){return scores;}};
 })();
+
+/* __NX_MAINT_CNROOT43__ 4.18.43 大陆根治:下载优先+本地先播+低码率优先
+   (2026-12-16用户录屏15:45大陆实测仍冻+「这么多次临时维护都修不好」)
+   前42版都在WebView流式取源上换镜像顺序,大陆网络下镜像/workers.dev
+   均在境外,流式首帧整体卡死,换顺序治不了。根治改播放模型:
+   ①下载优先:当前条+下2条立即交原生桥flowDownload整条下载到本机
+     (原生HttpURLConnection跟重定向+校验mp4,下完file://本地播放,
+     不吃实时网络);下载清单首位放低码率版media-low-v1/internal-XXX-low.mp4
+     (540p/700k,体积约1/4),未上传时原生自动404跳下一条原画镜像,
+     上传后自动吃低码率,无需再发补丁;其后镜像优先原画五线。
+   ②本地先播:当前条冻住>3.5秒且后面有已下载本地条,自动滑到最近
+     本地条先播(用户2026-12-16「本地库存先推送正常加载」),冻条继续
+     后台下载,下完进本地库存;不跳过用户手动暂停。
+   ③下完即换:轮询flowFile,当前/邻条下完立即换本地源续播(保留进度),
+     已出帧正常播的不打断。
+   ④只留最近:本地库存超40条删最旧未点赞(原生flowDelete),防占满。
+   caveat:首次冷启动无本地库存时首条仍靠流式/等下载,大陆境外源
+   速度不保证90ms/秒开;低码率存量转码上传media-low-v1未落地前
+   下载的是原画(约3.7MB/条),落地后自动变小。境内CDN仍是终局。 */
+(function(){if(window.__NX_MAINT_CNROOT43__)return;window.__NX_MAINT_CNROOT43__=1;
+ var GH="https://github.com/panpan88565-crypto/nexora-china-app/releases/download/";
+ var MIRR=["https://gh-proxy.org/","https://gh-proxy.com/","https://ghfast.top/",""];
+ var native=(typeof NexoraNative!=="undefined"&&NexoraNative.flowDownload)?NexoraNative:null;
+ function tail(u){u=String(u||"");var i=u.indexOf("releases/download/");
+  return i>=0?u.slice(i+18):"";}
+ function idOf(s){var a=s.getAttribute("data-vslide")||"";
+  return a.replace(/^p-remote-/,"");}
+ function srcOf(s){var v=s.querySelector("video");
+  return v?(v.dataset.nxSrc||v.getAttribute("src")||""):"";}
+ function lowTail(t){var m=/^(media-v\d+)\/(internal-(\d+))\.mp4$/.exec(t||"");
+  return m?"media-low-v1/"+m[2]+"-low.mp4":"";}
+ function dlUrls(t){var out=[],lt=lowTail(t);
+  if(lt)MIRR.forEach(function(m){out.push(m+GH+lt);});
+  MIRR.forEach(function(m){out.push(m+GH+t);});
+  out.push("https://nexora-api.panpan88565.workers.dev/media/"+t);
+  return out;}
+ var submitted={},localOk={};
+ function localFile(id){if(!native||!id)return "";
+  if(localOk[id])return localOk[id];
+  try{var f=native.flowFile(id);if(f)localOk[id]=f;return f||"";}catch(e){return "";}}
+ function queue(s){if(!native)return;var id=idOf(s),t=tail(srcOf(s));
+  if(!id||!t||submitted[id]||localFile(id))return;
+  submitted[id]=1;
+  try{native.flowDownload(id,JSON.stringify(dlUrls(t)));}catch(e){}}
+ function feed(){return document.getElementById("videoFeed");}
+ function slides(){var f=feed();return f?[].slice.call(f.querySelectorAll(".videoslide")):[];}
+ function active(){var best=null,bd=1e9;
+  slides().forEach(function(s){var r=s.getBoundingClientRect();
+   if(r.bottom<=0||r.top>=innerHeight)return;
+   var d=Math.abs((r.top+r.bottom)/2-innerHeight/2);
+   if(d<bd){bd=d;best=s;}});return best;}
+ function ahead(v){try{if(v.buffered.length)
+  return v.buffered.end(v.buffered.length-1)-v.currentTime;}catch(e){}return 0;}
+ function swapLocal(s){var v=s.querySelector("video"),f=localFile(idOf(s));
+  if(!v||!f||v.srcObject)return false;
+  if((v.getAttribute("src")||"")===f)return true;
+  if(!v.paused&&v.readyState>=3&&ahead(v)>2)return false;/*正常播不打断*/
+  var ct=v.currentTime||0;v.src=f;v.preload="auto";v.load();
+  if(ct>0.25)v.addEventListener("loadedmetadata",function once(){
+   v.removeEventListener("loadedmetadata",once);
+   try{v.currentTime=ct;}catch(e){}});
+  v.muted=true;var p=v.play();if(p&&p.catch)p.catch(function(){});
+  return true;}
+ var frozenSince=0,lastActive=null,lastSkip=0;
+ function tick(){if(document.hidden||!native)return;
+  var s=active();if(!s)return;var all=slides(),i=all.indexOf(s);
+  /* 当前+下2条下载优先 */
+  [s,all[i+1],all[i+2]].forEach(function(x){if(x)queue(x);});
+  /* 下完即换本地(当前+邻条) */
+  [all[i-1],s,all[i+1]].forEach(function(x){if(x)swapLocal(x);});
+  var v=s.querySelector("video");if(!v||v.srcObject)return;
+  if(s!==lastActive){lastActive=s;frozenSince=Date.now();}
+  var playing=!v.paused&&v.readyState>=3&&ahead(v)>0.2;
+  var isLocal=(v.getAttribute("src")||"").indexOf("file:")===0;
+  if(playing||isLocal){frozenSince=Date.now();return;}
+  if(s.dataset.nxUserPaused==="1"&&v.paused){frozenSince=Date.now();return;}
+  /* 本地先播:冻>3.5秒自动滑到最近已下载条 */
+  if(Date.now()-frozenSince>3500&&Date.now()-lastSkip>6000){
+   for(var j=i+1;j<Math.min(all.length,i+12);j++){
+    if(localFile(idOf(all[j]))){
+     lastSkip=Date.now();frozenSince=Date.now();
+     try{all[j].scrollIntoView({behavior:"smooth"});}catch(e){
+      try{all[j].scrollIntoView();}catch(e2){}}
+     break;}}}}
+ /* 本地库存上限40条,删最旧(保留点赞/收藏) */
+ function prune(){if(!native||!native.flowList)return;
+  try{var all=JSON.parse(native.flowList()||"[]");
+   if(all.length<=40)return;
+   var keep={},db=null;
+   try{db=JSON.parse(localStorage.getItem("nexcn.localdb")||"null");}catch(e){}
+   ((db&&db.posts)||[]).forEach(function(p){
+    if((p.likes&&p.likes.length)||(p.collects&&p.collects.length))
+     keep[String(p.id).replace(/^p-remote-/,"")]=1;});
+   var del=all.filter(function(id){return !keep[id];}).slice(0,all.length-40);
+   if(del.length){native.flowDelete(JSON.stringify(del));
+    del.forEach(function(id){delete localOk[id];delete submitted[id];});}
+  }catch(e){}}
+ setInterval(tick,500);tick();
+ setInterval(prune,60000);setTimeout(prune,8000);
+ window.NX_CNROOT43={dlUrls:dlUrls,lowTail:lowTail,queue:queue,
+  localFile:localFile,tick:tick,prune:prune};
+})();
