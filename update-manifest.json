@@ -3,16 +3,16 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "b328e48ae45ca65fe34ed54eac7f11b3ba1b0e067c871cd6f59320be94ac9e79",
+      "hash": "d7ffbf4be2213ebb64d10e3eb778118054671a32aa86e7d1f0b15085efcca064",
       "path": "maint-20261216.js",
-      "size": 137389,
+      "size": 148519,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     }
   ],
-  "generatedAt": "2026-12-16T06:58:00.000Z",
+  "generatedAt": "2026-12-16T07:00:07.000Z",
   "minShellVersion": 36,
-  "notes": "静默维护：指定视频进精选板块（官方精选号奈索拉精选，简介标明视频来源于站外、侵权删除），同时进服务器轮播；本地缓存轮换，刷一条删旧一条、下一条提前下载。维护已更新，请重启应用生效。",
-  "resourceVersion": "4.18.37",
+  "notes": "静默维护：修复关注页顶部重叠（特别关注胶囊移到顶栏下方）；精选网格改封面图不再巨型播放键/抢带宽，点精选直接播放、慢了自动换线路；信息流带宽优先当前视频。维护已更新，请重启应用生效。",
+  "resourceVersion": "4.18.38",
   "shellVersion": 68,
   "targetVersion": "4.18.2",
   "updatePolicy": {

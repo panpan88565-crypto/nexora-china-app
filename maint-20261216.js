@@ -2224,3 +2224,167 @@
  window.NX_FEATURED_CACHE={FEATURED:FEATURED,BIO:BIO,isFeatured:isFeatured,
   pruneSeen:pruneSeen,cacheRotate:cacheRotate};
 })();
+
+/* __NX_MAINT_TOPLOAD__ 4.18.38 顶部重叠+视频加载失败/卡顿修复
+   (用户2026-12-16 14:52截图+14:51录屏:两个都是重叠,视频卡顿无法加载)
+   截图:关注页「特别关注▾」胶囊与顶栏同高,压住关注/商城/精选;
+   根因.nx-follow-head是信息流首子元素 sticky top:0,正落在顶栏底下。
+   录屏:精选网格几十张卡全是巨型播放键占位、点开黑屏加载不出;
+   根因精选卡用<video preload=metadata>当封面(无poster时vivo原生
+   overlay播放键被拉满),几十个video同时拉metadata抢带宽/解码器,
+   当前视频自然卡;点卡又跳回信息流整屏重建,首条慢就黑屏。
+   修:①特别关注胶囊固定到顶栏下方56px、缩小、只在关注频道显示,
+   顶栏频道收紧间距防推荐被挤出;②精选网格video一律换真实封面图
+   (covers-v1同名jpg),不预载不解码,封面失败用深色占位不用巨型键;
+   ③点精选卡直接在精选内全屏播该条(不再跳信息流重建),带封面+
+   加载提示,6秒不出帧/报错自动换镜像线路重试,全失败给重试按钮;
+   ④信息流带宽只给当前条:当前条没出帧时邻条不预载,出帧后才
+   单条预取下一条前256KB;隐藏页面的video暂停+preload=none。 */
+(function(){if(window.__NX_MAINT_TOPLOAD__)return;window.__NX_MAINT_TOPLOAD__=1;
+ function coverFor(u){var m=String(u||"").match(/\/media-v\d+\/(.+?)\.mp4(?:[?#].*)?$/);
+  return m?"https://gh-proxy.org/https://github.com/panpan88565-crypto/nexora-china-app/releases/download/covers-v1/"+m[1]+".jpg":"";}
+ function esc(s){return String(s||"").replace(/[&<>\"']/g,function(c){
+  return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];});}
+ try{var st=document.createElement("style");st.id="nx-maint-topload";
+  st.textContent=
+   "#nxTopbar .nx-channels{gap:12px!important;padding-inline:4px!important}"+
+   "#nxTopbar .nx-channels button{font-size:15.5px!important;padding:8px 1px!important;white-space:nowrap!important}"+
+   ".nx-follow-head{position:fixed!important;top:calc(env(safe-area-inset-top,0px) + 56px)!important;left:0!important;right:0!important;z-index:80!important;padding:0!important;margin:0!important;height:0!important;display:flex!important;justify-content:center!important;pointer-events:none!important}"+
+   ".nx-follow-special{pointer-events:auto!important;font-size:13.5px!important;font-weight:700!important;line-height:1.3!important;padding:5px 14px!important;white-space:nowrap!important;border-radius:999px!important;background:rgba(0,0,0,.45)!important;color:#fff!important;border:0!important;box-shadow:0 2px 10px rgba(0,0,0,.25)!important}"+
+   "body.nx-featured-open .nx-follow-head,body.nx-search-open .nx-follow-head,body.nx-profile-open .nx-follow-head,body.nx-dm-open .nx-follow-head,body.nx-camera-open .nx-follow-head,body.nx-exp-open .nx-follow-head,body.nx-mall-open .nx-follow-head,body.nx-gb-open .nx-follow-head,body.nx-album-open .nx-follow-head,body.nx-publish-open .nx-follow-head,body.nx-creator-open .nx-follow-head,body.nx-drawer-open .nx-follow-head,body.nx-comments-open .nx-follow-head{display:none!important}"+
+   ".nx-feat-cover{background:#161823!important}"+
+   ".nx-feat-cover img{width:100%!important;height:100%!important;object-fit:cover!important;display:block!important}"+
+   ".nx-feat-cover video::-webkit-media-controls,.nx-feat-cover video::-webkit-media-controls-enclosure,.nx-feat-cover video::-webkit-media-controls-panel,.nx-feat-cover video::-webkit-media-controls-start-playback-button,.nx-feat-cover video::-webkit-media-controls-overlay-play-button{display:none!important;-webkit-appearance:none!important;opacity:0!important}"+
+   ".nx-feat-cover-ph{display:flex!important;height:100%!important;align-items:center!important;justify-content:center!important;font-size:34px!important;background:linear-gradient(135deg,#23232e,#3a3a4a)!important;color:#fff!important}";
+  (document.head||document.documentElement).appendChild(st);}catch(e){}
+ /* 特别关注胶囊只在关注频道露面,切走立刻藏,不压其它板块 */
+ function syncFollowHead(){
+  var head=document.querySelector(".nx-follow-head");if(!head)return;
+  var act=document.querySelector('#nxTopbar [data-nx="following"].active');
+  head.style.display=act?"flex":"none";}
+ /* 精选网格:video封面换封面图,停掉几十路metadata抢带宽 */
+ function stripGrid(){
+  var n=0;
+  document.querySelectorAll(".nx-feat-cover video").forEach(function(v){
+   var card=v.closest?v.closest("[data-feat-post],.nx-feat-card"):null;
+   var src=(v.getAttribute("src")||"").replace(/#t=[\d.]+$/,"");
+   if(card&&src&&!card.dataset.nxVideoUrl)card.dataset.nxVideoUrl=src;
+   var cover=v.getAttribute("poster")||coverFor(src);
+   try{v.pause();v.removeAttribute("src");v.preload="none";v.load();}catch(e){}
+   var img=document.createElement("img");
+   img.loading="lazy";img.decoding="async";img.alt="封面";
+   img.onerror=function(){var ph=document.createElement("span");
+    ph.className="nx-feat-cover-ph";ph.textContent="🎬";
+    if(img.parentNode)img.parentNode.replaceChild(ph,img);};
+   if(cover)img.src=cover;else{img.onerror();}
+   if(v.parentNode)v.parentNode.replaceChild(img,v);
+   n++;});
+  return n;}
+ function mirrors(u){
+  var list=(window.NX_REMOTE_ROTATION&&NX_REMOTE_ROTATION.mirrorUrls)
+   ?NX_REMOTE_ROTATION.mirrorUrls(u):[u];
+  var seen={},out=[];
+  list.forEach(function(x){if(x&&!seen[x]){seen[x]=1;out.push(x);}});
+  return out.length?out:[u];}
+ /* 点精选卡:精选内直接播这一条,慢/错自动换线路,不黑屏干等 */
+ function playFeatured(url,title){
+  var old=document.getElementById("nxFeatPlayer");if(old)old.remove();
+  document.querySelectorAll("#videoFeed video").forEach(function(v){
+   try{v.muted=true;if(!v.paused)v.pause();}catch(e){}});
+  var box=document.createElement("div");box.id="nxFeatPlayer";
+  box.style.cssText="position:fixed;inset:0;z-index:99999;background:#000;display:flex;flex-direction:column";
+  box.innerHTML="<div style='display:flex;align-items:center;gap:10px;padding:12px;color:#fff'>"+
+   "<button type='button' id='nxFeatClose2' style='background:none;border:0;color:#fff;font-size:26px'>‹</button>"+
+   "<div><div style='font-weight:700'>"+esc(title||"奈索拉精选")+"</div>"+
+   "<div style='font-size:12px;opacity:.75'>奈索拉精选 · 视频来源于站外，侵权删除</div></div></div>"+
+   "<div style='position:relative;flex:1;background:#000'>"+
+   "<video id='nxFeatVideo' controls autoplay playsinline preload='auto' "+
+   (coverFor(url)?"poster='"+esc(coverFor(url))+"' ":"")+
+   "style='position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000'></video>"+
+   "<div id='nxFeatLoad' style='position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#fff;font-size:15px;pointer-events:none;text-shadow:0 1px 6px rgba(0,0,0,.8)'>正在加载…</div></div>";
+  document.body.appendChild(box);
+  var v=box.querySelector("#nxFeatVideo"),tip=box.querySelector("#nxFeatLoad");
+  var list=mirrors(url),idx=0,timer=0,dead=false;
+  function tryLine(){
+   if(dead)return;
+   clearTimeout(timer);
+   var t=v.currentTime||0;
+   tip.style.display="flex";
+   tip.textContent=idx===0?"正在加载…":"线路慢，换线路重试…";
+   v.src=list[idx];v.load();
+   v.addEventListener("loadedmetadata",function h(){
+    v.removeEventListener("loadedmetadata",h);
+    try{if(t>0.5)v.currentTime=t;}catch(e){}});
+   var p=v.play();if(p&&p.catch)p.catch(function(){});
+   timer=setTimeout(function(){
+    if(!dead&&v.readyState<3&&idx<list.length-1){idx++;tryLine();}
+    else if(!dead&&v.readyState<3)fail();
+   },6000);}
+  function fail(){
+   tip.style.pointerEvents="auto";
+   tip.innerHTML="<button type='button' id='nxFeatRetry' style='background:#fe2c55;color:#fff;border:0;border-radius:999px;padding:10px 22px;font-size:15px;font-weight:700'>加载失败，点我重试</button>";
+   var b=box.querySelector("#nxFeatRetry");
+   if(b)b.onclick=function(){idx=0;tip.style.pointerEvents="none";tryLine();};}
+  v.addEventListener("playing",function(){tip.style.display="none";clearTimeout(timer);});
+  v.addEventListener("canplay",function(){if(!v.paused)tip.style.display="none";});
+  v.addEventListener("waiting",function(){
+   clearTimeout(timer);
+   timer=setTimeout(function(){
+    if(!dead&&v.readyState<3&&idx<list.length-1){idx++;tryLine();}},8000);});
+  v.addEventListener("error",function(){
+   if(dead)return;
+   if(idx<list.length-1){idx++;tryLine();}else fail();},true);
+  box.querySelector("#nxFeatClose2").onclick=function(){
+   dead=true;clearTimeout(timer);
+   try{v.pause();v.removeAttribute("src");v.load();}catch(e){}
+   box.remove();};
+  tryLine();
+  return box;}
+ document.addEventListener("click",function(e){
+  var card=e.target&&e.target.closest?e.target.closest("[data-feat-post]"):null;
+  if(!card||!card.dataset.nxVideoUrl)return;
+  e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();
+  var t=card.querySelector(".nx-feat-title");
+  playFeatured(card.dataset.nxVideoUrl,t?t.textContent:"奈索拉精选");
+ },true);
+ /* 带宽只给当前条:没出帧邻条不预载;出帧后单条预取下一条256KB */
+ var prefetched={};
+ function feedLoad(){
+  var f=document.getElementById("videoFeed");if(!f)return;
+  var slides=[].slice.call(f.querySelectorAll(".videoslide"));
+  if(!slides.length)return;
+  var ci=f.clientHeight>0?Math.round(f.scrollTop/f.clientHeight):0;
+  if(ci<0)ci=0;if(ci>=slides.length)ci=slides.length-1;
+  var cur=slides[ci]&&slides[ci].querySelector("video");
+  var curReady=!!(cur&&(cur.readyState>=3||!cur.paused&&cur.readyState>=2));
+  slides.forEach(function(s,i){
+   var v=s.querySelector("video");if(!v||v.srcObject)return;
+   var d=Math.abs(i-ci);
+   try{
+    if(d===0){if(v.preload!=="auto")v.preload="auto";}
+    else if(d===1){v.preload=curReady?"metadata":"none";}
+    else if(v.preload!=="none")v.preload="none";
+   }catch(e){}});
+  if(curReady&&slides[ci+1]&&window.fetch){
+   var nv=slides[ci+1].querySelector("video");
+   var nu=nv&&(nv.dataset.nxSrc||nv.getAttribute("src")||"");
+   if(nu&&/^https?:/.test(nu)&&!prefetched[nu]){
+    prefetched[nu]=1;
+    var target=mirrors(nu)[0];
+    fetch(target,{headers:{Range:"bytes=0-262143"}})
+     .then(function(r){return r.arrayBuffer();}).catch(function(){});}}
+  /* 隐藏板块的video不许偷偷拉流 */
+  document.querySelectorAll("video").forEach(function(v){
+   if(v.srcObject||v.closest("#videoFeed")||v.closest("#nxFeatPlayer"))return;
+   var hid=v.closest&&v.closest("[hidden]");
+   if(hid||v.offsetParent===null){
+    try{if(!v.paused)v.pause();v.preload="none";}catch(e){}}});}
+ function tick(){syncFollowHead();stripGrid();feedLoad();}
+ tick();setInterval(tick,900);
+ var moTimer=0;
+ try{new MutationObserver(function(){
+   clearTimeout(moTimer);moTimer=setTimeout(tick,120);
+  }).observe(document.body,{childList:true,subtree:true});}catch(e){}
+ window.NX_TOPLOAD={coverFor:coverFor,mirrors:mirrors,stripGrid:stripGrid,
+  playFeatured:playFeatured,syncFollowHead:syncFollowHead,feedLoad:feedLoad};
+})();
