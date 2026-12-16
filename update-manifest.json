@@ -3,16 +3,16 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "8339befd3e805feb6dd9f526f2708e7aff7d747833b17a042576925442f7bdfc",
+      "hash": "552d13f2652f03324e0f2774db9f17ce110bbda08c7389bfbfa2c7ee98e4964e",
       "path": "maint-20261216.js",
-      "size": 241783,
+      "size": 249985,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     }
   ],
-  "generatedAt": "2026-12-16T10:19:14Z",
+  "generatedAt": "2026-12-16T11:02:23Z",
   "minShellVersion": 36,
-  "notes": "结束停机维护；修复维护清除登录状态（登录键永不清除+自动恢复）；中国版媒体优先杭州大陆服务器118.178.227.224失败自动回退，API待账号迁移后切换；国际版Cloudflare不动，两版共用视频库media-v1。重启应用生效。",
-  "resourceVersion": "4.18.50",
+  "notes": "分发彻底分流中国大陆云服务器：视频/封面/manifest默认全部走杭州118.178.227.224本地磁盘分发(media-v1/covers-v1已同步)，不再先走GitHub/gh-proxy/workers.dev；仅杭州明确失败才紧急回退原镜像防黑屏，回退记录限次熔断、恢复自动切回；登录保留不回归；国际版Cloudflare不动，两版共用视频库。重启应用生效。警告：杭州大陆免费流量额度约20GiB，视频分发耗流量快需盯额度。",
+  "resourceVersion": "4.18.51",
   "shellVersion": 68,
   "targetVersion": "4.18.2",
   "updatePolicy": {

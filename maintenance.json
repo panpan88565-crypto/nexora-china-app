@@ -1,13 +1,13 @@
 {
   "active": false,
-  "endsAt": "2026-12-16T18:19:14+08:00",
+  "endsAt": "2026-12-16T19:02:23+08:00",
   "enforce": false,
   "etaText": "停机维护已结束，重启应用即可进入",
   "hardBlock": false,
   "id": "downtime-20261216-44",
   "mode": "temporary",
-  "reason": "停机维护已结束：登录状态保留修复、大陆服务器媒体优先（失败自动回退）、中国版与国际版服务器分开治理共用视频库。",
-  "resourceVersion": "4.18.50",
+  "reason": "分发彻底分流中国大陆云服务器：视频/封面/manifest默认全部走杭州118.178.227.224本地分发，失败才紧急回退原镜像；登录状态保留；国际版不动共用视频库。",
+  "resourceVersion": "4.18.51",
   "title": "维护已结束",
   "updatePolicy": {
     "forceBelow": "4.13.0",
@@ -16,5 +16,5 @@
     "promptThrough": "4.17.15",
     "targetVersion": "4.18.2"
   },
-  "updatedAt": "2026-12-16T18:19:14+08:00"
+  "updatedAt": "2026-12-16T19:02:23+08:00"
 }
