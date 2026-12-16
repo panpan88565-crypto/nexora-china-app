@@ -3,16 +3,16 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "f3abe877f80eda8353d763e1f2e44c2fc0a62cc197bfbd57b14f2d74fbcc6959",
+      "hash": "6fe13968dbbfe0b28aec6c57507dc3b98bf4d59f1f36afbae0c5c941bc6469a9",
       "path": "maint-20261216.js",
-      "size": 108443,
+      "size": 109672,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     }
   ],
-  "generatedAt": "2026-12-16T04:30:19.000Z",
+  "generatedAt": "2026-12-16T04:31:57.000Z",
   "minShellVersion": 36,
-  "notes": "静默维护：修复视频未出首帧时巨型灰色播放键占满屏（强制封面poster+首帧前只露封面）。维护已更新，请重启应用生效。",
-  "resourceVersion": "4.18.31",
+  "notes": "静默维护：隐藏“已检查新视频，轮播不中断”提示，双击刷新仍静默进行、轮播不中断。维护已更新，请重启应用生效。",
+  "resourceVersion": "4.18.32",
   "shellVersion": 68,
   "targetVersion": "4.18.2",
   "updatePolicy": {

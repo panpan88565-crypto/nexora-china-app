@@ -2,10 +2,10 @@
   "active": false,
   "endsAt": "",
   "etaText": "不停机维护，重启应用生效",
-  "id": "patch-20261216-bigplay",
+  "id": "patch-20261216-notoast",
   "mode": "temporary",
-  "reason": "静默维护资源4.18.31已下发：修复巨型播放键显示问题，维护已更新，请重启应用生效。",
-  "resourceVersion": "4.18.31",
+  "reason": "静默维护资源4.18.32已下发：隐藏已检查新视频提示，维护已更新，请重启应用生效。",
+  "resourceVersion": "4.18.32",
   "title": "临时维护补丁已下发",
   "updatePolicy": {
     "forceBelow": "4.13.0",

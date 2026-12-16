@@ -1652,3 +1652,28 @@
  document.addEventListener("loadeddata",function(e){
   if(e.target&&e.target.tagName==="VIDEO")e.target.classList.remove("nx-noframe");},true);
 })();
+
+
+/* __NX_MAINT_NOTOAST__ 4.18.32 隐藏"已检查新视频，轮播不中断"提示
+   双击首页/推荐仍静默刷新轮播,只不再弹这条 toast 打扰刷视频;
+   其余提示不受影响。已装包 social.js 仍会调用,故在 NX_TOAST 层过滤
+   + DOM 兜底清除已显示的同文案提示。 */
+(function(){if(window.__NX_MAINT_NOTOAST__)return;window.__NX_MAINT_NOTOAST__=1;
+ var HIDE=/已检查(新视频|常规更新).*轮播不(中断|间断)/;
+ function hideDom(){
+  document.querySelectorAll("#nxToast,.nx-toast,.nx-dialog-toast,#nxMaintToast").forEach(function(el){
+   if(HIDE.test(el.textContent||"")){el.classList.remove("show");
+    el.style.display="none";el.textContent="";}});}
+ function wrap(){
+  var orig=window.NX_TOAST;
+  if(typeof orig!=="function"||orig.__nxNoToast)return;
+  var f=function(msg){
+   if(HIDE.test(String(msg==null?"":msg))){hideDom();return;}
+   return orig.apply(this,arguments);};
+  f.__nxNoToast=1;window.NX_TOAST=f;}
+ wrap();hideDom();
+ var n=0;var iv=setInterval(function(){wrap();hideDom();
+  if(++n>40)clearInterval(iv);},250);
+ try{new MutationObserver(hideDom).observe(document.documentElement,
+  {childList:true,subtree:true,characterData:true});}catch(e){}
+})();
