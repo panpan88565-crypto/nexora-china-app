@@ -1,14 +1,14 @@
 {
-  "active": false,
-  "endsAt": "2026-12-16T19:02:23+08:00",
-  "enforce": false,
-  "etaText": "停机维护已结束，重启应用即可进入",
-  "hardBlock": false,
+  "active": true,
+  "endsAt": "2026-12-17T08:00:00+08:00",
+  "enforce": true,
+  "etaText": "预计明早8点恢复",
+  "hardBlock": true,
   "id": "downtime-20261216-44",
   "mode": "temporary",
-  "reason": "R2西欧对象存储低码率优先(样本+精选39已迁移集),r2.dev卡住自动切原镜像/杭州/备用镜像回原画;纯流式不存本地,不清登录。重启生效。",
-  "resourceVersion": "4.18.54",
-  "title": "维护已结束",
+  "reason": "视频慢慢导入新库，停机维护，登录不清。",
+  "resourceVersion": "4.18.55",
+  "title": "停机维护中",
   "updatePolicy": {
     "forceBelow": "4.13.0",
     "promptEveryStartup": true,
@@ -16,5 +16,5 @@
     "promptThrough": "4.17.15",
     "targetVersion": "4.18.2"
   },
-  "updatedAt": "2026-12-16T21:40:00+08:00"
+  "updatedAt": "2026-12-16T23:31:00+08:00"
 }
