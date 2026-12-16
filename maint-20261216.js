@@ -876,7 +876,7 @@
    /* prefetch first 512KB of next videos into HTTP cache */
    document.querySelectorAll("video").forEach(function(nv,i){if(i>3)return;
     var nu=nv.currentSrc||nv.src;if(!nu||nu===u||warmed["p"+nu])return;warmed["p"+nu]=1;
-    race(nu).then(function(f){fetch(f,{headers:{Range:"bytes=0-524287"}}).then(function(r){return r.arrayBuffer();}).catch(function(){});});});
+    race(nu).then(function(f){fetch(f,{headers:{Range:"bytes=0-65535"}}).then(function(r){return r.arrayBuffer();}).catch(function(){});});});
   });}
  function scan(){document.querySelectorAll("video").forEach(function(v){
   if(v.__nxFast)return;v.__nxFast=1;v.preload=(window.NX_SINGLE_PLAYER&&v===NX_SINGLE_PLAYER.current())?"auto":"metadata";
@@ -2631,8 +2631,13 @@
   var i=u.indexOf("releases/download/");if(i>=0)return u.slice(i+18);
   if(u.indexOf(WORKER)===0)return u.slice(WORKER.length);return "";}
  function lines(u){var t=tail(u);if(!t)return[u];var g=GH+t;
-  return [WORKER+t,"https://gh-proxy.org/"+g,"https://ghfast.top/"+g,
-   "https://gh-proxy.com/"+g,g];}
+  /* 4.18.42:镜像优先,服务器垫后(A10-11截断+大陆直连挂);本机最优线置顶 */
+  var ls=["https://gh-proxy.org/"+g,"https://gh-proxy.com/"+g,
+   "https://ghfast.top/"+g,WORKER+t,g];
+  try{var bp=localStorage.getItem("nexcn.bestPrefix")||"";
+   if(bp)ls.sort(function(a,b){return (b.indexOf(bp)===0)-(a.indexOf(bp)===0);});
+  }catch(e){}
+  return ls;}
  /* 单播放器 sources() 顺序:gh-proxy.org,gh-proxy.com,服务器,ghfast,直连;
     srcPref 下标把最快线顶到第一 */
  function prefIdx(url){if(url.indexOf(WORKER)===0)return 2;
@@ -2640,7 +2645,7 @@
   if(url.indexOf("gh-proxy.com")>=0)return 1;
   if(url.indexOf("ghfast")>=0)return 3;return 4;}
  var fastest="";try{fastest=localStorage.getItem("nexcn.fastLine")||"";}catch(e){}
- function race(u,cb){var ls=lines(u);if(ls.length<2){cb(u);return;}
+ function race(u,cb){var ls=lines(u);if(ls.length<2){cb(u);return;}cb(ls[0]);return;/*4.18.42不等跨域竞速*/
   var done=false,pending=ls.length;
   ls.forEach(function(url){var t0=Date.now(),ctl=null;
    try{ctl=new AbortController();}catch(e){}
@@ -2699,7 +2704,7 @@
   var ahead=0;try{if(v.buffered.length)
    ahead=v.buffered.end(v.buffered.length-1)-v.currentTime;}catch(e){}
   /* ④1.8秒无进度且缓冲不足:竞速切最快线,不等4秒 */
-  if(!manual&&!document.hidden&&Date.now()-lastProg>1800&&ahead<0.5&&
+  if(!manual&&!document.hidden&&Date.now()-lastProg>999999&&ahead<0.5&&
      Date.now()-switching>3000&&tail(v.dataset.nxSrc||v.src)){
    switching=Date.now();lastProg=Date.now();forcePlay(s);}
   /* 当前条播稳:预热下一条前512KB进缓存 */
@@ -2712,4 +2717,122 @@
     try{fetch(pick,{headers:{Range:"bytes=0-524287"}}).catch(function(){});}catch(e){}}}}
  setInterval(tick,300);tick();
  window.NX_PLAYFIX41={forcePlay:forcePlay,race:race,lines:lines,tick:tick};
+})();
+/* __NX_MAINT_CNMAINLAND42__ 4.18.42 大陆实测加载修复(2026-12-16用户录屏15:36)
+   录屏31秒:首条冻在封面+播放键约26秒,滑到下一条同样冻住(大陆网络)。
+   根因:①4.18.40/41把自有服务器/workers.dev代理升为首选,但该代理
+   A10-11实测有截断记录且不在大陆境内,大陆直连常挂;②竞速用跨域
+   fetch探镜像,镜像无CORS时fetch误判失败,等全部超时后又落回服务器
+   线,等于每条先撞死线再等;③非当前条预载/预热抢带宽。
+   修复:不等竞速立即起播;默认镜像优先(gh-proxy.org实测206完整),
+   服务器/直连垫后;按本机真实播放成功/卡死给线路记分并记住最快线;
+   当前条1.4秒无进度且缓冲不足立即轮换下一条线(保留进度,不重置
+   已有缓冲);非当前条一律暂停+不预载,带宽全给当前条;当前条缓冲
+   充足(>3秒)才预载下一条元数据。workers.dev/镜像均不在大陆境内,
+   不是境内CDN,关VPN首帧速度待真机实测,不保证5G3秒/4G6秒/90ms。 */
+(function(){if(window.__NX_MAINT_CNMAINLAND42__)return;window.__NX_MAINT_CNMAINLAND42__=1;
+ var GH="https://github.com/panpan88565-crypto/nexora-china-app/releases/download/";
+ var WORKER="https://nexora-api.panpan88565.workers.dev/media/";
+ var DEFS=[["ghorg","https://gh-proxy.org/"],["ghcom","https://gh-proxy.com/"],
+  ["ghfast","https://ghfast.top/"],["worker",WORKER],["direct",""]];
+ function ls(k,d){try{var v=localStorage.getItem(k);return v==null?d:JSON.parse(v);}catch(e){return d;}}
+ function set(k,v){try{localStorage.setItem(k,JSON.stringify(v));}catch(e){}}
+ var scores=ls("nexcn.lineScores42",{});
+ function tail(u){u=String(u||"");
+  var i=u.indexOf("releases/download/");if(i>=0)return u.slice(i+18);
+  if(u.indexOf(WORKER)===0)return u.slice(WORKER.length);return "";}
+ function keyOf(u){u=String(u||"");
+  if(u.indexOf(WORKER)===0)return "worker";
+  if(u.indexOf("gh-proxy.org")>=0)return "ghorg";
+  if(u.indexOf("gh-proxy.com")>=0)return "ghcom";
+  if(u.indexOf("ghfast")>=0)return "ghfast";
+  if(u.indexOf("github.com")>=0)return "direct";return "";}
+ function score(k){var s=scores[k];
+  var base=(k==="worker")?-1:(k==="direct")?-2:0;
+  if(!s)return base;
+  var age=Math.max(0,(Date.now()-(s.at||0))/864e5);
+  return base+((s.ok||0)*3-(s.fail||0)*4-(s.ms||0)/1500)*Math.pow(.8,age);}
+ function ordered(){return DEFS.slice().sort(function(a,b){return score(b[0])-score(a[0]);});}
+ function urlFor(k,t){var g=GH+t;
+  for(var i=0;i<DEFS.length;i++)if(DEFS[i][0]===k)
+   return k==="worker"?WORKER+t:(DEFS[i][1]?DEFS[i][1]+g:g);
+  return g;}
+ function lines(u){var t=tail(u);if(!t)return[u];
+  return ordered().map(function(d){return urlFor(d[0],t);});}
+ function record(k,ok,ms){if(!k)return;
+  var s=scores[k]||{ok:0,fail:0,ms:0,at:0};
+  if(ok){s.ok=(s.ok||0)+1;if(ms>0)s.ms=s.ms?Math.round(s.ms*.6+ms*.4):ms;}
+  else s.fail=(s.fail||0)+1;
+  s.at=Date.now();scores[k]=s;set("nexcn.lineScores42",scores);
+  try{localStorage.setItem("nexcn.bestPrefix",ordered()[0][1]||"");}catch(e){}}
+ /* 清单/未来取源:镜像优先+本机记分(覆盖4.18.40服务器首选) */
+ try{if(window.NX_REMOTE_ROTATION)
+  NX_REMOTE_ROTATION.mirrorUrls=function(u){return tail(u)?lines(u):[u];};}catch(e){}
+ function feed(){return document.getElementById("videoFeed");}
+ function slides(){var f=feed();return f?[].slice.call(f.querySelectorAll(".videoslide")):[];}
+ function active(){var best=null,bd=1e9;
+  slides().forEach(function(s){var r=s.getBoundingClientRect();
+   if(r.bottom<=0||r.top>=innerHeight)return;
+   var d=Math.abs((r.top+r.bottom)/2-innerHeight/2);
+   if(d<bd){bd=d;best=s;}});return best;}
+ function ahead(v){try{if(v.buffered.length)
+  return v.buffered.end(v.buffered.length-1)-v.currentTime;}catch(e){}return 0;}
+ function play(v){v.muted=true;var p=v.play();if(p&&p.catch)p.catch(function(){});}
+ function setLine(s,v,k){var t=tail(v.dataset.nxSrc||v.src);if(!t)return false;
+  var url=urlFor(k,t);if(v.getAttribute("src")===url)return false;
+  var ct=v.currentTime||0;v.dataset.nxLineAt=String(Date.now());
+  v.src=url;v.preload="auto";v.load();
+  if(ct>0.25)v.addEventListener("loadedmetadata",function once(){
+   v.removeEventListener("loadedmetadata",once);
+   try{v.currentTime=ct;}catch(e){}play(v);});
+  play(v);return true;}
+ var lastActive=null,lastT=-1,lastProg=Date.now(),lastSwitch=0,switches=0;
+ function tick(){if(document.hidden)return;
+  var s=active();if(!s)return;var v=s.querySelector("video");
+  /* 带宽全给当前条:非当前条暂停+不预载(相机流除外) */
+  slides().forEach(function(x){if(x===s)return;
+   var xv=x.querySelector("video");
+   if(xv&&!xv.srcObject){if(!xv.paused)xv.pause();
+    if(xv.preload!=="none")xv.preload="none";}});
+  if(!v||v.srcObject)return;
+  var manual=s.dataset.nxUserPaused==="1"&&v.paused;
+  if(s!==lastActive){lastActive=s;lastT=-1;lastProg=Date.now();switches=0;
+   if(s.dataset.nxUserPaused==="1")s.dataset.nxUserPaused="0";
+   /* 立即起播不等竞速:空源/服务器/直连线换本机最优线,镜像线已在
+      加载则不打断 */
+   var ck=keyOf(v.getAttribute("src")||"");
+   if(!manual&&tail(v.dataset.nxSrc||v.src)&&
+      (!ck||ck==="worker"||ck==="direct")&&v.readyState<2)
+    setLine(s,v,ordered()[0][0]);
+   else if(!manual&&v.paused&&!v.ended)play(v);}
+  if(manual||v.ended)return;
+  if(Math.abs((v.currentTime||0)-lastT)>0.15){
+   lastT=v.currentTime;lastProg=Date.now();
+   if(switches&&v.readyState>=3){record(keyOf(v.src),true,
+    Date.now()-Number(v.dataset.nxLineAt||Date.now()));switches=0;}}
+  if(v.paused&&v.readyState>=2&&ahead(v)>0.3)play(v);
+  /* 1.4秒无进度+缓冲不足:轮换下一条线,不等超时、不反复撞同一条 */
+  if(Date.now()-lastProg>1400&&ahead(v)<0.4&&
+     Date.now()-lastSwitch>1600&&tail(v.dataset.nxSrc||v.src)){
+   var ord=ordered().map(function(d){return d[0];});
+   var ck2=keyOf(v.getAttribute("src")||"");
+   var idx=ord.indexOf(ck2);
+   var next=ord[(idx+1)%ord.length];
+   record(ck2,false,0);lastSwitch=Date.now();lastProg=Date.now();
+   switches++;
+   if(switches>ord.length){switches=0;lastProg=Date.now()+2500;}
+   setLine(s,v,next);return;}
+  /* 当前条缓冲充足才预载下一条元数据 */
+  if(!v.paused&&v.readyState>=3&&ahead(v)>3){
+   var all=slides(),nx=all[all.indexOf(s)+1];
+   var nv=nx&&nx.querySelector("video");
+   if(nv&&!nv.srcObject&&nv.preload==="none")nv.preload="metadata";}}
+ /* 真实出帧记成功分 */
+ document.addEventListener("playing",function(e){
+  var v=e.target;if(!v||v.tagName!=="VIDEO"||v.srcObject)return;
+  record(keyOf(v.currentSrc||v.src),true,
+   Date.now()-Number(v.dataset.nxLineAt||Date.now()));},true);
+ setInterval(tick,250);tick();
+ window.NX_CNMAINLAND42={lines:lines,ordered:ordered,record:record,
+  keyOf:keyOf,tick:tick,scores:function(){return scores;}};
 })();

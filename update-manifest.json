@@ -3,16 +3,16 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "d5abb69471b6e6b7e3ee99ef85fe9733ce30d92259b97081d714bb58376c21c6",
+      "hash": "e6cd70ec1f4984944d73987a1450546a96f2bcccfee072fa2867cd3999893418",
       "path": "maint-20261216.js",
-      "size": 168131,
+      "size": 175304,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     }
   ],
-  "generatedAt": "2026-12-16T07:20:28Z",
+  "generatedAt": "2026-12-16T07:37:51Z",
   "minShellVersion": 36,
-  "notes": "静默维护：修复播放键卡住（点播放键不清暂停标记、滑到新条冻在封面）+加载慢（五线竞速选最快、1.8秒无进度切线、预热下一条）。维护已更新，请重启应用生效。",
-  "resourceVersion": "4.18.41",
+  "notes": "静默维护：大陆实测加载修复（镜像优先立即起播、线路记分、1.4秒无进度轮换线路、带宽全给当前条）。维护已更新，请重启应用生效。",
+  "resourceVersion": "4.18.42",
   "shellVersion": 68,
   "targetVersion": "4.18.2",
   "updatePolicy": {
