@@ -2607,3 +2607,109 @@
   moT=setTimeout(scan,120);}).observe(document.body,{childList:true,subtree:true});}catch(e){}
  window.NX_ABSTRACT={cnUrls:cnUrls,isJunkSlide:isJunkSlide,scan:scan};
 })();
+/* __NX_MAINT_PLAYFIX41__ 4.18.41 播放键卡住+加载慢(2026-12-16用户两段录屏)
+   录屏1/2:居中条冻在封面、中央播放键常驻,滑到下一条同样冻住。
+   根因:点视频暂停置 nxUserPaused=1;点播放键时 v41714 的 pointerdown
+   因单播放器守卫直接返回、click 又排除 .nx-play-badge,暂停标记永不清除,
+   单播放器/audioguard 都拒绝起播 -> 播放键点了没反应、条条冻住。
+   加载慢:单播放器 sources() 固定镜像顺序(服务器排第3),硬卡死等4秒
+   才逐个换线,慢线连环等;maint 的大陆专线只改了 mirrorUrls 入口,
+   没进单播放器实际取源。
+   修复:①播放键/居中条点击捕获层清标记+强制起播(静音起、playing开声);
+   ②滑到新条自动清旧暂停标记(手动暂停只管当前条);
+   ③徽标只在真手动暂停时显示,缓冲中显示加载圈不显示播放键;
+   ④五线 Range 首字节竞速选最快并记住(srcPref),当前条1.8秒无进度
+   立即切最快线(不等4秒逐个试),保留进度;当前条播稳后预热下一条。 */
+(function(){if(window.__NX_MAINT_PLAYFIX41__)return;window.__NX_MAINT_PLAYFIX41__=1;
+ var GH="https://github.com/panpan88565-crypto/nexora-china-app/releases/download/";
+ var WORKER="https://nexora-api.panpan88565.workers.dev/media/";
+ var st=document.createElement("style");st.textContent=
+  ".nx-loadspin{position:absolute;left:50%;top:50%;width:44px;height:44px;margin:-22px 0 0 -22px;border-radius:50%;border:3px solid rgba(255,255,255,.25);border-top-color:#fff;z-index:36;pointer-events:none;animation:nxspin .8s linear infinite;display:none}"+
+  ".nx-loadspin.show{display:block}@keyframes nxspin{to{transform:rotate(360deg)}}";
+ document.head.appendChild(st);
+ function tail(u){u=String(u||"");
+  var i=u.indexOf("releases/download/");if(i>=0)return u.slice(i+18);
+  if(u.indexOf(WORKER)===0)return u.slice(WORKER.length);return "";}
+ function lines(u){var t=tail(u);if(!t)return[u];var g=GH+t;
+  return [WORKER+t,"https://gh-proxy.org/"+g,"https://ghfast.top/"+g,
+   "https://gh-proxy.com/"+g,g];}
+ /* 单播放器 sources() 顺序:gh-proxy.org,gh-proxy.com,服务器,ghfast,直连;
+    srcPref 下标把最快线顶到第一 */
+ function prefIdx(url){if(url.indexOf(WORKER)===0)return 2;
+  if(url.indexOf("gh-proxy.org")>=0)return 0;
+  if(url.indexOf("gh-proxy.com")>=0)return 1;
+  if(url.indexOf("ghfast")>=0)return 3;return 4;}
+ var fastest="";try{fastest=localStorage.getItem("nexcn.fastLine")||"";}catch(e){}
+ function race(u,cb){var ls=lines(u);if(ls.length<2){cb(u);return;}
+  var done=false,pending=ls.length;
+  ls.forEach(function(url){var t0=Date.now(),ctl=null;
+   try{ctl=new AbortController();}catch(e){}
+   var to=setTimeout(function(){try{ctl&&ctl.abort();}catch(e){}},2500);
+   fetch(url,{headers:{Range:"bytes=0-1023"},signal:ctl?ctl.signal:undefined})
+    .then(function(r){clearTimeout(to);if(done)return;
+     if(r.ok||r.status===206){done=true;fastest=url.split("releases/download/")[0];
+      try{localStorage.setItem("nexcn.fastLine",fastest);
+       sessionStorage.setItem("nexcn.srcPref",String(prefIdx(url)));}catch(e){}
+      cb(url);}else if(--pending<=0&&!done){done=true;cb(ls[0]);}})
+    .catch(function(){clearTimeout(to);
+     if(--pending<=0&&!done){done=true;cb(ls[0]);}});});}
+ function feed(){return document.getElementById("videoFeed");}
+ function slides(){var f=feed();return f?[].slice.call(f.querySelectorAll(".videoslide")):[];}
+ function active(){var best=null,bd=1e9;
+  slides().forEach(function(s){var r=s.getBoundingClientRect();
+   if(r.bottom<=0||r.top>=innerHeight)return;
+   var d=Math.abs((r.top+r.bottom)/2-innerHeight/2);
+   if(d<bd){bd=d;best=s;}});return best;}
+ function forcePlay(s){var v=s&&s.querySelector("video");if(!v)return;
+  s.dataset.nxUserPaused="0";v.preload="auto";
+  if(v.readyState<2&&tail(v.dataset.nxSrc||v.src)){
+   race(v.dataset.nxSrc||v.src,function(url){
+    if(s!==active())return;
+    if(v.getAttribute("src")!==url){var t=v.currentTime||0;v.muted=true;
+     v.src=url;v.load();
+     v.addEventListener("loadedmetadata",function once(){
+      v.removeEventListener("loadedmetadata",once);
+      if(t>0.25)try{v.currentTime=t;}catch(e){}
+      var p=v.play();if(p&&p.catch)p.catch(function(){});});}
+    else{var p=v.play();if(p&&p.catch)p.catch(function(){});}});}
+  else{v.muted=true;var p=v.play();if(p&&p.catch)p.catch(function(){});}}
+ /* ①播放键点击:捕获层清标记起播,不让旧逻辑吞掉 */
+ document.addEventListener("click",function(e){
+  var b=e.target.closest&&e.target.closest(".nx-play-badge");if(!b)return;
+  var s=b.closest(".videoslide");if(!s)return;
+  e.preventDefault();e.stopPropagation();forcePlay(s);},true);
+ var lastActive=null,lastT=-1,lastProg=Date.now(),switching=0;
+ function tick(){var s=active();if(!s)return;var v=s.querySelector("video");
+  if(s!==lastActive){lastActive=s;lastT=-1;lastProg=Date.now();
+   /* ②滑到新条:清旧暂停标记,自动起播 */
+   if(s.dataset.nxUserPaused==="1")s.dataset.nxUserPaused="0";
+   if(v&&v.paused&&!document.hidden)forcePlay(s);
+   /* 预热下一条首段(当前条已出帧才抢带宽由下方判断) */}
+  if(!v)return;
+  var badge=s.querySelector(":scope > .nx-play-badge");
+  var spin=s.querySelector(":scope > .nx-loadspin");
+  if(!spin){spin=document.createElement("div");spin.className="nx-loadspin";
+   s.appendChild(spin);}
+  var manual=s.dataset.nxUserPaused==="1"&&v.paused;
+  var buffering=!manual&&(v.paused||v.readyState<3)&&!v.ended&&
+   tail(v.dataset.nxSrc||v.src);
+  if(badge)badge.classList.toggle("show",!!manual);
+  spin.classList.toggle("show",!!buffering&&Date.now()-lastProg>600);
+  if(Math.abs((v.currentTime||0)-lastT)>0.15){lastT=v.currentTime;lastProg=Date.now();}
+  var ahead=0;try{if(v.buffered.length)
+   ahead=v.buffered.end(v.buffered.length-1)-v.currentTime;}catch(e){}
+  /* ④1.8秒无进度且缓冲不足:竞速切最快线,不等4秒 */
+  if(!manual&&!document.hidden&&Date.now()-lastProg>1800&&ahead<0.5&&
+     Date.now()-switching>3000&&tail(v.dataset.nxSrc||v.src)){
+   switching=Date.now();lastProg=Date.now();forcePlay(s);}
+  /* 当前条播稳:预热下一条前512KB进缓存 */
+  if(!v.paused&&v.readyState>=3&&!s.dataset.nxWarmed){
+   s.dataset.nxWarmed="1";var all=slides(),nx=all[all.indexOf(s)+1];
+   var nv=nx&&nx.querySelector("video");
+   var nu=nv&&(nv.dataset.nxSrc||nv.getAttribute("src"));
+   if(nu&&tail(nu)){var ls=lines(nu);
+    var pick=ls.filter(function(x){return fastest&&x.indexOf(fastest)===0;})[0]||ls[0];
+    try{fetch(pick,{headers:{Range:"bytes=0-524287"}}).catch(function(){});}catch(e){}}}}
+ setInterval(tick,300);tick();
+ window.NX_PLAYFIX41={forcePlay:forcePlay,race:race,lines:lines,tick:tick};
+})();
