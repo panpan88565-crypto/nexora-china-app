@@ -1796,3 +1796,98 @@
  window.NX_MANUAL_REFRESH={markManual:markManual,allowed:allowed,
   isManual:isManual};
 })();
+
+/* 4.18.34 audio bleed round 3 (user recording 12:36: previous video's
+   audio carries into the next after swipe). Why rounds 1-2 still leaked:
+   during the swipe/snap transition the OLD slide is still the geometric
+   centre / single-player "cur", so its playing handler legitimately
+   unmutes it, and the guards only re-mute on the next 100-150ms poll --
+   by then the old audio is already sounding over the new picture, and
+   WebView pause() does not always cut the audio track instantly.
+   Fix is transition-first, not poll-first:
+   (1) muted-setter gate: a feed video may only become unmuted while it
+       is >=85% on screen AND centred; any unmute attempt for a
+       partially-offscreen feed video is refused at the property level,
+       so no manager (single-player included) can re-voice the old one.
+   (2) swipe silence: touchmove/wheel/scroll on the feed immediately
+       mutes+pauses every feed video that is not the settled centre;
+       the fully-offscreen one also loses its src (hard decoder stop).
+   (3) settle release: 140ms after scrolling stops, only the centred
+       slide resumes (muted first, unmute on playing); others stay
+       paused+muted. Detail-page / friend / audio / camera exempt. */
+(function(){if(window.__NX_MAINT_AUDIOBLEED3__)return;
+ window.__NX_MAINT_AUDIOBLEED3__=1;
+ function feed(){return document.getElementById("videoFeed");}
+ function inFeed(v){return !!(v&&v.closest&&v.closest("#videoFeed"));}
+ function vis(v){if(!v.isConnected)return 0;
+  var r=v.getBoundingClientRect();if(!r.width||!r.height)return 0;
+  var w=Math.max(0,Math.min(r.right,innerWidth)-Math.max(r.left,0));
+  var h=Math.max(0,Math.min(r.bottom,innerHeight)-Math.max(r.top,0));
+  return (w*h)/(r.width*r.height);}
+ function centred(v){if(!v.isConnected)return false;
+  var r=v.getBoundingClientRect();
+  return vis(v)>=0.85&&
+   Math.abs((r.top+r.bottom)/2-innerHeight/2)<=innerHeight*0.15;}
+ function maySound(v){
+  if(!v||v.srcObject)return false;
+  if(v.tagName==="AUDIO")return true;
+  if(!inFeed(v))return vis(v)>0.35;/* detail/friend video on screen */
+  return centred(v);}
+ /* (1) property-level unmute gate */
+ try{var proto=HTMLMediaElement.prototype;
+  var desc=Object.getOwnPropertyDescriptor(proto,"muted");
+  if(desc&&desc.set&&!proto.__nxMutedGate){
+   Object.defineProperty(proto,"muted",{configurable:true,enumerable:true,
+    get:desc.get,
+    set:function(val){
+     if(val===false&&this.tagName==="VIDEO"&&!maySound(this)){
+      desc.set.call(this,true);this.__nxGuardMuted=1;return;}
+     desc.set.call(this,val);}});
+   proto.__nxMutedGate=1;}}catch(e){}
+ function silence(v,hard){if(!v||v.srcObject)return;
+  try{v.muted=true;if(!v.paused)v.pause();}catch(e){}
+  if(hard&&v.getAttribute&&v.getAttribute("src")){
+   try{if(v.dataset&&!v.dataset.nxSrc)
+     v.dataset.nxSrc=v.getAttribute("src");
+    v.removeAttribute("src");v.load();}catch(e){}}}
+ var settleTimer=0,swiping=false;
+ function onSwipe(){
+  var f=feed();if(!f)return;swiping=true;
+  f.querySelectorAll("video").forEach(function(v){
+   if(centred(v))return;
+   silence(v,vis(v)===0&&!v.paused);});
+  clearTimeout(settleTimer);
+  settleTimer=setTimeout(settle,140);}
+ function settle(){swiping=false;
+  if(document.hidden||window.__nxAppBackground)return;
+  var f=feed();if(!f)return;
+  var best=null;
+  f.querySelectorAll(".videoslide").forEach(function(s){
+   var v=s.querySelector("video");if(!v)return;
+   if(centred(v))best=v;else silence(v,false);});
+  if(!best)return;
+  var slide=best.closest(".videoslide");
+  if(slide&&slide.dataset.nxUserPaused==="1")return;
+  if(best.paused){try{best.muted=true;
+   var p=best.play();if(p&&p.catch)p.catch(function(){});}catch(e){}}
+  else if(best.muted&&best.readyState>=3){
+   try{best.muted=false;}catch(e){}}}
+ ["touchmove","wheel"].forEach(function(ev){
+  document.addEventListener(ev,function(e){
+   if(e.target&&e.target.closest&&e.target.closest("#videoFeed"))
+    onSwipe();},{capture:true,passive:true});});
+ document.addEventListener("scroll",function(e){
+  if(e.target===feed())onSwipe();},true);
+ document.addEventListener("touchend",function(){
+  clearTimeout(settleTimer);settleTimer=setTimeout(settle,160);},true);
+ /* playing/unmute of a non-centred feed video: cut in the same task */
+ ["playing","volumechange"].forEach(function(ev){
+  document.addEventListener(ev,function(e){var v=e.target;
+   if(!v||v.tagName!=="VIDEO"||v.srcObject||!inFeed(v))return;
+   if(!centred(v)&&(!v.paused||!v.muted))silence(v,false);
+   else if(ev==="playing"&&centred(v)&&v.muted&&!swiping){
+    try{v.muted=false;}catch(err){}}
+  },true);});
+ window.NX_AUDIOBLEED3={settle:settle,centred:centred,
+  isSwiping:function(){return swiping;}};
+})();
