@@ -1104,3 +1104,77 @@
  enforce();
  window.NX_AUDIOGUARD={enforce:enforce,owner:owner};
 })();
+
+/* 4.18.25 Nexora China holiday emoji UI (own design): statutory-holiday
+   activities + self-designed sticker elements. Solar fixed dates + lunar
+   dates via Intl Chinese calendar; banner, falling deco, holiday stickers
+   injected into chat/comment emoji rows, accent theme. */
+(function(){if(window.__NX_MAINT_HOLIDAY__)return;window.__NX_MAINT_HOLIDAY__=1;
+ var H=[
+  {id:"yuandan",name:"元旦",statutory:1,solar:[1,1],days:1,color:"#e63946",grad:"linear-gradient(135deg,#ff5a5f,#ff9a3d)",deco:["🎆","✨","🎉","🧧"],greet:"新年快乐，万事顺意",act:"新年活动 · 发一条新年日常，集齐祝福贴纸",stickers:[["🎆","跨年"],["🧧","红包"],["✨","新年好"],["🎉","庆祝"],["🥂","干杯"],["🌅","日出"]]},
+  {id:"chunjie",name:"春节",statutory:1,lunar:[1,1],days:4,color:"#d90429",grad:"linear-gradient(135deg,#d90429,#ff7b00)",deco:["🧧","🏮","🧨","🐲"],greet:"新春快乐，龙马精神",act:"春节活动 · 拜年贴纸限时上架，给好友发拜年日常",stickers:[["🧧","恭喜发财"],["🏮","灯笼"],["🧨","鞭炮"],["🥟","饺子"],["🐲","舞龙"],["🍊","大吉大利"]]},
+  {id:"yuanxiao",name:"元宵节",statutory:0,lunar:[1,15],days:1,color:"#f77f00",grad:"linear-gradient(135deg,#fcbf49,#f77f00)",deco:["🏮","🌕","✨"],greet:"元宵快乐，团团圆圆",act:"元宵活动 · 猜灯谜赢贴纸",stickers:[["🏮","花灯"],["🍡","汤圆"],["🌕","满月"],["🧩","灯谜"]]},
+  {id:"qingming",name:"清明节",statutory:1,solar:[4,4],days:1,color:"#2a9d8f",grad:"linear-gradient(135deg,#2a9d8f,#90e0a8)",deco:["🌿","🌸","🕊️"],greet:"清明安康，春和景明",act:"清明活动 · 踏青日常，记录春天的样子",stickers:[["🌿","踏青"],["🌸","春花"],["🪁","风筝"],["🍃","青团"]]},
+  {id:"laodong",name:"劳动节",statutory:1,solar:[5,1],days:1,color:"#e76f51",grad:"linear-gradient(135deg,#e76f51,#f4a261)",deco:["💪","🌻","✨"],greet:"劳动节快乐，辛苦了",act:"五一活动 · 假期旅行日常征集",stickers:[["💪","加油"],["🌻","向阳"],["🧳","出游"],["☀️","假期"]]},
+  {id:"duanwu",name:"端午节",statutory:1,lunar:[5,5],days:1,color:"#1b7a43",grad:"linear-gradient(135deg,#1b7a43,#7bc950)",deco:["🎋","🛶","🌿"],greet:"端午安康",act:"端午活动 · 赛龙舟贴纸，晒粽子日常",stickers:[["🛶","龙舟"],["🍙","粽子"],["🎋","艾草"],["🧵","五彩绳"]]},
+  {id:"qixi",name:"七夕",statutory:0,lunar:[7,7],days:1,color:"#c9184a",grad:"linear-gradient(135deg,#ff4d6d,#c9184a)",deco:["💗","✨","🌌"],greet:"七夕快乐",act:"七夕活动 · 心动贴纸限时",stickers:[["💗","心动"],["🌌","鹊桥"],["🌹","玫瑰"],["✨","星河"]]},
+  {id:"zhongqiu",name:"中秋节",statutory:1,lunar:[8,15],days:1,color:"#4361ee",grad:"linear-gradient(135deg,#3a0ca3,#f9c74f)",deco:["🌕","🏮","🐇"],greet:"中秋快乐，月圆人圆",act:"中秋活动 · 晒月亮日常，月饼贴纸",stickers:[["🌕","圆月"],["🥮","月饼"],["🐇","玉兔"],["🏮","花灯"]]},
+  {id:"guoqing",name:"国庆节",statutory:1,solar:[10,1],days:3,color:"#c1121f",grad:"linear-gradient(135deg,#c1121f,#ffba08)",deco:["🇨🇳","🎆","✨"],greet:"国庆快乐，山河锦绣",act:"国庆活动 · 我和祖国合个影，旅行日常征集",stickers:[["🇨🇳","国庆"],["🎆","烟花"],["🏮","华灯"],["🌄","山河"]]},
+  {id:"chongyang",name:"重阳节",statutory:0,lunar:[9,9],days:1,color:"#9d4edd",grad:"linear-gradient(135deg,#9d4edd,#ff9e00)",deco:["🌼","🍂"],greet:"重阳安康，敬老爱老",act:"重阳活动 · 陪家人登高日常",stickers:[["🌼","菊花"],["⛰️","登高"],["🍂","秋意"]]},
+  {id:"dongzhi",name:"冬至",statutory:0,solar:[12,21],days:1,color:"#457b9d",grad:"linear-gradient(135deg,#1d3557,#a8dadc)",deco:["❄️","🥟","✨"],greet:"冬至快乐，记得吃饺子",act:"冬至活动 · 饺子汤圆贴纸，冬日日常",stickers:[["🥟","饺子"],["🍡","汤圆"],["❄️","初雪"],["🧣","围巾"]]},
+  {id:"chuxi",name:"除夕",statutory:1,lunar:[12,30],days:1,color:"#d90429",grad:"linear-gradient(135deg,#9d0208,#ff7b00)",deco:["🧧","🏮","🎆"],greet:"除夕快乐，岁岁平安",act:"除夕活动 · 年夜饭日常征集",stickers:[["🧧","压岁钱"],["🍲","年夜饭"],["🏮","守岁"],["🎆","烟花"]]}
+ ];
+ function lunarMD(d){try{var p=new Intl.DateTimeFormat("zh-Hans-u-ca-chinese",{month:"numeric",day:"numeric"}).formatToParts(d);
+  var m=0,day=0;p.forEach(function(x){if(x.type==="month")m=parseInt(x.value,10);if(x.type==="day")day=parseInt(x.value,10);});
+  return[m,day];}catch(e){return[0,0];}}
+ function match(h,d){if(h.solar)return d.getMonth()+1===h.solar[0]&&d.getDate()>=h.solar[1]&&d.getDate()<h.solar[1]+h.days;
+  var lm=lunarMD(d);return lm[0]===h.lunar[0]&&lm[1]>=h.lunar[1]&&lm[1]<h.lunar[1]+h.days;}
+ function find(now){now=now||new Date();
+  for(var i=0;i<H.length;i++)if(match(H[i],now))return{holiday:H[i],today:true,inDays:0};
+  for(var k=1;k<=14;k++){var d=new Date(now.getTime()+k*864e5);
+   for(var j=0;j<H.length;j++)if(match(H[j],d))return{holiday:H[j],today:false,inDays:k};}
+  return null;}
+ var cur=find();if(!cur)return;var h=cur.holiday;
+ document.documentElement.style.setProperty("--nx-holiday",h.color);
+ var css=".nx-holiday-pill{position:fixed;top:calc(env(safe-area-inset-top,0px) + 52px);left:50%;transform:translateX(-50%);z-index:19980;display:flex;align-items:center;gap:8px;max-width:92vw;padding:8px 14px;border-radius:999px;color:#fff;font-size:13px;font-weight:700;box-shadow:0 8px 24px rgba(0,0,0,.25);background:"+h.grad+";cursor:pointer}"+
+ ".nx-holiday-pill small{font-weight:500;opacity:.92;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}"+
+ ".nx-holiday-pill button{border:0;background:rgba(255,255,255,.25);color:#fff;width:20px;height:20px;border-radius:50%;line-height:1;flex:none}"+
+ ".nx-holiday-deco{position:fixed;top:-40px;z-index:19979;pointer-events:none;animation:nxHolFall linear forwards}"+
+ "@keyframes nxHolFall{to{transform:translateY(110vh) rotate(300deg);opacity:.15}}"+
+ ".nx-holiday-sticker{display:inline-flex;flex-direction:column;align-items:center;gap:1px;border:0;border-radius:16px;padding:6px 10px;margin:2px;color:#fff;background:"+h.grad+";font-size:20px;line-height:1.1;box-shadow:0 4px 12px rgba(0,0,0,.18)}"+
+ ".nx-holiday-sticker small{font-size:10px;font-weight:700}";
+ var st=document.createElement("style");st.textContent=css;document.head.appendChild(st);
+ function insertEmoji(e){var el=document.activeElement;
+  if(!el||!/^(INPUT|TEXTAREA)$/.test(el.tagName))el=document.querySelector(".nx-dm-form input,.nx-dm-form textarea,input[type=text],textarea");
+  if(!el)return;var s=el.selectionStart==null?el.value.length:el.selectionStart;
+  el.value=el.value.slice(0,s)+e+el.value.slice(el.selectionEnd==null?s:el.selectionEnd);
+  el.dispatchEvent(new Event("input",{bubbles:true}));el.focus();}
+ function injectStickers(){document.querySelectorAll(".nx-dm-emojirow,.nx416-emoji-row").forEach(function(row){
+   if(row.querySelector(".nx-holiday-sticker"))return;
+   h.stickers.slice().reverse().forEach(function(s){var b=document.createElement("button");
+    b.type="button";b.className="nx-holiday-sticker";b.title=h.name+" · "+s[1];
+    b.innerHTML=s[0]+"<small>"+s[1]+"</small>";
+    b.onclick=function(ev){ev.preventDefault();insertEmoji(s[0]);};
+    row.insertBefore(b,row.firstChild);});});}
+ function showPill(){var key="nx.holiday.dismiss."+h.id+"."+new Date().toDateString();
+  try{if(localStorage.getItem(key))return;}catch(e){}
+  if(document.querySelector(".nx-holiday-pill"))return;
+  var pill=document.createElement("div");pill.className="nx-holiday-pill";
+  pill.innerHTML="<span>"+h.deco[0]+"</span><span>"+(cur.today?h.name+" · "+h.greet:"距"+h.name+"还有"+cur.inDays+"天")+"</span><small>"+h.act+"</small><button aria-label='关闭'>×</button>";
+  pill.querySelector("button").onclick=function(ev){ev.stopPropagation();pill.remove();
+   try{localStorage.setItem(key,"1");}catch(e){}};
+  document.body.appendChild(pill);
+  setTimeout(function(){if(pill.parentNode)pill.remove();},12000);}
+ function deco(){if(!cur.today)return;
+  if(window.matchMedia&&matchMedia("(prefers-reduced-motion: reduce)").matches)return;
+  try{if(localStorage.getItem("nx.lowdata.mode")==="on")return;}catch(e){}
+  for(var i=0;i<14;i++){(function(i){var s=document.createElement("span");
+   s.className="nx-holiday-deco";s.textContent=h.deco[i%h.deco.length];
+   s.style.left=(4+Math.random()*92)+"vw";s.style.fontSize=(18+Math.random()*16)+"px";
+   s.style.animationDuration=(4+Math.random()*4)+"s";s.style.animationDelay=(Math.random()*2.5)+"s";
+   document.body.appendChild(s);setTimeout(function(){s.remove();},11000);})(i);}}
+ function boot(){showPill();deco();injectStickers();
+  new MutationObserver(function(){injectStickers();}).observe(document.body,{childList:true,subtree:true});}
+ if(document.body)boot();else document.addEventListener("DOMContentLoaded",boot);
+ window.NX_HOLIDAY={current:cur,all:H,find:find};
+})();

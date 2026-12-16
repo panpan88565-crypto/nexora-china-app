@@ -3,16 +3,16 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "d6ecb1453e67227265d72e9d37222558a2e3b56ea2232bc0978b1216a5ca4bc9",
+      "hash": "a00b67edb868b46f766e87becd0abed472ae1c2da171d3f318aab4d03ae29673",
       "path": "maint-20261216.js",
-      "size": 73743,
+      "size": 82860,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     }
   ],
-  "generatedAt": "2026-12-16T03:33:27.679326Z",
+  "generatedAt": "2026-12-16T03:36:00.039635Z",
   "minShellVersion": 36,
-  "notes": "静默维护：修复视频串音，只允许当前可见视频出声，其余立即静音暂停。维护已更新，请重启应用生效。",
-  "resourceVersion": "4.18.24",
+  "notes": "静默维护：中国版法定节假日活动与自设计表情贴纸UI（节日横幅/飘落装饰/聊天节日贴纸）。维护已更新，请重启应用生效。",
+  "resourceVersion": "4.18.25",
   "shellVersion": 68,
   "targetVersion": "4.18.2",
   "updatePolicy": {
