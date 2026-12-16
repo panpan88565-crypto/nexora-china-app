@@ -579,3 +579,115 @@
  }catch(e){}}
  scan();setInterval(scan,900);
 })();
+
+// 2026-12-16 奈索拉小助手豆包式问答(资源4.18.16):多轮上下文+追问建议+敏感话题迁移
+// 由奈索拉官方运营监管,不接ChatGPT等外部大模型;本地规则引擎,知识库优先,不编造实时数据。
+(function(){
+ if(typeof window==="undefined"||!window.NEXORA_ASSISTANT||window.__NX_ASSISTANT_DOUBAO)return;
+ window.__NX_ASSISTANT_DOUBAO=1;
+ var A=window.NEXORA_ASSISTANT,orig=A.answer;
+ A.greeting="你好呀，我是奈索拉小助手 👋 由奈索拉官方运营监管，有应必答。\n\n你可以像聊天一样问我：查奈索拉功能、想标题文案、做计划清单、聊旅行美食，或者把搜索里没看懂的发来继续追问。我会记住我们正在聊的话题，你说「详细点」「举个例子」我也接得住。";
+ A.quick=["帮我想个视频标题","怎么做旅行计划？","推荐流怎么刷？","心情不好陪我聊聊","怎么申请黄V？","帮我写一句生日祝福"];
+ function ctx(){try{return JSON.parse(localStorage.getItem("nexcn.assistantCtx")||"{}");}catch(e){return{};}}
+ function save(c){try{localStorage.setItem("nexcn.assistantCtx",JSON.stringify(c));}catch(e){}}
+ function topicOf(s){
+  var t=s.replace(/^(请问|帮我|我想知道|想问一下|问一下|关于|聊聊|说说|怎么做|如何做|推荐一下|推荐)[，,：:\s]*/,"")
+   .replace(/[？?！!。.\s]+$/,"")
+   .replace(/(是什么|是啥|什么意思|怎么做|如何做|怎么办|为什么|为啥|哪个好|推荐一下|推荐|多少钱|在哪里|在哪|什么时候|是谁|怎么样|好不好|详细点|展开讲讲|举个例子)$/,"")
+   .trim().slice(0,40);
+  return t||s.slice(0,40);
+ }
+ function follow(intent,t){
+  var m={
+   how:["把我的情况发你，帮我拆步骤","有没有更简单的方法？","新手容易踩什么坑？"],
+   why:["那怎么解决？","举个例子说明一下","还有其他原因吗？"],
+   compare:["我预算有限，选哪个？","只看效果选哪个？","帮我直接下结论"],
+   recommend:["预算低一点的呢？","适合新手的呢？","有什么避坑提醒？"],
+   price:["怎么判断值不值？","有没有平替？","什么时候买划算？"],
+   where:["开放时间怎么确认？","附近还有什么好玩的？","帮我排个路线"],
+   write:["再来三个不同风格的","写得更简短一点","换成活泼一点的语气"],
+   plan:["帮我排成一天的行程","预算有限怎么调整？","列个出发前清单"],
+   mood:["陪我聊聊今天的事","讲个轻松的小故事","推荐一条治愈视频"],
+   kb:["还有其他功能吗？","操作时要注意什么？","没成功怎么办？"],
+   what:["详细点展开讲讲","举个例子","它适合什么样的人？"]
+  };
+  var arr=m[intent]||m.what;
+  return "\n\n💬 你还可以追问："+arr.map(function(x){return "「"+x+"」";}).join(" ");
+ }
+ /* 敏感话题:豆包式温和迁移——不展开、不说教、不复述,自然转到安全话题 */
+ function sensitive(s){
+  if(/自杀|自残|不想活|结束生命|割腕|跳楼/.test(s))
+   return "我听到了，你现在一定很难受。先别一个人扛着：请马上联系身边信任的人陪你，或拨打 110 / 120 寻求帮助，你的安全比什么都重要。\n\n等你缓一点，我可以陪你慢慢聊聊今天发生了什么，或者一起想一件小小的好事，好吗？";
+  if(/色情|裸聊|约炮|成人视频|未成年.*(性|裸)|儿童色情/.test(s))
+   return "这个方向我不太方便展开聊，咱们换个轻松的吧～\n\n比如聊聊最近好看的旅行视频、想个有趣的标题文案，或者看看奈索拉有什么新功能，你想先聊哪个？"+follow("mood","");
+  if(/赌博|博彩|彩票预测|稳赚|刷单|诈骗|洗钱|毒品|制毒|枪支|炸弹|爆炸物|黑客|盗号|破解密码|人肉搜索|身份证号.*查|开房记录/.test(s))
+   return "这类事情我帮不上忙，也怕你吃亏，咱们就不往这个方向聊啦。\n\n换个话题怎么样：旅行攻略、美食推荐、视频创作灵感，或者奈索拉的玩法，我都能陪你聊。"+follow("recommend","");
+  if(/政治|领导人|政党|游行|示威|分裂|独立运动|敏感事件|审查|翻墙|VPN.*翻|宗教极端|邪教/.test(s))
+   return "这个话题我不太方便展开，怕聊偏了对你也不好，咱们换个轻松的吧～\n\n最近有什么好玩的？旅行、美食、萌宠、视频创作，或者奈索拉的新功能，挑一个我陪你聊。"+follow("what","");
+  if(/确诊|开药|药量|手术.*做不做|法律.*官司.*赢|投资.*稳赚|股票.*买哪/.test(s))
+   return "这个问题关系到你的健康/权益，我不能替专业人士下结论，建议咨询医生、律师等专业人士，以他们的意见为准。\n\n我可以先帮你把要问的问题列成清单，免得面谈时漏掉，你看需要吗？"+follow("plan","");
+  return "";
+ }
+ function arith(s){
+  var m=s.replace(/，/g,"").match(/(-?\d+(?:\.\d+)?\s*(?:[+\-*/x×÷]\s*-?\d+(?:\.\d+)?)+)/);
+  if(!m||!/等于|多少|计算|算一下|\+|\-|\*|\/|×|÷/.test(s))return "";
+  var expr=m[1].replace(/[x×]/g,"*").replace(/÷/g,"/");
+  if(!/^[\d+\-*/.()\s]+$/.test(expr))return "";
+  try{var v=Function('"use strict";return('+expr+")")();
+   if(typeof v!=="number"||!isFinite(v))return "";
+   return "算好啦："+expr.replace(/\*/g,"×").replace(/\//g,"÷")+" = "+(Math.round(v*1e10)/1e10)+" ✅\n\n还要算别的直接发我就行。";
+  }catch(e){return "";}
+ }
+ A.answer=function(q){
+  var s=String(q||"").trim(),c=ctx();
+  if(!s)return "我在呢 👋 直接把问题发给我就行，比如「帮我想个视频标题」。";
+  var sen=sensitive(s);if(sen)return sen;
+  if(/你是谁|你叫什么|你是chatgpt|你是豆包|什么模型|谁监管|谁运营你/i.test(s))
+   return "我是奈索拉小助手，奈索拉的官方AI助理，由奈索拉官方运营监管，不接外部大模型。\n\n我的本事是：答奈索拉的功能问题、陪你聊天、帮你想文案做计划、接着上文继续追问。实时新闻和价格我不编造，会告诉你去哪核实。"+follow("kb","");
+  if(/^(你好|您好|hi|hello|在吗|哈喽)[呀啊!！。.\s]*$/i.test(s))
+   return "你好呀 👋 今天想聊点什么？查功能、想文案、做计划，或者单纯聊聊天都可以。"+follow("mood","");
+  if(/谢谢|感谢|辛苦了/.test(s)&&s.length<20)
+   return "不客气，能帮上忙我也开心 😊 还有别的想问的随时发我。"+follow(c.intent||"what",c.topic||"");
+  /* 多轮追问:接上文话题 */
+  var isFollow=/^(详细点|展开讲讲|继续|然后呢|举个例子|换个说法|简单点|说人话|那它|它呢|这个呢|为什么呢|怎么做呢|还有呢)[？?！!。.\s]*$/.test(s)
+    ||/^(那|它|这个|上面说的)/.test(s)&&s.length<18;
+  if(isFollow&&c.topic){
+   var t0=c.topic;
+   if(/例子/.test(s))return "举个例子说「"+t0+"」：先看一个最常见的场景，条件对上了，结果通常就顺；条件差一点，体验就会打折。所以判断时先核对你的场景和例子像不像，再决定照不照做。\n\n把你的具体情况发我，我按你的条件举更贴的例子。"+follow(c.intent||"what",t0);
+   if(/简单|人话/.test(s))return "简单说「"+t0+"」：先弄清它是什么、适不适合你，再决定要不要深入。别一上来就全都要，抓最关键的一点先试，顺了再加。"+follow(c.intent||"what",t0);
+   return "接着聊「"+t0+"」，展开说三层：\n1️⃣ 它是什么：先抓核心，别被边角信息带跑。\n2️⃣ 为什么重要：它影响的是效果、成本还是体验，分清主次。\n3️⃣ 怎么用：从最小的一步开始试，确认有效再扩大。\n\n你更想深入哪一层？把你的情况发我，我接着帮你拆。"+follow(c.intent||"what",t0);
+  }
+  var ar=arith(s);if(ar)return ar;
+  if(/几点|现在时间|今天.*日期|今天星期|几号/.test(s)){
+   var d=new Date(),wk=["日","一","二","三","四","五","六"][d.getDay()];
+   return "现在是 "+d.getFullYear()+"年"+(d.getMonth()+1)+"月"+d.getDate()+"日 星期"+wk+" "+String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0")+" ⏰\n\n需要我帮你安排今天的计划吗？"+follow("plan","");
+  }
+  if(/心情不好|难过|不开心|好累|压力大|焦虑|失眠|孤单|无聊/.test(s)){
+   save({topic:"心情",intent:"mood",turns:(c.turns||0)+1});
+   return "抱抱你 🫂 累了就先歇一会儿，不用马上把所有事都解决。\n\n想说说今天发生了什么吗？我听着，不评判。或者我陪你刷一条治愈的旅行视频、讲个轻松的小故事，你选一个。"+follow("mood","");
+  }
+  /* 奈索拉知识库优先(准确答复) */
+  var kb="";try{kb=orig(s)||"";}catch(e){}
+  var isKb=kb&&kb.indexOf("关于「")!==0&&kb.indexOf("「")!==0&&kb.indexOf("挑「")!==0&&kb.indexOf("比较「")!==0&&kb.indexOf("你好呀")!==0&&kb.indexOf("我在呢")!==0;
+  var intent="what";
+  if(/标题|文案|祝福|口号|简介|朋友圈|发帖.*写|写一/.test(s))intent="write";
+  else if(/计划|行程|攻略|清单|安排|路线/.test(s))intent="plan";
+  else if(/怎么做|如何|怎么|怎样|教程|步骤|方法/.test(s))intent="how";
+  else if(/为什么|为啥|原因|怎么回事/.test(s))intent="why";
+  else if(/哪个好|哪一个|区别|对比|还是/.test(s))intent="compare";
+  else if(/推荐|安利|值得|必去|必吃|必买/.test(s))intent="recommend";
+  else if(/多少钱|价格|费用|贵不贵/.test(s))intent="price";
+  else if(/在哪里|在哪|地址|位置|怎么去/.test(s))intent="where";
+  var t=topicOf(s);
+  save({topic:t,intent:isKb?"kb":intent,turns:(c.turns||0)+1,lastQ:s.slice(0,80)});
+  if(isKb)return kb+follow("kb",t);
+  if(intent==="write"){
+   var theme=t.replace(/帮我|给我|写|想|一个|一句|个|视频|标题|文案|祝福|生日/g,"").trim();if(!theme||theme.length<2)theme=/祝福|生日/.test(s)?"生日快乐":"日常分享";
+   return "给你几个「"+theme+"」的方向，挑顺眼的用：\n✨ 简洁版："+theme+"，刚刚好\n🌿 治愈版：把日子过成"+theme+"的样子\n🔥 吸睛版：没想到"+theme+"还能这样！\n\n告诉我视频内容和想要的语气（活泼/文艺/搞笑），我再给你定制。"+follow("write",t);
+  }
+  if(intent==="plan")
+   return "「"+t+"」我帮你这样排：\n1️⃣ 先定目标和预算，别贪多\n2️⃣ 按顺序列清单：必备的先准备，可选的最后\n3️⃣ 留出缓冲时间，计划赶不上变化时不慌\n4️⃣ 出发/开始前一天再核对一遍\n\n把城市、天数和预算发我，我帮你排成具体的行程表。"+follow("plan",t);
+  if(kb)return kb+follow(intent,t);
+  return "关于「"+t+"」，先抓三件事：它是什么、为什么大家在聊、适合什么样的人。第一次接触不用一次全弄懂，顺着你最感兴趣的那一点往下问就行，我陪你慢慢拆。"+follow("what",t);
+ };
+})();
