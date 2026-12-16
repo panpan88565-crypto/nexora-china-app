@@ -2,10 +2,10 @@
   "active": false,
   "endsAt": "",
   "etaText": "不停机维护，重启应用生效",
-  "id": "patch-20261216-audiobleed3",
+  "id": "patch-20261216-perf",
   "mode": "temporary",
-  "reason": "静默维护资源4.18.34已下发：串音根治第三轮（过渡期静音+非居中禁止开声+落位只恢复居中条），维护已更新，请重启应用生效。",
-  "resourceVersion": "4.18.34",
+  "reason": "静默维护资源4.18.35已下发：修复软件内卡顿（解码器窗口+屏外跳过渲染+滑动关毛玻璃/动画），维护已更新，请重启应用生效。",
+  "resourceVersion": "4.18.35",
   "title": "临时维护补丁已下发",
   "updatePolicy": {
     "forceBelow": "4.13.0",

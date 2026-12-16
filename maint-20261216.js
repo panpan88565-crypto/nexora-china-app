@@ -1891,3 +1891,111 @@
  window.NX_AUDIOBLEED3={settle:settle,centred:centred,
   isSwiping:function(){return swiping;}};
 })();
+
+/* 4.18.35 in-app lag fix (user 2026-12-16 14:25: fix the stutter).
+   Root causes on the vivo WebView: a 100-slide feed keeps ~100 <video>
+   decoders + posters in the DOM, every slide renders/paints even far
+   offscreen, backdrop-filter blur + danmaku animation + transitions run
+   during the swipe itself, and far slides keep preload/metadata fetches
+   competing with the playing one. Fix, without touching playback
+   ownership (audioguard/bleed3 stay authoritative):
+   (1) decoder window: only centre slide preload=auto, neighbours
+       metadata, distance>=2 paused+muted+preload=none, distance>=4
+       src removed (stored in dataset.nxSrc, same slot bleed3 uses) so
+       the decoder is actually freed; restored when back within 1.
+   (2) content-visibility:auto on slides so offscreen slides skip
+       layout/paint; intrinsic size pinned to the slide height so the
+       snap geometry does not move.
+   (3) while swiping (html.nx-scrolling): backdrop-filter, danmaku and
+       other animations, transitions and will-change are switched off,
+       restored 200ms after the scroll settles.
+   (4) poster/cover imgs get loading=lazy + decoding=async (centre
+       slide's poster stays eager). */
+(function(){if(window.__NX_MAINT_PERF__)return;window.__NX_MAINT_PERF__=1;
+ function modeOf(dist){dist=Math.abs(dist);
+  if(dist===0)return"auto";if(dist===1)return"metadata";
+  if(dist<4)return"none";return"unload";}
+ function feed(){return document.getElementById("videoFeed");}
+ try{var st=document.createElement("style");st.id="nx-perf-css";
+  st.textContent=
+   "#videoFeed .videoslide{content-visibility:auto;"+
+   "contain-intrinsic-size:auto 100dvh}"+
+   "html.nx-scrolling *,html.nx-scrolling *::before,"+
+   "html.nx-scrolling *::after{backdrop-filter:none!important;"+
+   "-webkit-backdrop-filter:none!important;"+
+   "animation-play-state:paused!important;"+
+   "transition:none!important;will-change:auto!important}"+
+   "html.nx-hidden .nx-danmaku,html.nx-hidden [class*=danmaku]"+
+   "{animation-play-state:paused!important}";
+  (document.head||document.documentElement).appendChild(st);}catch(e){}
+ var scrollTimer=0,scrollQueued=false;
+ function markScrolling(){
+  if(!scrollQueued){scrollQueued=true;
+   requestAnimationFrame(function(){scrollQueued=false;
+    try{document.documentElement.classList.add("nx-scrolling");}
+    catch(e){}});}
+  clearTimeout(scrollTimer);
+  scrollTimer=setTimeout(function(){
+   try{document.documentElement.classList.remove("nx-scrolling");}
+   catch(e){}enforce();},200);}
+ document.addEventListener("touchmove",markScrolling,
+  {capture:true,passive:true});
+ document.addEventListener("scroll",markScrolling,
+  {capture:true,passive:true});
+ document.addEventListener("visibilitychange",function(){
+  try{document.documentElement.classList.toggle("nx-hidden",
+   !!document.hidden);}catch(e){}});
+ function centreIndex(slides){
+  var f=feed();
+  if(f&&f.clientHeight>0&&typeof f.scrollTop==="number"){
+   var i=Math.round(f.scrollTop/f.clientHeight);
+   if(i>=0&&i<slides.length)return i;}
+  try{var cur=window.NX_SINGLE_PLAYER&&NX_SINGLE_PLAYER.current();
+   if(cur){var s=cur.closest&&cur.closest(".videoslide");
+    var j=slides.indexOf(s);if(j>=0)return j;}}catch(e){}
+  return 0;}
+ function enforce(){
+  var f=feed();if(!f)return 0;
+  var slides=[].slice.call(f.querySelectorAll(".videoslide"));
+  if(!slides.length)return 0;
+  var ci=centreIndex(slides),touched=0;
+  slides.forEach(function(s,i){
+   var mode=modeOf(i-ci);
+   var img=s.querySelector("img");
+   if(img){try{
+     if(Math.abs(i-ci)>1){img.loading="lazy";}
+     img.decoding="async";}catch(e){}}
+   var v=s.querySelector("video");if(!v||v.srcObject)return;
+   try{
+    if(mode==="auto"||mode==="metadata"){
+     if(!v.getAttribute("src")&&v.dataset&&v.dataset.nxSrc){
+      v.setAttribute("src",v.dataset.nxSrc);
+      v.preload=mode;v.load();touched++;}
+     else if(v.preload!==mode&&mode==="metadata"&&v.paused){
+      v.preload=mode;}
+     else if(mode==="auto"&&v.preload!=="auto"){v.preload="auto";}
+    }else{
+     if(!v.paused){v.muted=true;v.pause();touched++;}
+     if(v.preload!=="none")v.preload="none";
+     if(mode==="unload"&&v.getAttribute("src")){
+      if(v.dataset&&!v.dataset.nxSrc)
+       v.dataset.nxSrc=v.getAttribute("src");
+      v.removeAttribute("src");v.load();touched++;}
+    }
+   }catch(e){}
+  });
+  return touched;}
+ /* re-run when the feed rebuilds (childList only, not subtree: the
+    subtree observers elsewhere are part of the lag) */
+ var moTimer=0;
+ function watch(){
+  var f=feed();if(!f||f.__nxPerfWatched)return;
+  f.__nxPerfWatched=1;
+  try{new MutationObserver(function(){
+   clearTimeout(moTimer);moTimer=setTimeout(enforce,300);
+  }).observe(f,{childList:true});}catch(e){}}
+ setInterval(function(){watch();enforce();},2500);
+ setTimeout(function(){watch();enforce();},800);
+ window.NX_PERF={enforce:enforce,modeOf:modeOf,
+  centreIndex:centreIndex};
+})();
