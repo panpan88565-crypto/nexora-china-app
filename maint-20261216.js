@@ -497,3 +497,58 @@
  }
  scan();setInterval(scan,300);
 })();
+
+// 2026-12-16 语音识别授权后仍失败(资源4.18.14):预热麦克风权限+原生识别自动重试一次,不再误报权限
+(function(){
+ if(window.__NX_MAINT_VOICEFIX)return;window.__NX_MAINT_VOICEFIX=1;
+ var busy=false,tries=0;
+ function statusEl(){return document.querySelector(".nx-kb-voice-status");}
+ function btnEl(){return document.querySelector(".nx-kb-voice-btn");}
+ function setStatus(t){var s=statusEl();if(s)s.textContent=t;}
+ function insertText(text){
+  if(!text)return;
+  var inp=document.activeElement;
+  if(!inp||!/INPUT|TEXTAREA/.test(inp.tagName))
+   inp=document.querySelector("input:not([type=hidden]):not([type=password]),textarea");
+  if(!inp)return;
+  var s=inp.selectionStart==null?inp.value.length:inp.selectionStart;
+  var e=inp.selectionEnd==null?s:inp.selectionEnd;
+  inp.value=inp.value.slice(0,s)+text+inp.value.slice(e);
+  try{inp.setSelectionRange(s+text.length,s+text.length);}catch(err){}
+  inp.dispatchEvent(new Event("input",{bubbles:true}));
+  inp.dispatchEvent(new Event("change",{bubbles:true}));
+ }
+ function finish(ok){
+  busy=false;var b=btnEl();if(b)b.classList.remove("on");
+  setStatus(ok?"点麦克风开始说话":"没听清，请靠近麦克风再点一次");
+ }
+ function startNative(){
+  tries++;
+  window.__nxVoiceResult=function(text){finish(true);insertText(text);};
+  window.__nxVoiceError=function(){
+   if(tries<2){setStatus("正在重新连接语音识别…");setTimeout(startNative,700);return;}
+   finish(false);
+  };
+  var ok=false;
+  try{ok=window.NexoraNative&&NexoraNative.startVoiceInput&&NexoraNative.startVoiceInput("zh-CN");}catch(e){}
+  if(!ok){if(tries<2){setTimeout(startNative,700);}else finish(false);return;}
+  setStatus("正在听…再点一次停止");
+  var b=btnEl();if(b)b.classList.add("on");
+ }
+ document.addEventListener("pointerdown",function(ev){
+  var b=ev.target.closest&&ev.target.closest(".nx-kb-voice-btn");
+  if(!b)return;
+  ev.preventDefault();ev.stopPropagation();ev.stopImmediatePropagation();
+  if(busy){
+   try{window.NexoraNative&&NexoraNative.stopVoiceInput&&NexoraNative.stopVoiceInput();}catch(e){}
+   finish(true);return;
+  }
+  busy=true;tries=0;setStatus("正在打开麦克风…");
+  function go(){setTimeout(startNative,250);}
+  if(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia){
+   navigator.mediaDevices.getUserMedia({audio:true}).then(function(st){
+    st.getTracks().forEach(function(t){t.stop();});go();
+   }).catch(function(){go();});
+  }else go();
+ },true);
+})();
