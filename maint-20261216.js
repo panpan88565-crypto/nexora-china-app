@@ -2388,3 +2388,129 @@
  window.NX_TOPLOAD={coverFor:coverFor,mirrors:mirrors,stripGrid:stripGrid,
   playFeatured:playFeatured,syncFollowHead:syncFollowHead,feedLoad:feedLoad};
 })();
+
+/* __NX_MAINT_CNLOAD__ 4.18.39 精选页眉挡封面 + 中国大陆本地化加载
+   用户2026-12-16 15:04截图:精选标题栏压住第一张封面;15:07要求
+   服务器在中国大陆网络环境快速分发、网络环境中国本地化;15:08先修显示。
+   显示根因:v415旧样式给.nx-featured padding-top 54px、.nx-feat-head
+   sticky top:54px(当年给频道栏留位),但精选打开时频道栏已隐藏,
+   页眉悬空54px,网格封面从页眉底下滚过被挡,上方还留空白条。
+   修:页眉吸顶top:0占位不悬空,容器只留安全区,网格与页眉留12px,
+   副标题单行省略不挤标题。加载本地化:大陆时区/中文环境下按本机
+   实测给镜像线路打分排序(记住最快线路,下次开应用直接用,不再先
+   撞慢线路),视频/封面/清单统一走排序后线路,封面失败自动换下一
+   条线路,预连接镜像域名。只换未播放条目的地址,不碰正在播的视频,
+   不出声不串音。真机大陆直连速度待用户关VPN实测,不保证秒开。 */
+(function(){if(window.__NX_MAINT_CNLOAD__)return;window.__NX_MAINT_CNLOAD__=1;
+ try{var st=document.createElement("style");st.id="nx-maint-cnload";
+  st.textContent=
+   ".nx-featured{padding-top:env(safe-area-inset-top,0px)!important;scroll-padding-top:64px!important;overscroll-behavior:contain!important}"+
+   ".nx-feat-head{position:sticky!important;top:0!important;margin:0!important;min-height:56px!important;box-sizing:border-box!important;z-index:30!important;background:#fff!important;box-shadow:0 1px 0 rgba(22,24,35,.08)!important;padding:calc(env(safe-area-inset-top,0px) + 10px) 14px 10px!important}"+
+   ".nx-feat-head h2{flex:0 0 auto!important;white-space:nowrap!important}"+
+   ".nx-feat-sub{min-width:0!important;flex:1 1 auto!important;white-space:nowrap!important;overflow:hidden!important;text-overflow:ellipsis!important}"+
+   ".nx-feat-grid{position:relative!important;z-index:0!important;padding-top:12px!important}"+
+   ".nx-feat-card{min-width:0!important}";
+  (document.head||document.documentElement).appendChild(st);}catch(e){}
+ var PREFIX=["https://gh-proxy.org/","https://ghfast.top/","https://gh-proxy.com/",""];
+ var WORKER="https://nexora-api.panpan88565.workers.dev/media/";
+ var GH="https://github.com/panpan88565-crypto/nexora-china-app/releases/download/";
+ function ls(k,d){try{var v=localStorage.getItem(k);return v==null?d:JSON.parse(v);}catch(e){return d;}}
+ function set(k,v){try{localStorage.setItem(k,JSON.stringify(v));}catch(e){}}
+ var scores=ls("nexcn.cnMirrorScores",{});
+ function isCN(){try{
+   var tz=(Intl.DateTimeFormat().resolvedOptions().timeZone)||"";
+   if(tz==="Asia/Shanghai"||tz==="Asia/Urumqi")return true;
+   return /^zh(-|_|$)/i.test(navigator.language||"");
+  }catch(e){return true;}}
+ function canonical(u){u=String(u||"");
+  var i=u.indexOf("github.com/panpan88565-crypto/nexora-china-app/releases/download/");
+  if(i>=0)return "https://"+u.slice(i);
+  if(u.indexOf(WORKER)===0)return GH+u.slice(WORKER.length);
+  return "";}
+ function prefixOf(u){u=String(u||"");
+  if(u.indexOf(WORKER)===0)return WORKER;
+  for(var i=0;i<PREFIX.length-1;i++)if(u.indexOf(PREFIX[i])===0)return PREFIX[i];
+  if(u.indexOf("https://github.com/")===0)return "";
+  return null;}
+ function score(p){var s=scores[p||"direct"];if(!s)return 0;
+  var ageDays=Math.max(0,(Date.now()-(s.at||0))/864e5);
+  return ((s.ok||0)*2-(s.fail||0)*3-(s.ms||0)/900)*Math.pow(.82,ageDays);}
+ function orderedPrefixes(){
+  var all=PREFIX.concat([WORKER]);
+  return all.slice().sort(function(a,b){return score(b)-score(a);});}
+ function urlsFor(u){var g=canonical(u);if(!g)return[u];
+  var tail=g.slice(GH.length);
+  return orderedPrefixes().map(function(p){return p===WORKER?WORKER+tail:p+g;});}
+ function bestUrl(u){return urlsFor(u)[0]||u;}
+ function record(u,ok,ms){var p=prefixOf(u);if(p===null)return;
+  var k=p||"direct",s=scores[k]||{ok:0,fail:0,ms:0,at:0};
+  if(ok){s.ok=(s.ok||0)+1;s.ms=s.ms?Math.round(s.ms*.65+ms*.35):ms;}
+  else s.fail=(s.fail||0)+1;
+  s.at=Date.now();scores[k]=s;set("nexcn.cnMirrorScores",scores);}
+ /* 未来清单/轮播取线路时直接用本机排序,不再固定顺序撞慢线 */
+ try{
+  if(window.NX_REMOTE_ROTATION&&NX_REMOTE_ROTATION.mirrorUrls&&!NX_REMOTE_ROTATION.__nxCnWrapped){
+   var orig=NX_REMOTE_ROTATION.mirrorUrls;
+   NX_REMOTE_ROTATION.mirrorUrls=function(u){
+    var g=canonical(u);return g?urlsFor(g):orig(u);};
+   NX_REMOTE_ROTATION.__nxCnWrapped=1;}
+ }catch(e){}
+ /* 预连接镜像域名,省DNS+TLS握手 */
+ try{["https://gh-proxy.org","https://ghfast.top","https://gh-proxy.com",
+  "https://nexora-api.panpan88565.workers.dev"].forEach(function(h){
+   ["preconnect","dns-prefetch"].forEach(function(rel){
+    var l=document.createElement("link");l.rel=rel;l.href=h;
+    if(rel==="preconnect")l.crossOrigin="anonymous";
+    document.head.appendChild(l);});});}catch(e){}
+ /* 每会话小探针:清单前1KB竞速三镜像+自有服务器,更新本机线路分 */
+ var probed=false;
+ function probe(){if(probed||!window.fetch||!isCN())return;probed=true;
+  var target=GH+"media-v1/rotation-manifest.json";
+  urlsFor(target).slice(0,4).forEach(function(u){
+   var t0=Date.now(),c=("AbortController" in window)?new AbortController():null;
+   var to=setTimeout(function(){if(c)try{c.abort();}catch(e){}},2800);
+   fetch(u,{headers:{Range:"bytes=0-1023"},signal:c?c.signal:undefined})
+    .then(function(r){clearTimeout(to);record(u,!!(r.ok||r.status===206),Date.now()-t0);
+     try{if(c)c.abort();}catch(e){}apply();})
+    .catch(function(){clearTimeout(to);record(u,false,2800);});});}
+ /* 封面失败自动换下一条线路,不留黑块 */
+ document.addEventListener("error",function(e){
+  var im=e.target;if(!im||im.tagName!=="IMG")return;
+  var g=canonical(im.currentSrc||im.src);if(!g)return;
+  var list=urlsFor(g),cur=im.currentSrc||im.src,idx=list.indexOf(cur);
+  record(cur,false,0);
+  if(idx>=0&&idx<list.length-1)im.src=list[idx+1];
+ },true);
+ document.addEventListener("load",function(e){
+  var im=e.target;if(im&&im.tagName==="IMG"&&canonical(im.currentSrc||im.src))
+   record(im.currentSrc||im.src,true,300);
+ },true);
+ function apply(){
+  if(!isCN())return;
+  /* 精选封面:前6张优先加载,其余懒加载;地址换本机最快线路 */
+  document.querySelectorAll(".nx-feat-cover img").forEach(function(im,i){
+   im.loading=i<6?"eager":"lazy";im.decoding="async";
+   if(i<6)try{im.fetchPriority="high";}catch(e){}
+   var g=canonical(im.getAttribute("src")||"");
+   if(g){var b=bestUrl(g);if(im.getAttribute("src")!==b&&!im.complete)im.src=b;}});
+  /* 未播放视频/海报换最快线路;正在播/已出帧的一律不碰,防卡顿串音 */
+  document.querySelectorAll("video").forEach(function(v){
+   if(v.srcObject)return;
+   var poster=v.getAttribute("poster")||"";
+   var pg=canonical(poster);
+   if(pg){var pb=bestUrl(pg);if(poster!==pb)v.poster=pb;}
+   if(!v.paused||v.readyState>=2)return;
+   var cur=v.getAttribute("src")||"";
+   var g=canonical(cur);if(!g)return;
+   var b=bestUrl(g);
+   if(cur!==b){v.src=b;v.preload=v.closest&&v.closest("#videoFeed")?"metadata":"none";}});
+ }
+ var moTimer=0;
+ function tick(){probe();apply();}
+ tick();setInterval(tick,2500);
+ try{new MutationObserver(function(){
+   clearTimeout(moTimer);moTimer=setTimeout(apply,150);
+  }).observe(document.body,{childList:true,subtree:true});}catch(e){}
+ window.NX_CNLOAD={isCN:isCN,canonical:canonical,urlsFor:urlsFor,
+  bestUrl:bestUrl,orderedPrefixes:orderedPrefixes,record:record,apply:apply};
+})();
