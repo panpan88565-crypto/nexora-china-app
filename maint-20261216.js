@@ -879,3 +879,84 @@
  scan();setInterval(scan,1500);
  try{MIRR.forEach(function(m){if(!m)return;var l=document.createElement("link");l.rel="preconnect";l.href=m;document.head.appendChild(l);});}catch(e){}
 })();
+
+/* 4.18.21 low-data mode: manual toggle + auto on weak network (2G/3G/saveData/low downlink) */
+(function(){if(window.__NX_MAINT_LOWDATA__)return;window.__NX_MAINT_LOWDATA__=1;
+ function ls(k,d){try{var v=localStorage.getItem(k);return v==null?d:JSON.parse(v);}catch(e){return d;}}
+ function set(k,v){try{localStorage.setItem(k,JSON.stringify(v));}catch(e){}}
+ var mode=ls("nexcn.lowDataMode",null);
+ if(!mode){var p=ls("nexcn.prefs",{});mode=(p&&p.dataSaver)?"on":"auto";}
+ function weak(){var c=navigator.connection;if(!c)return false;
+  if(c.saveData)return true;
+  if(/slow-2g|^2g$|^3g$/.test(c.effectiveType||""))return true;
+  if(c.downlink&&c.downlink<1.5)return true;
+  if(c.rtt&&c.rtt>400)return true;
+  return false;}
+ function eff(){return mode==="on"||(mode==="auto"&&weak());}
+ function netLabel(){var c=navigator.connection;if(!c)return"未知网络";
+  return (c.effectiveType||"").toUpperCase()+(c.downlink?" · "+c.downlink+"Mbps":"")+(c.saveData?" · 系统省流":"");}
+ var toasted=false;
+ function toast(t){try{var d=document.createElement("div");d.textContent=t;
+  d.style.cssText="position:fixed;left:50%;bottom:96px;transform:translateX(-50%);z-index:10120;background:rgba(0,0,0,.82);color:#fff;padding:10px 16px;border-radius:999px;font-size:14px;max-width:86vw;text-align:center";
+  document.body.appendChild(d);setTimeout(function(){d.remove();},2600);}catch(e){}}
+ function syncPrefs(){var p=ls("nexcn.prefs",{});p.dataSaver=eff();set("nexcn.prefs",p);
+  document.querySelectorAll("[data-pref='dataSaver']").forEach(function(cb){cb.checked=eff();});}
+ function setMode(m,quiet){mode=m;set("nexcn.lowDataMode",m);syncPrefs();apply();renderUI();
+  if(!quiet)toast(m==="on"?"省流模式已开：降低画质、减少预载":m==="off"?"省流模式已关":"省流模式自动：弱网时自动开启");}
+ /* low-bitrate variant: internal-XXX.mp4 -> internal-XXX-low.mp4, only swap if it really exists */
+ var lowCache=ls("nexcn.lowUrlOk",{});
+ function lowUrl(u){return /internal-\d+\.mp4($|\?)/.test(u)?u.replace(/(internal-\d+)\.mp4/,"$1-low.mp4"):"";}
+ function trySwap(v){var u=v.currentSrc||v.src;if(!u)return;
+  if(eff()){var lu=lowUrl(u);if(!lu||u.indexOf("-low.mp4")>=0)return;
+   if(lowCache[lu]===0)return;
+   var go=function(){if(!eff()||!v.isConnected)return;var t=v.currentTime||0,was=!v.paused;
+    v.src=lu;v.addEventListener("loadedmetadata",function h(){v.removeEventListener("loadedmetadata",h);
+     try{if(t>0.5)v.currentTime=t;}catch(e){}if(was)v.play().catch(function(){});});v.load();};
+   if(lowCache[lu]===1){go();return;}
+   fetch(lu,{headers:{Range:"bytes=0-1023"}}).then(function(r){
+    lowCache[lu]=(r.ok||r.status===206)?1:0;set("nexcn.lowUrlOk",lowCache);
+    if(lowCache[lu]===1)go();}).catch(function(){lowCache[lu]=0;set("nexcn.lowUrlOk",lowCache);});
+  }else if(u.indexOf("-low.mp4")>=0){var t2=v.currentTime||0,was2=!v.paused;
+   v.src=u.replace("-low.mp4",".mp4");
+   v.addEventListener("loadedmetadata",function h2(){v.removeEventListener("loadedmetadata",h2);
+    try{if(t2>0.5)v.currentTime=t2;}catch(e){}if(was2)v.play().catch(function(){});});v.load();}}
+ function apply(){var on=eff();
+  try{document.body.classList.toggle("nx-lowdata",on);}catch(e){}
+  document.querySelectorAll("video").forEach(function(v){
+   if(on){if(v.paused)v.preload="metadata";trySwap(v);}
+   else if(!v.__nxLowTouched){v.preload="auto";}});
+  if(on)document.querySelectorAll("img").forEach(function(im){
+   if(!im.loading)im.loading="lazy";im.decoding="async";});
+  if(on&&mode==="auto"&&!toasted){toasted=true;toast("弱网环境，已自动开启省流模式");}
+  if(!on)toasted=false;}
+ function renderUI(){var box=document.getElementById("nxLowDataCard");if(!box)return;
+  var st=box.querySelector("[data-ld-status]");
+  if(st)st.textContent="当前："+(eff()?"省流中（低画质·少预载）":"正常画质")+" · "+netLabel();
+  box.querySelectorAll("[data-ld-mode]").forEach(function(b){
+   var on=b.getAttribute("data-ld-mode")===mode;
+   b.style.background=on?"#fe2c55":"#f2f2f4";b.style.color=on?"#fff":"#222";b.style.fontWeight=on?"800":"400";});}
+ function injectUI(){var page=document.getElementById("nxSettingsPage");
+  if(!page||document.getElementById("nxLowDataCard")){renderUI();return;}
+  var card=document.createElement("section");card.className="card";card.id="nxLowDataCard";
+  card.innerHTML="<h2>📶 省流模式（低数据）</h2>"+
+   "<p class='small muted'>开了降低视频画质、减少预载，省流量也更流畅。自动档在 2G/3G、弱网或系统省流时默认开启。</p>"+
+   "<div style='display:flex;gap:8px;margin:10px 0'>"+
+   "<button type='button' data-ld-mode='auto' style='flex:1;padding:11px;border:0;border-radius:12px;font-size:15px'>自动（弱网）</button>"+
+   "<button type='button' data-ld-mode='on' style='flex:1;padding:11px;border:0;border-radius:12px;font-size:15px'>开</button>"+
+   "<button type='button' data-ld-mode='off' style='flex:1;padding:11px;border:0;border-radius:12px;font-size:15px'>关</button></div>"+
+   "<p class='small' data-ld-status></p>";
+  var head=page.querySelector(".nx-settings-head");
+  if(head&&head.nextSibling)page.insertBefore(card,head.nextSibling);else page.appendChild(card);
+  card.addEventListener("click",function(e){var b=e.target.closest&&e.target.closest("[data-ld-mode]");
+   if(b)setMode(b.getAttribute("data-ld-mode"));});
+  renderUI();}
+ /* prefs-panel checkbox drives the same switch */
+ document.addEventListener("change",function(e){
+  if(e.target&&e.target.dataset&&e.target.dataset.pref==="dataSaver")
+   setMode(e.target.checked?"on":"off",true);},true);
+ window.NX_LOWDATA={mode:function(){return mode;},set:setMode,effective:eff,weak:weak};
+ if(navigator.connection&&navigator.connection.addEventListener)
+  navigator.connection.addEventListener("change",function(){syncPrefs();apply();renderUI();});
+ syncPrefs();injectUI();apply();
+ setInterval(function(){injectUI();apply();},2000);
+})();
