@@ -977,3 +977,94 @@
  document.addEventListener("pointerdown",function(e){
   if(e.target&&e.target.closest&&e.target.closest(".nx-kb-mode"))setTimeout(resync,60);},true);
 })();
+
+/* 4.18.23 clipboard paste: tap-only read (never auto-read), native bridge first,
+   web clipboard + execCommand fallbacks; chevron centred/raised */
+(function(){if(window.__NX_MAINT_PASTE__)return;window.__NX_MAINT_PASTE__=1;
+ var s=document.createElement("style");s.textContent=
+ ".nx-kb-paste{margin-left:auto;flex:0 0 auto;height:26px;border:0;border-radius:8px;background:#7c3aed;color:#fff;"+
+ "font-size:12.5px;font-weight:700;padding:0 10px;cursor:pointer;box-shadow:0 1px 3px rgba(76,29,149,.25);"+
+ "-webkit-tap-highlight-color:transparent}"+
+ ".nx-kb-paste:active{transform:scale(.96)}"+
+ ".nx-kb-hide{display:flex!important;align-items:center!important;justify-content:center!important;"+
+ "line-height:1!important;padding:0 0 3px!important;align-self:center!important}";
+ document.head.appendChild(s);
+ var lastInput=null;
+ document.addEventListener("pointerdown",function(e){
+  var inp=e.target&&e.target.closest?e.target.closest("input,textarea"):null;
+  if(inp&&!inp.disabled)lastInput=inp;
+ },true);
+ document.addEventListener("focusin",function(e){
+  if(e.target&&(e.target.tagName==="INPUT"||e.target.tagName==="TEXTAREA"))lastInput=e.target;
+ },true);
+ function toast(t){try{var d=document.createElement("div");d.textContent=t;
+  d.style.cssText="position:fixed;left:50%;bottom:calc(var(--nx-kb-h,0px) + 18px);transform:translateX(-50%);"+
+  "background:rgba(22,24,35,.92);color:#fff;padding:9px 16px;border-radius:999px;font-size:13.5px;z-index:30000;pointer-events:none";
+  document.body.appendChild(d);setTimeout(function(){d.remove();},2200);}catch(e){}}
+ function insertText(text){
+  var inp=lastInput&&lastInput.isConnected?lastInput:document.querySelector("input,textarea");
+  if(!inp||!text)return false;
+  if(inp.tagName!=="TEXTAREA")text=text.replace(/\r\n|\r|\n/g," ");
+  var a=(typeof inp.selectionStart==="number")?inp.selectionStart:inp.value.length;
+  var b=(typeof inp.selectionEnd==="number")?inp.selectionEnd:inp.value.length;
+  var max=Number(inp.getAttribute("maxlength")||0);
+  if(max>0){var room=max-(inp.value.length-(b-a));if(room<=0){toast("已达字数上限");return false;}
+   text=text.slice(0,room);}
+  inp.value=inp.value.slice(0,a)+text+inp.value.slice(b);
+  try{inp.setSelectionRange(a+text.length,a+text.length);}catch(e){}
+  inp.dispatchEvent(new Event("input",{bubbles:true}));
+  return true;
+ }
+ function done(text){
+  if(text&&String(text).length){if(insertText(String(text)))toast("已粘贴");}
+  else toast("剪贴板是空的，先复制文字再点粘贴");
+ }
+ function fail(){toast("读不到剪贴板，请先复制文字再点粘贴");}
+ function execFallback(){
+  try{
+   var ta=document.createElement("textarea");
+   ta.style.cssText="position:fixed;left:-9999px;top:0;opacity:0";
+   document.body.appendChild(ta);ta.focus();
+   var ok=document.execCommand&&document.execCommand("paste");
+   var v=ta.value;ta.remove();
+   if(ok&&v){done(v);return true;}
+  }catch(e){}
+  return false;
+ }
+ function paste(){
+  /* 1) native bridge (next APK): reliable in file:// WebView, foreground-only */
+  try{
+   if(window.NexoraNative&&window.NexoraNative.getClipboardText){
+    done(window.NexoraNative.getClipboardText());return;
+   }
+  }catch(e){}
+  /* 2) async web clipboard (secure context / permission) */
+  if(navigator.clipboard&&navigator.clipboard.readText){
+   navigator.clipboard.readText().then(function(t){
+    if(t)done(t);else if(!execFallback())done("");
+   }).catch(function(){if(!execFallback())fail();});
+   return;
+  }
+  /* 3) legacy execCommand */
+  if(!execFallback())fail();
+ }
+ function inject(){
+  var head=document.querySelector(".nx-safekb .nx-kb-head");
+  if(!head)return;
+  var sub=head.querySelector(".nx-kb-sub");
+  if(sub&&/不读剪贴板|no clipboard/.test(sub.textContent))
+   sub.textContent=sub.textContent.replace("不读剪贴板","点粘贴读剪贴板")
+     .replace("no clipboard","tap Paste for clipboard");
+  if(head.querySelector(".nx-kb-paste"))return;
+  var btn=document.createElement("button");
+  btn.type="button";btn.className="nx-kb-paste";btn.textContent="📋 粘贴";
+  btn.setAttribute("aria-label","读取剪贴板并粘贴");
+  btn.addEventListener("pointerdown",function(e){e.preventDefault();e.stopPropagation();paste();});
+  var hide=head.querySelector(".nx-kb-hide");
+  if(hide)head.insertBefore(btn,hide);else head.appendChild(btn);
+ }
+ inject();
+ new MutationObserver(function(){inject();})
+  .observe(document.body,{childList:true,subtree:true});
+ window.NX_PASTE={paste:paste};
+})();
