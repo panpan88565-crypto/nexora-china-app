@@ -3,16 +3,16 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "6c9a77dd663eade7a588aa7d38b00f00eec751371e1f4e8a791704233f8f81f4",
+      "hash": "329ab6ba604a438fe18c713efcc971a1a4ec45adb9dc41379fc13a991c0ec2de",
       "path": "maint-20261216.js",
-      "size": 100049,
+      "size": 104596,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     }
   ],
-  "generatedAt": "2026-12-16T04:05:00.659528Z",
+  "generatedAt": "2026-12-16T04:14:40.519Z",
   "minShellVersion": 36,
-  "notes": "静默维护：串音根治第二轮——播放注册表+play硬闸门，信息流重建后脱离DOM的幽灵视频立即掐声卸源，详情/覆盖页遮挡判定，语音条与信息流互斥。维护已更新，请重启应用生效。",
-  "resourceVersion": "4.18.28",
+  "notes": "静默维护：手写识别改走自家服务器竞速+同笔画去重——大陆直连Google识别基本不通/1.8s超时导致候选出不来，现服务器线与直连线竞速、先出候选者胜，双线失败走常用字兜底。维护已更新，请重启应用生效。",
+  "resourceVersion": "4.18.29",
   "shellVersion": 68,
   "targetVersion": "4.18.2",
   "updatePolicy": {

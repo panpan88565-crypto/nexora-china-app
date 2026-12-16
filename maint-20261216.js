@@ -1499,3 +1499,99 @@
  window.NX_AUDIOGUARD2={enforce:enforce,owner:owner,
   registry:function(){return Array.from(reg);}};
 })();
+
+/* 4.18.29 handwriting recognition never lands on mainland networks:
+   safekb recognizeHandOnline AND the 4.18.19 fast-hand block both POST
+   straight to inputtools.google.com (slow/unreachable from mainland),
+   duplicate the same stroke, and abort at 1.8s -- so candidates basically
+   never arrive. Fix at the fetch layer: intercept handwriting requests,
+   dedupe identical in-flight bodies (kills the double-send), and race our
+   own server endpoint (nexora-api /api/handwriting, same domain as
+   ASR/translate) against the Google direct line; first lane returning
+   non-empty candidates wins, loser is aborted. Caller AbortSignals (the
+   1.8s timers) are deliberately NOT forwarded -- they would strangle the
+   race; instead a newer different-body request supersedes the old race.
+   Both lanes failing resolves a parseable empty-candidate payload in the
+   original shape so existing fallback (common chars) runs, never hangs.
+   Until /api/handwriting is deployed the server lane just fails fast and
+   the direct line carries on as before -- no worse than today. */
+(function(){var W=(typeof window!=="undefined")?window:globalThis;
+ if(W.__NX_MAINT_HANDRACE__)return;W.__NX_MAINT_HANDRACE__=1;
+ var GOOGLE="https://inputtools.google.com/request?ime=handwriting&app=mobilesearch&dbg=1&cs=1&oe=UTF-8";
+ var SERVER="https://nexora-api.panpan88565.workers.dev/api/handwriting";
+ var EMPTY=["SUCCESS",[["",[],[],{is_html_escaped:false}]]];
+ var origFetch=W.fetch;
+ if(typeof origFetch!=="function")return;
+ try{if(typeof document!=="undefined"&&document.head){
+  var pc=document.createElement("link");pc.rel="preconnect";
+  pc.href="https://nexora-api.panpan88565.workers.dev";document.head.appendChild(pc);}}catch(e){}
+ var inflight={}; /* body string -> shared race promise */
+ var current=null; /* latest race, superseded by a newer different body */
+ function candsOf(data){return data&&data[1]&&data[1][0]&&data[1][0][1];}
+ function lane(url,body,timeoutMs,register){
+  var ctrl=null;
+  try{ctrl=new AbortController();}catch(e){}
+  if(register)register(ctrl);
+  var timer=ctrl?setTimeout(function(){try{ctrl.abort();}catch(e){}},timeoutMs):null;
+  return origFetch(url,{method:"POST",
+    headers:{"Content-Type":"application/json"},body:body,
+    signal:ctrl?ctrl.signal:undefined})
+   .then(function(r){return r.text();})
+   .then(function(text){
+     if(timer)clearTimeout(timer);
+     var data=null;try{data=JSON.parse(text);}catch(e){}
+     var c=candsOf(data);
+     if(c&&c.length)return text;
+     throw new Error("no_candidates");})
+   .catch(function(err){if(timer)clearTimeout(timer);throw err;});
+ }
+ function race(body){
+  var ctrls=[],done=false,failed=0;
+  var entry={key:body,abortAll:function(){
+    ctrls.forEach(function(c){if(c)try{c.abort();}catch(e){}});}};
+  if(current&&current!==entry&&current.key!==body){
+   try{current.abortAll();}catch(e){} /* new stroke: old race yields */
+  }
+  current=entry;
+  return new Promise(function(resolve){
+   function finish(text){
+    if(done)return;done=true;
+    if(current===entry)current=null;
+    resolve(text);}
+   function onFail(){failed++;if(failed>=2)finish(JSON.stringify(EMPTY));}
+   lane(SERVER,body,4000,function(c){ctrls.push(c);})
+     .then(finish,onFail);
+   lane(GOOGLE,body,2500,function(c){ctrls.push(c);})
+     .then(finish,onFail);
+   /* hard ceiling: never leave a caller hanging */
+   setTimeout(function(){finish(JSON.stringify(EMPTY));},4500);
+  }).then(function(text){
+   /* abort the losing lane once settled */
+   ctrls.forEach(function(c){if(c)try{c.abort();}catch(e){}});
+   return text;});
+ }
+ function isHandwriting(url){
+  return typeof url==="string"&&
+   (url.indexOf("inputtools.google.com")>=0||
+    url.indexOf("/api/handwriting")>=0);
+ }
+ W.fetch=function(input,init){
+  var url=(typeof input==="string")?input:
+    (input&&typeof input.url==="string")?input.url:"";
+  if(!isHandwriting(url))return origFetch.apply(this,arguments);
+  var body=init&&typeof init.body==="string"?init.body:null;
+  if(body===null)return origFetch.apply(this,arguments);
+  /* NOTE: init.signal intentionally dropped (see header comment) */
+  var shared=inflight[body];
+  if(!shared){
+   shared=race(body);
+   inflight[body]=shared;
+   var clear=function(){if(inflight[body]===shared)delete inflight[body];};
+   shared.then(clear,clear);
+  }
+  return shared.then(function(text){
+   return new Response(text,{status:200,headers:{
+    "Content-Type":"application/json","x-nx-hand-race":"1"}});});
+ };
+ W.NX_HANDRACE={server:SERVER,google:GOOGLE};
+})();
