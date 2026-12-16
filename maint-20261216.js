@@ -3316,3 +3316,232 @@ document.addEventListener('visibilitychange',function(){
 window.NX_DOWNTIME46={check:check,decide:decide,blocked:function(){return blocked;},
  featured:FEATURED,classify:classify,embed:EMBED};
 })();
+
+/* __NX_MAINT_DOWNTIME47__ 4.18.47 停机彻底硬拦截(2026-12-16用户实测):
+   "我还能正常刷加载图标"——4.18.46遮罩盖住了,但底层信息流还在:
+   ①遮罩上的touchmove被放行(旧代码overlay内触摸直接return),
+     触摸链式滚动把底层feed刷动,加载图标照样刷;
+   ②body/feed滚动容器没锁,overscroll/touch-action没关;
+   ③应用根节点没隐藏,遮罩边缘/半透明处仍能看到底层在动。
+   用户要求:以后无论多少次,只要开启停机维护,打开多少次都不能
+   再让用户进入,每次都是维护页。本版:
+   - 冻结底层:body全部子节点(遮罩除外)visibility:hidden+
+     pointer-events:none+inert;html/body overflow:hidden+
+     touch-action:none;feed等滚动容器overflow:hidden锁滚动;
+   - 遮罩touch-action:none+overscroll-behavior:none,所有touchmove/
+     wheel/gesture捕获层preventDefault(含遮罩自身,仅"重新检查"
+     按钮的click放行),杜绝链式滚动刷出加载图标;
+   - 新插入的节点/加载图标MutationObserver即时再隐藏;媒体全停;
+   - 返回键history陷阱;无"知道了"/关闭,只有"重新检查";
+   - 持久停机窗localStorage,启动同步拦截不依赖fetch;解除只认
+     GitHub/镜像源active:false且resourceVersion>=4.18.47且
+     updatedAt晚于本版内嵌戳,服务器inactive一律忽略;
+     fetch全失败照样拦到endsAt。无论打开多少次都是维护页。
+   恢复:maintenance.json改active:false+updatedAt更新为恢复时刻+
+   resourceVersion>=4.18.47上传,客户端15秒内自动解除刷新。
+   caveat:已装应用须重启一次拿到4.18.47后才生效;真机待实测。 */
+(function(){'use strict';if(window.__NX_DOWNTIME47__)return;window.__NX_DOWNTIME47__=1;
+var EMBED={active:true,mode:'downtime',hardBlock:true,enforce:true,
+ id:'downtime-20261216-44',resourceVersion:'4.18.47',
+ title:'停机维护中',
+ reason:'停机维护：修复启动紫屏、巨型播放键、黑屏冻帧、信息流错位、停机绕过与大陆加载。维护期间无法进入应用，账号与作品不受影响。',
+ etaText:'停机维护约2小时，预计17:52恢复',
+ endsAt:'2026-12-16T17:52:00+08:00',
+ updatedAt:'2026-12-16T16:10:00+08:00'};
+var GH='https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maintenance.json';
+var GH_URLS=[GH,'https://gh-proxy.org/'+GH,'https://gh-proxy.com/'+GH,'https://ghfast.top/'+GH];
+var LS='nxDowntimeHard47';
+function verGte(v,min){var a=String(v||'0').split('.').map(Number),
+ b=String(min).split('.').map(Number);
+ for(var i=0;i<3;i++){if((a[i]||0)!==(b[i]||0))return (a[i]||0)>(b[i]||0);}
+ return true;}
+function expired(d,now){var e=d&&d.endsAt?Date.parse(d.endsAt):NaN;
+ return !isNaN(e)&&e<=now;}
+function isHard(d){return !!(d&&(d.hardBlock||d.enforce||d.globalMaintenance||
+ ['downtime','long','full','global'].indexOf(d.mode)>=0));}
+function decide(ghResults,now){
+ now=now||Date.now();
+ var list=(ghResults||[]).filter(function(d){return d&&d.active!==undefined;});
+ var off=list.filter(function(d){return d.active===false&&
+  verGte(d.resourceVersion,'4.18.47')&&d.updatedAt&&
+  Date.parse(d.updatedAt)>Date.parse(EMBED.updatedAt);});
+ if(off.length)return{block:false,why:'explicit-off',data:off[0]};
+ var hard=list.filter(function(d){return d.active&&isHard(d)&&!expired(d,now);});
+ if(hard.length)return{block:true,why:'gh-hard',data:hard[0]};
+ if(!expired(EMBED,now))return{block:true,why:'embedded',data:EMBED};
+ return{block:false,why:'window-over',data:EMBED};}
+var blocked=false,current=EMBED,overlay=null,checking=false;
+try{var saved=JSON.parse(localStorage.getItem(LS)||'null');
+ if(saved&&saved.endsAt&&Date.parse(saved.endsAt)>Date.parse(EMBED.endsAt))
+  EMBED.endsAt=saved.endsAt;}catch(e){}
+function persist(){try{localStorage.setItem(LS,JSON.stringify(
+ {endsAt:current.endsAt||EMBED.endsAt,resourceVersion:'4.18.47',
+  updatedAt:EMBED.updatedAt}));}catch(e){}}
+/* ---- audio kill ---- */
+var registry=[];
+function register(m){if(m&&registry.indexOf(m)<0)registry.push(m);}
+function silence(m){if(!m)return;register(m);
+ try{m.muted=true;}catch(e){}
+ try{m.volume=0;}catch(e){}
+ try{if(!m.paused)m.pause();}catch(e){}
+ try{if(blocked&&!m.isConnected&&!m.srcObject&&!m.paused){
+  m.removeAttribute('src');m.load();}}catch(e){}}
+function silenceAll(){try{
+ document.querySelectorAll('video,audio').forEach(silence);
+ registry.slice().forEach(silence);}catch(e){}}
+try{var origPlay=HTMLMediaElement.prototype.play;
+ HTMLMediaElement.prototype.play=function(){register(this);
+  if(blocked){silence(this);return Promise.resolve();}
+  return origPlay.apply(this,arguments);};}catch(e){}
+/* ---- freeze underlying app: hide + inert + lock scroll ---- */
+var frozen=[];
+function freezeEl(el){if(!el||el===overlay)return;
+ try{if(el.dataset&&el.dataset.nx47frozen)return;
+  if(el.dataset)el.dataset.nx47frozen='1';
+  frozen.push({el:el,vis:el.style.visibility,pe:el.style.pointerEvents,
+   ov:el.style.overflow,ta:el.style.touchAction});
+  el.style.visibility='hidden';el.style.pointerEvents='none';
+  el.style.touchAction='none';
+  try{el.inert=true;}catch(e){}
+  try{el.setAttribute('aria-hidden','true');}catch(e){}}catch(e){}}
+function freezeApp(){try{
+ var de=document.documentElement;
+ if(de){de.style.overflow='hidden';de.style.touchAction='none';
+  de.style.overscrollBehavior='none';}
+ if(document.body){
+  document.body.style.overflow='hidden';
+  document.body.style.touchAction='none';
+  document.body.style.overscrollBehavior='none';
+  document.body.style.position='fixed';
+  document.body.style.inset='0';
+  [].slice.call(document.body.children).forEach(function(c){
+   if(c!==overlay)freezeEl(c);});}
+ /* lock every scroll container (feed etc.) so nothing can swipe */
+ document.querySelectorAll('#videoFeed,.videofeed,[class*="feed"],[class*="scroll"]')
+  .forEach(function(el){try{el.style.overflow='hidden';
+   el.style.touchAction='none';el.style.overscrollBehavior='none';}catch(e){}});
+ /* loading spinners/icons: gone with the app, belt-and-braces */
+ document.querySelectorAll('[class*="loading"],[class*="spinner"],[id*="loading"]')
+  .forEach(function(el){if(overlay&&overlay.contains(el))return;
+   try{el.style.visibility='hidden';el.style.display='none';}catch(e){}});
+}catch(e){}}
+function unfreezeApp(){try{
+ frozen.forEach(function(f){try{
+  f.el.style.visibility=f.vis||'';f.el.style.pointerEvents=f.pe||'';
+  f.el.style.touchAction=f.ta||'';
+  if(f.el.dataset)delete f.el.dataset.nx47frozen;
+  try{f.el.inert=false;}catch(e){}
+  f.el.removeAttribute('aria-hidden');}catch(e){}});
+ frozen=[];
+ if(document.body){document.body.style.overflow='';
+  document.body.style.touchAction='';document.body.style.position='';
+  document.body.style.inset='';}
+ if(document.documentElement)document.documentElement.style.overflow='';
+}catch(e){}}
+/* ---- overlay ---- */
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){
+ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
+function remainText(d){var e=d&&d.endsAt?Date.parse(d.endsAt):NaN;
+ if(isNaN(e))return (d&&d.etaText)||'恢复时间另行通知';
+ var ms=e-Date.now();if(ms<=0)return '正在确认恢复…';
+ var m=Math.ceil(ms/60000),h=Math.floor(m/60);
+ return '预计剩余 '+(h>0?(h+' 小时 '+(m%60)+' 分钟'):(m+' 分钟'))+
+  ' · '+(d.etaText||'');}
+function killDismissible(){try{
+ ['nxMaintenance','nxmbDetail','nxDowntimeHard','nxDowntimeHard46']
+ .forEach(function(id){var e=document.getElementById(id);if(e)e.remove();});
+ if(document.body)document.body.classList.remove('nx-maintenance-open');
+}catch(e){}}
+function render(){
+ killDismissible();silenceAll();
+ if(!overlay){overlay=document.createElement('div');
+  overlay.id='nxDowntimeHard47';
+  overlay.setAttribute('role','alertdialog');
+  overlay.setAttribute('aria-label','停机维护中');
+  overlay.style.cssText='position:fixed;inset:0;z-index:2147483647;'+
+   'touch-action:none;overscroll-behavior:none;user-select:none;'+
+   '-webkit-user-select:none;background:#141428;'+
+   'background:radial-gradient(120% 60% at 85% -10%,rgba(255,196,64,.5),transparent 60%),'+
+   'linear-gradient(165deg,#1b0b3d 0%,#3a1c71 55%,#141428 130%);color:#fff;'+
+   'display:flex;flex-direction:column;align-items:center;justify-content:center;'+
+   'gap:16px;padding:28px;text-align:center;'+
+   'font-family:system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif';}
+ overlay.innerHTML=
+  '<div style="width:64px;height:64px;border-radius:18px;background:linear-gradient(135deg,#ffd54d,#ff7e5f);'+
+  'display:flex;align-items:center;justify-content:center;font-weight:900;color:#4a1d00;font-size:32px">奈</div>'+
+  '<h1 style="margin:0;font-size:28px;letter-spacing:.08em">'+esc(current.title||'停机维护中')+'</h1>'+
+  '<p style="margin:0;max-width:340px;font-size:15px;line-height:1.7;opacity:.95">'+esc(current.reason||EMBED.reason)+'</p>'+
+  '<p data-nx47-eta style="margin:0;font-size:16px;font-weight:800;color:#ffd54d">'+esc(remainText(current))+'</p>'+
+  '<button type="button" data-nx47-recheck style="border:0;border-radius:14px;padding:15px 38px;'+
+  'font-size:17px;font-weight:900;color:#173a05;background:linear-gradient(180deg,#b8f06a,#69c81e);cursor:pointer;touch-action:manipulation">重新检查</button>'+
+  '<p style="margin:0;font-size:12.5px;opacity:.75">维护结束将自动恢复进入，无需重新安装</p>';
+ var rb=overlay.querySelector('[data-nx47-recheck]');
+ if(rb)rb.onclick=function(){check(true);};
+ if(document.body&&overlay.parentNode!==document.body)
+  document.body.appendChild(overlay);
+ freezeApp();}
+function setBlocked(on,data){
+ current=data||EMBED;
+ if(on){blocked=true;window.__NX_MAINTENANCE_ENFORCED=true;persist();render();}
+ else if(blocked){blocked=false;window.__NX_MAINTENANCE_ENFORCED=false;
+  try{localStorage.removeItem(LS);}catch(e){}
+  if(overlay){overlay.remove();overlay=null;}
+  unfreezeApp();
+  try{if(!sessionStorage.getItem('nx47reloaded')){
+   sessionStorage.setItem('nx47reloaded','1');location.reload();}}catch(e){}}}
+/* swallow ALL gestures while blocked — including on the overlay itself
+   (that was the swipe-through hole); only the recheck button click lives */
+['touchstart','touchmove','touchend','wheel','gesturestart','gesturechange',
+ 'contextmenu','keydown'].forEach(function(ev){
+ document.addEventListener(ev,function(e){
+  if(!blocked)return;
+  if(ev==='keydown'&&(e.key==='Tab'))return;
+  e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();
+ },{capture:true,passive:false});});
+document.addEventListener('click',function(e){
+ if(!blocked)return;
+ if(overlay&&e.target&&e.target.closest&&
+    e.target.closest('[data-nx47-recheck]'))return;
+ e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();
+},true);
+/* back-button trap: every back press lands back on the maintenance page */
+try{history.pushState({nx47:1},'');
+ window.addEventListener('popstate',function(){
+  if(blocked){try{history.pushState({nx47:1},'');}catch(e){}render();}});
+}catch(e){}
+var origFetch=window.fetch?window.fetch.bind(window):null;
+function fetchOne(url){if(!origFetch)return Promise.resolve(null);
+ return origFetch(url+'?t='+Date.now(),{cache:'no-store'})
+  .then(function(r){return r.ok?r.json():null;})
+  .catch(function(){return null;});}
+function check(manual){
+ if(checking)return Promise.resolve(blocked);checking=true;
+ return Promise.all(GH_URLS.map(fetchOne)).then(function(results){
+  checking=false;var d=decide(results,Date.now());
+  setBlocked(d.block,d.data);return d.block;
+ }).catch(function(){checking=false;
+  var d=decide([],Date.now());setBlocked(d.block,d.data);return d.block;});}
+setInterval(function(){
+ if(!blocked)return;
+ killDismissible();silenceAll();freezeApp();
+ if(!overlay||!document.body||overlay.parentNode!==document.body)render();
+ else{var eta=overlay.querySelector('[data-nx47-eta]');
+  if(eta)eta.textContent=remainText(current);}
+ if(expired(current,Date.now()))check(false);
+},150);
+try{new MutationObserver(function(){
+ if(!blocked)return;killDismissible();silenceAll();freezeApp();
+ if(document.body&&overlay&&overlay.parentNode!==document.body)
+  document.body.appendChild(overlay);
+}).observe(document.documentElement,{childList:true,subtree:true});}catch(e){}
+/* boot: synchronous block every open, fetch only confirms/lifts */
+var boot=decide([],Date.now());setBlocked(boot.block,boot.data);
+check(false);
+setInterval(function(){check(false);},15000);
+['online','pageshow','focus'].forEach(function(ev){
+ window.addEventListener(ev,function(){check(false);});});
+document.addEventListener('visibilitychange',function(){
+ if(!document.hidden)check(false);else silenceAll();});
+window.NX_DOWNTIME47={check:check,decide:decide,
+ blocked:function(){return blocked;},embed:EMBED,freezeApp:freezeApp};
+})();

@@ -3,16 +3,16 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "d4528d70113366b0ab620727d0926e104f407977b2a1bbd0ef26d6c476804834",
+      "hash": "5bfc2d9dbcbdfa5ce8520c5800f88f4a640b4e19ed4727a004699f9731921f80",
       "path": "maint-20261216.js",
-      "size": 204278,
+      "size": 217114,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     }
   ],
-  "generatedAt": "2026-12-16T08:04:00Z",
+  "generatedAt": "2026-12-16T08:10:00Z",
   "minShellVersion": 36,
-  "notes": "停机硬拦截补漏：拦截后音频全停、二次打开仍停机、精选分类重申、停机期预下载本地库存。维护已更新，请重启应用生效。",
-  "resourceVersion": "4.18.46",
+  "notes": "停机彻底硬拦截：冻结底层信息流、遮罩手势全吞、加载图标刷不出，无论打开多少次都是维护页。维护已更新，请重启应用生效。",
+  "resourceVersion": "4.18.47",
   "shellVersion": 68,
   "targetVersion": "4.18.2",
   "updatePolicy": {
