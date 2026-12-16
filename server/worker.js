@@ -58,6 +58,7 @@ function fwCheck(req,env,url,p){
     rules.push([30,600000,"auth"]);
   if(p==="/api/asr")rules.push([30,60000,"asr"]);
   if(p==="/api/translate")rules.push([120,60000,"translate"]);
+  if(p==="/api/handwriting")rules.push([60,60000,"handwriting"]);
   if(p.startsWith("/api/admin/"))rules.push([120,60000,"admin"]);
   for(const[limit,win,name]of rules){
     const retry=fwHit(ip+"|"+name,limit,win,now);
@@ -962,6 +963,66 @@ export default {
         const t = String((out && (out.translated_text || out.text)) || "").trim();
         return json({ ok: !!t, text: t, target });
       } catch (e) { return json({ ok: false, error: "translate_failed" }, 502); }
+    }
+    /* Handwriting recognition proxy: mainland clients cannot reliably
+       reach inputtools.google.com direct, so the stroke ink comes here
+       (same domain as ASR/translate) and we forward it server-side.
+       Body is validated and rebuilt -- never a generic proxy. Upstream
+       failure returns the empty-candidate shape so client fallback
+       (common chars) runs instead of hanging. No ink is stored. */
+    if (p === "/api/handwriting" && req.method === "POST") {
+      const empty = ["SUCCESS", [["", [], [], { is_html_escaped: false }]]];
+      const raw = await req.text().catch(() => "");
+      if (!raw || raw.length > 65536) return json(empty);
+      let b; try { b = JSON.parse(raw); } catch (e) { return json(empty); }
+      const reqs = Array.isArray(b && b.requests) ? b.requests.slice(0, 2) : [];
+      const clean = [];
+      for (const r of reqs) {
+        const ink = Array.isArray(r && r.ink) ? r.ink : null;
+        if (!ink || !ink.length || ink.length > 64) continue;
+        const strokes = [];
+        let ok = true, points = 0;
+        for (const st of ink) {
+          if (!Array.isArray(st) || st.length < 2 ||
+              !Array.isArray(st[0]) || !Array.isArray(st[1]) ||
+              st[0].length !== st[1].length || st[0].length > 2000) { ok = false; break; }
+          points += st[0].length;
+          const nums = a => a.every(n => typeof n === "number" && isFinite(n));
+          if (!nums(st[0]) || !nums(st[1])) { ok = false; break; }
+          const ts = Array.isArray(st[2]) && st[2].length === st[0].length && nums(st[2])
+            ? st[2] : st[0].map((_, i) => i * 16);
+          strokes.push([st[0], st[1], ts]);
+        }
+        if (!ok || !strokes.length || points > 20000) continue;
+        const lang = /^[A-Za-z_-]{2,12}$/.test(String(r.language || ""))
+          ? String(r.language) : "zh_CN";
+        const guide = (r && r.writing_guide) || {};
+        const clamp = (v, d) => Math.max(1, Math.min(4096, Number(v) || d));
+        clean.push({ writing_guide: {
+            writing_area_width: clamp(guide.writing_area_width, 360),
+            writing_area_height: clamp(guide.writing_area_height, 168) },
+          ink: strokes, language: lang });
+      }
+      if (!clean.length) return json(empty);
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => { try { ctrl.abort(); } catch (e) {} }, 3500);
+      try {
+        const up = await fetch(
+          "https://inputtools.google.com/request?ime=handwriting&app=mobilesearch&dbg=1&cs=1&oe=UTF-8",
+          { method: "POST", headers: { "content-type": "application/json" },
+            body: JSON.stringify({ options: "enable_pre_space", requests: clean }),
+            signal: ctrl.signal });
+        const text = await up.text();
+        let data = null; try { data = JSON.parse(text); } catch (e) {}
+        if (!data) return json(empty);
+        return new Response(text, { status: 200, headers: {
+          "content-type": "application/json", "access-control-allow-origin": "*",
+          "access-control-allow-headers": "content-type,authorization,x-nexora-edition,x-founder-emergency,x-selfie-signature",
+          "access-control-allow-methods": "GET,POST,OPTIONS",
+          "x-content-type-options": "nosniff", "cache-control": "no-store" } });
+      } catch (e) {
+        return json(empty);
+      } finally { clearTimeout(timer); }
     }
     const body = req.method === "POST" ? await req.json().catch(() => ({})) : {};
     const bearerToken=()=>(req.headers.get("authorization")||"").replace(new RegExp("^Bearer"+String.fromCharCode(92)+"s+","i"),"");
