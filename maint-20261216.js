@@ -278,3 +278,76 @@
  check();setInterval(check,10000);
  document.addEventListener("visibilitychange",function(){if(!document.hidden)check();});
 })();
+
+// 2026-12-16 经验新闻锁页修复(资源4.18.10):新闻外链带走WebView/overlay残留,其他页面全用不了
+(function(){
+ if(window.__NX_MAINT_EXPFIX)return;window.__NX_MAINT_EXPFIX=1;
+ var st=document.createElement("style");st.id="nx-maint-expfix";
+ st.textContent=
+  "#nxExperienceNews[hidden]{display:none!important;pointer-events:none!important}"+
+  "#nxExpReader{position:fixed;inset:0;bottom:52px;z-index:95;background:#fff;color:#222;overflow-y:auto;padding:calc(env(safe-area-inset-top,0px) + 14px) 18px 30px}"+
+  "#nxExpReader[hidden]{display:none!important;pointer-events:none!important}"+
+  "#nxExpReader .nx-rd-back{border:0;background:#f1f1f4;border-radius:999px;padding:8px 16px;font-size:15px;margin-bottom:16px}"+
+  "#nxExpReader h1{font-size:22px;line-height:1.45;margin:0 0 10px}"+
+  "#nxExpReader .nx-rd-meta{color:#999;font-size:13px;margin-bottom:16px}"+
+  "#nxExpReader p{font-size:16px;line-height:1.75;color:#333;white-space:pre-wrap}"+
+  "#nxExpReader .nx-rd-src{display:block;margin-top:26px;border:0;width:100%;padding:13px;border-radius:12px;background:#dc2626;color:#fff;font-size:16px}";
+ document.head.appendChild(st);
+ function esc(s){return String(s||"").replace(/[&<>"]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c];});}
+ function reader(){
+  var r=document.getElementById("nxExpReader");
+  if(!r){r=document.createElement("section");r.id="nxExpReader";r.hidden=true;document.body.appendChild(r);}
+  return r;}
+ function closeReader(){var r=document.getElementById("nxExpReader");if(r)r.hidden=true;}
+ function closeExpAll(){
+  closeReader();
+  var p=document.getElementById("nxExperienceNews");
+  if(p){p.hidden=true;p.style.pointerEvents="none";}
+  document.body.classList.remove("nx-exp-open");
+  /* 恢复顶栏/底栏:清掉可能残留的隐藏与拦截 */
+  ["nxTopbar","tabs"].forEach(function(id){var el=document.getElementById(id);
+   if(el){el.style.removeProperty("display");el.style.removeProperty("visibility");
+    el.style.removeProperty("pointer-events");el.style.removeProperty("opacity");}});}
+ function openReader(a){
+  var title="",desc="",meta="";
+  var h=a.querySelector("h3");title=h?h.textContent:a.textContent.trim();
+  var p=a.querySelector("p");desc=p?p.textContent:"";
+  var m=a.querySelector(".nx-exp-meta");meta=m?m.textContent.trim():"";
+  var src=a.querySelector(".nx-exp-src");
+  if(src&&!meta)meta=src.textContent.trim();
+  title=title.replace(/^(人民日报|央视|新华社|中新网)\s*/,"").trim();
+  var url=a.getAttribute("href")||"";
+  var r=reader();
+  r.innerHTML="<button type='button' class='nx-rd-back'>‹ 返回</button>"+
+   "<h1>"+esc(title)+"</h1><div class='nx-rd-meta'>"+esc(meta)+"</div>"+
+   "<p>"+esc(desc||"摘要暂缺，可查看原文。")+"</p>"+
+   (url?"<button type='button' class='nx-rd-src'>查看原文</button>":"");
+  r.hidden=false;r.scrollTop=0;
+  r.querySelector(".nx-rd-back").onclick=closeReader;
+  var sb=r.querySelector(".nx-rd-src");
+  if(sb)sb.onclick=function(){
+   /* 原文走原生桥外部浏览器,App本体不导航、不丢页面 */
+   var ok=false;
+   try{if(window.NexoraNative&&NexoraNative.openExternal)
+     ok=!!NexoraNative.openExternal(url);}catch(e){}
+   if(!ok)window.open(url,"_blank","noopener");};}
+ document.addEventListener("click",function(e){
+  if(!e.target.closest)return;
+  /* 新闻链接一律站内阅读,绝不让WebView导航站外 */
+  var a=e.target.closest("#nxExperienceNews a[href^='http']");
+  if(a){e.preventDefault();e.stopPropagation();openReader(a);return;}
+  /* 离开经验:底栏/顶栏其他板块先全关再放行原路由 */
+  if(e.target.closest("#tabs [data-tab],#tabs .nx-publish")){closeExpAll();return;}
+  var o=e.target.closest("#nxTopbar [data-nx]");
+  if(o&&o.dataset.nx!=="experience")closeExpAll();
+ },true);
+ /* 看门狗:类与页面可见性不一致即纠正,防残留锁页 */
+ setInterval(function(){
+  var p=document.getElementById("nxExperienceNews");if(!p)return;
+  var open=document.body.classList.contains("nx-exp-open");
+  if(!open&&!p.hidden){p.hidden=true;p.style.pointerEvents="none";closeReader();}
+  if(open&&!p.hidden)p.style.pointerEvents="";
+  if(p.hidden&&open)document.body.classList.remove("nx-exp-open");
+ },500);
+ window.NX_EXP_FIX={closeAll:closeExpAll,closeReader:closeReader};
+})();
