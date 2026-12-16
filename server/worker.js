@@ -437,10 +437,10 @@ async function getMaintenance(env,edition,force=false){
      login/session preserved (forceLogout=false, no revocation). */
   if(edition==="cn"&&Date.now()<Date.parse("2026-12-17T08:00:00+08:00")){
     return normalizeMaintenance({active:true,mode:"downtime",hardBlock:true,enforce:true,
-      id:"downtime-20261217-61",title:"数据保护功能维护",
+      id:"downtime-20261217-62",title:"数据保护功能维护",
       reason:"数据保护功能维护：视频慢慢导入新库。维护期间无法进入应用，登录状态不受影响。",
       etaText:"预计12月17日08:00恢复",startsAt:"2026-12-17T00:47:00+08:00",
-      endsAt:"2026-12-17T08:00:00+08:00",resourceVersion:"4.18.61",
+      endsAt:"2026-12-17T08:00:00+08:00",resourceVersion:"4.18.62",
       updatedAt:Date.parse("2026-12-17T00:47:00+08:00")},edition);
   }
   return normalizeMaintenance(data,edition);
