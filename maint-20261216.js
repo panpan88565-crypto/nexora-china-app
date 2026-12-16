@@ -691,3 +691,69 @@
   return "关于「"+t+"」，先抓三件事：它是什么、为什么大家在聊、适合什么样的人。第一次接触不用一次全弄懂，顺着你最感兴趣的那一点往下问就行，我陪你慢慢拆。"+follow("what",t);
  };
 })();
+
+/* __NX_MAINT_ASR__ 服务器语音识别兜底(4.18.17):
+   系统SpeechRecognizer在部分vivo授权后仍不可用(没听清死路)。
+   改为录音上传服务器Whisper识别:点麦克风开始录,再点停止并识别上屏。 */
+(function(){
+ if(window.__NX_MAINT_ASR__)return;window.__NX_MAINT_ASR__=1;
+ var ASR="https://nexora-api.panpan88565.workers.dev/api/asr";
+ var rec=null,chunks=[],stream=null,recording=false,busy=false;
+ function statusEl(){return document.querySelector(".nx-kb-voice-status");}
+ function setStatus(t){var s=statusEl();if(s)s.textContent=t;}
+ function targetInput(){
+  var a=document.activeElement;
+  if(a&&(a.tagName==="INPUT"||a.tagName==="TEXTAREA")&&a.type!=="password")return a;
+  return document.querySelector("input[placeholder*='搜'],input[type='search'],.nx-search-input input,#searchInput,textarea,input[type='text']");
+ }
+ function insertText(text){
+  var inp=targetInput();if(!inp||!text)return false;
+  var start=(typeof inp.selectionStart==="number")?inp.selectionStart:inp.value.length;
+  var end=(typeof inp.selectionEnd==="number")?inp.selectionEnd:inp.value.length;
+  inp.value=inp.value.slice(0,start)+text+inp.value.slice(end);
+  try{inp.setSelectionRange(start+text.length,start+text.length);}catch(e){}
+  inp.dispatchEvent(new Event("input",{bubbles:true}));
+  inp.dispatchEvent(new Event("change",{bubbles:true}));
+  return true;
+ }
+ function cleanup(){if(stream){stream.getTracks().forEach(function(t){t.stop();});stream=null;}rec=null;recording=false;}
+ async function upload(blob){
+  busy=true;setStatus("正在识别…");
+  try{
+   var r=await fetch(ASR,{method:"POST",headers:{"Content-Type":blob.type||"audio/webm"},body:blob});
+   var j=await r.json().catch(function(){return{};});
+   if(j&&j.text){insertText(j.text);setStatus("识别完成，可继续点麦克风");}
+   else setStatus("没听清，请靠近麦克风再点一次");
+  }catch(e){setStatus("识别失败，请检查网络再点一次");}
+  busy=false;
+ }
+ async function start(){
+  try{
+   stream=await navigator.mediaDevices.getUserMedia({audio:true});
+  }catch(e){setStatus("麦克风未授权，请在系统设置允许后重试");return;}
+  chunks=[];
+  var mime="";
+  ["audio/webm;codecs=opus","audio/webm","audio/mp4","audio/ogg"].forEach(function(m){
+   if(!mime&&window.MediaRecorder&&MediaRecorder.isTypeSupported&&MediaRecorder.isTypeSupported(m))mime=m;});
+  try{rec=new MediaRecorder(stream,mime?{mimeType:mime}:undefined);}
+  catch(e){cleanup();setStatus("此设备不支持录音识别");return;}
+  rec.ondataavailable=function(e){if(e.data&&e.data.size)chunks.push(e.data);};
+  rec.onstop=function(){
+   var blob=new Blob(chunks,{type:(rec&&rec.mimeType)||mime||"audio/webm"});
+   cleanup();
+   if(blob.size<800){setStatus("没听清，请靠近麦克风再点一次");return;}
+   upload(blob);
+  };
+  rec.start(200);recording=true;
+  setStatus("正在听…再点一次停止识别");
+  setTimeout(function(){if(recording&&rec&&rec.state!=="inactive")rec.stop();},30000);
+ }
+ document.addEventListener("pointerdown",function(e){
+  var btn=e.target&&e.target.closest?e.target.closest(".nx-kb-voice-btn"):null;
+  if(!btn)return;
+  e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();
+  if(busy)return;
+  if(recording&&rec&&rec.state!=="inactive"){rec.stop();return;}
+  start();
+ },true);
+})();
