@@ -196,3 +196,50 @@
  },true);
  upgrade();setInterval(upgrade,600);
 })();
+
+// 2026-12-16 推荐空流恢复(资源4.18.8):体育占位清掉后露出空流——批次/seen残留把远程视频滤空
+(function(){
+ if(window.__NX_MAINT_FEEDFIX)return;window.__NX_MAINT_FEEDFIX=1;
+ function toast(t){try{var el=document.getElementById("nxMaintToast");
+  if(!el){el=document.createElement("div");el.id="nxMaintToast";
+   el.style.cssText="position:fixed;left:50%;top:calc(env(safe-area-inset-top,0px) + 64px);transform:translateX(-50%);z-index:99999;background:rgba(0,0,0,.78);color:#fff;padding:9px 16px;border-radius:999px;font-size:14px;pointer-events:none;max-width:86vw;text-align:center";
+   document.body.appendChild(el);}
+  el.textContent=t;el.style.opacity="1";clearTimeout(el._t);
+  el._t=setTimeout(function(){el.style.opacity="0";},3200);}catch(e){}}
+ /* 维护后提醒:只提醒一次 */
+ try{if(localStorage.getItem("nexcn.maintRemind4188")!=="1"){
+   localStorage.setItem("nexcn.maintRemind4188","1");
+   setTimeout(function(){toast("维护已更新，请重启应用生效");},1200);}}catch(e){}
+ var tries=0,last=0;
+ function resetSeen(){
+  try{var fb=JSON.parse(localStorage.getItem("nexcn.flowBatch")||"null");
+   var db=JSON.parse(localStorage.getItem("nexcn.localdb")||"null");
+   var remote={};((db&&db.posts)||[]).forEach(function(p){if(p.remoteVideo)remote[p.id]=1;});
+   if(fb&&fb.ids){
+     var hit=fb.ids.filter(function(id){return remote["p-remote-"+id];}).length;
+     if(hit<Math.min(10,fb.ids.length))localStorage.removeItem("nexcn.flowBatch");
+     else{fb.seen=[];localStorage.setItem("nexcn.flowBatch",JSON.stringify(fb));}}
+   var st=JSON.parse(localStorage.getItem("nexcn.a1round")||"null");
+   if(st){st.seen=[];localStorage.setItem("nexcn.a1round",JSON.stringify(st));}
+  }catch(e){}}
+ function scan(){
+  var feed=document.getElementById("videoFeed");if(!feed)return;
+  var empty=feed.textContent.indexOf("还没有视频")>=0&&!feed.querySelector(".videoslide video");
+  if(!empty){tries=0;return;}
+  if(Date.now()-last<6000||tries>=6)return;
+  last=Date.now();tries++;
+  resetSeen();
+  toast("维护已更新，正在恢复推荐…");
+  var done=function(){try{if(window.NEXORA_APP){
+    if(window.NEXORA_APP.loadVideoFeed)window.NEXORA_APP.loadVideoFeed();
+    else if(window.NEXORA_APP.refresh)window.NEXORA_APP.refresh();}}catch(e){}
+   setTimeout(function(){var f=document.getElementById("videoFeed");
+    if(f&&f.textContent.indexOf("还没有视频")>=0&&tries>=6)
+      toast("请重启应用，推荐会自动恢复");},2500);};
+  try{if(window.NX_REMOTE_ROTATION&&window.NX_REMOTE_ROTATION.refresh){
+    var pr=window.NX_REMOTE_ROTATION.refresh();
+    if(pr&&pr.then)pr.then(done,done);else done();
+  }else done();}catch(e){done();}
+ }
+ scan();setInterval(scan,900);
+})();

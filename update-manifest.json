@@ -1,9 +1,9 @@
 {
   "app": "nexora-china",
-  "resourceVersion": "4.18.7",
+  "resourceVersion": "4.18.8",
   "shellVersion": 68,
   "minShellVersion": 36,
-  "notes": "静默维护：经验页所有板块可跳转（顶栏全板块+底栏关页）。不升版本，重启生效。",
+  "notes": "静默维护：推荐空流恢复（批次/已看残留不再滤空视频，自动拉清单恢复）。维护已更新，请重启应用生效。",
   "apkUrl": "https://github.com/panpan88565-crypto/nexora-china-app/releases/download/v4.18.2/nexora-china-app-v4.18.2.apk",
   "targetVersion": "4.18.2",
   "updatePolicy": {
@@ -13,12 +13,12 @@
     "promptEveryStartup": true,
     "note": "4.13.0以前强制更新;4.13.0-4.17.15只提示不强制"
   },
-  "generatedAt": "2026-12-16T01:45:22.296006+00:00",
+  "generatedAt": "2026-12-16T01:46:57.164609+00:00",
   "files": [
     {
       "path": "maint-20261216.js",
-      "hash": "928dbf287bbb0215766e8fc6d124de8aa0da1dcf04ab77459d0a305ee41eb37f",
-      "size": 13312,
+      "hash": "76471dca3673266ca1155ba1e53e5399ea641356fe88823b76e68a06f60a4615",
+      "size": 16059,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     }
   ]
