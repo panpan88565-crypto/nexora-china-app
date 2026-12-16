@@ -364,3 +364,100 @@
   ".nx-danmaku-item{font-size:16px!important;line-height:22px!important;font-weight:600!important}";
  document.head.appendChild(st);
 })();
+
+// 2026-12-16 视频详情页对齐抖音(资源4.18.12):主页点进视频的样子照图二
+// 顶部搜索栏/右栏头像+赞评藏分享/文案无卡片/相关搜索/评论栏;
+// 去掉更多/拍同款/浏览量/公开状态(浏览量按图二:详情页不显示)。
+(function(){
+ if(window.__NX_MAINT_VDETAIL)return;window.__NX_MAINT_VDETAIL=1;
+ var st=document.createElement("style");st.id="nx-maint-vdetail";
+ st.textContent=
+  "#nxVideoDetail .nx-vd9-media{object-fit:cover!important}"+
+  "#nxVideoDetail .nx-vd-back{position:absolute;left:6px;top:calc(env(safe-area-inset-top,0px) + 10px);z-index:6;width:40px;height:44px;border:0;background:none;color:#fff;font-size:34px;line-height:1;text-shadow:0 1px 6px rgba(0,0,0,.6)}"+
+  ".nx-vd-search{position:absolute;left:52px;right:12px;top:calc(env(safe-area-inset-top,0px) + 10px);z-index:6;height:44px;border:0;border-radius:10px;background:rgba(255,255,255,.28);backdrop-filter:blur(6px);color:#fff;display:flex;align-items:center;gap:8px;padding:0 14px;font-size:16px;text-align:left}"+
+  ".nx-vd-search .nx-vd-ph{flex:1;color:rgba(255,255,255,.85);white-space:nowrap;overflow:hidden}"+
+  ".nx-vd-search .nx-vd-go{border-left:1px solid rgba(255,255,255,.45);padding-left:14px;font-weight:600}"+
+  "#nxVideoDetail .nx-vd9-rail{right:10px;bottom:196px;gap:20px}"+
+  "#nxVideoDetail .nx-rail-avatar-wrap{position:relative;display:block}"+
+  "#nxVideoDetail .nx-vd-plus{position:absolute;left:50%;bottom:-9px;transform:translateX(-50%);width:20px;height:20px;border-radius:50%;background:#fe2c55;color:#fff;font-size:16px;line-height:19px;text-align:center;font-weight:700;border:2px solid #fff;box-sizing:border-box}"+
+  "#nxVideoDetail .nx-vd9-bottom{padding:0 12px calc(env(safe-area-inset-bottom,0px) + 8px)}"+
+  "#nxVideoDetail .nx-vd9-author-row{display:block;margin-right:76px}"+
+  "#nxVideoDetail .nx-vd9-author-row>img.avatar,#nxVideoDetail .nx-vd9-author-row>.avatar{display:none!important}"+
+  "#nxVideoDetail .nx-vd9-author-card{background:none!important;backdrop-filter:none!important;border-radius:0;padding:0}"+
+  "#nxVideoDetail .nx-vd-author{font-size:17px;font-weight:700}"+
+  "#nxVideoDetail .nx-vd-author:before{content:'@'}"+
+  "#nxVideoDetail .nx-vd9-date{color:rgba(255,255,255,.65);font-size:14px}"+
+  "#nxVideoDetail .nx-vd9-caption{font-size:15.5px;line-height:1.5;margin-top:6px;text-shadow:0 1px 4px rgba(0,0,0,.55)}"+
+  "#nxVideoDetail .nx-vd9-loc{font-size:13.5px;color:rgba(255,255,255,.85)}"+
+  ".nx-vd-dm{width:36px;height:36px;border-radius:50%;border:0;background:rgba(0,0,0,.35);color:#fff;font-size:15px;margin-bottom:10px}"+
+  ".nx-vd-related{display:flex;align-items:center;gap:8px;margin-top:12px;padding:11px 4px;border-top:1px solid rgba(255,255,255,.18);color:#fff;font-size:15px;background:none;border-left:0;border-right:0;border-bottom:0;width:100%;text-align:left}"+
+  ".nx-vd-related .nx-vd-arr{margin-left:auto;color:rgba(255,255,255,.7)}"+
+  ".nx-vd-commentbar{display:flex;align-items:center;gap:10px;margin-top:8px;background:rgba(28,28,32,.92);border-radius:999px;padding:12px 16px;color:rgba(255,255,255,.55);font-size:15px;border:0;width:100%;text-align:left;box-sizing:border-box}"+
+  ".nx-vd-commentbar .nx-vd-cb-ph{flex:1}"+
+  ".nx-vd-commentbar .nx-vd-cb-ic{font-size:19px;color:rgba(255,255,255,.85)}"+
+  "#nxVideoDetail .nx-vd9-progress{height:2px;margin:10px 0 0;background:rgba(255,255,255,.25)}"+
+  "#nxVideoDetail .nx-vd9-progress i{background:#fff}"+
+  "#nxVideoDetail .nx-vd9-foot{display:none!important}";
+ document.head.appendChild(st);
+ function fmt(n){n=+n||0;return n>=10000?(n/10000).toFixed(1).replace(/\.0$/,"")+"万":String(n);}
+ function shareCount(wrap){
+  try{var cap=(wrap.querySelector(".nx-vd9-caption")||{}).textContent||"";
+   var db=JSON.parse(localStorage.getItem("nexcn.localdb")||"null");
+   var hit=((db&&db.posts)||[]).filter(function(p){
+     return cap&&((p.text||p.title||"")===cap);})[0];
+   if(hit)return fmt(hit.shareCount!=null?hit.shareCount:((hit.shares||[]).length));}catch(e){}
+  return "分享";}
+ function upgrade(){
+  var wrap=document.getElementById("nxVideoDetail");
+  if(!wrap||wrap.dataset.nxDy)return;wrap.dataset.nxDy="1";
+  /* 去掉图一的更多/拍同款/浏览/公开 */
+  ["[data-vd9-more]","[data-vd9-disc]",".nx-vd9-foot"].forEach(function(s){
+    var el=wrap.querySelector(s);if(el)el.remove();});
+  /* 顶部搜索栏(图二) */
+  var search=document.createElement("button");
+  search.type="button";search.className="nx-vd-search";
+  search.innerHTML="<span>⌕</span><span class='nx-vd-ph'>搜你想看的</span><span class='nx-vd-go'>搜索</span>";
+  search.onclick=function(){
+    var v=wrap.querySelector("video");if(v)v.pause();wrap.remove();
+    var t=document.querySelector('#nxTopbar [data-nx="search"]');if(t)t.click();};
+  wrap.appendChild(search);
+  /* 右栏:头像+红加号,分享弯箭头替更多/拍同款 */
+  var rail=wrap.querySelector(".nx-vd9-rail");
+  var avWrap=wrap.querySelector(".nx-rail-avatar-wrap");
+  if(avWrap&&!avWrap.querySelector(".nx-vd-plus")){
+    var plus=document.createElement("span");plus.className="nx-vd-plus";plus.textContent="+";
+    avWrap.appendChild(plus);}
+  if(rail){
+    var share=document.createElement("button");
+    share.type="button";share.setAttribute("aria-label","分享");
+    share.innerHTML="<svg viewBox='0 0 24 24' width='40' height='40' fill='#fff' style='filter:drop-shadow(0 1px 4px rgba(0,0,0,.5))'><path d='M13 5.5V3l8 7-8 7v-2.5c-5 0-8.5 1.6-11 5 1-6.5 4.5-11 11-11z'/></svg><span>"+shareCount(wrap)+"</span>";
+    share.onclick=function(){
+      var b=wrap.querySelector("[data-vd9-share]");if(b)b.click();};
+    rail.appendChild(share);}
+  /* 底部:弹幕开关+相关搜索+评论栏(图二),浏览量不显示 */
+  var bottom=wrap.querySelector(".nx-vd9-bottom");
+  var row=wrap.querySelector(".nx-vd9-author-row");
+  if(row&&!wrap.querySelector(".nx-vd-dm")){
+    var dm=document.createElement("button");
+    dm.type="button";dm.className="nx-vd-dm";dm.textContent="弹";
+    dm.setAttribute("aria-label","弹幕开关");
+    dm.onclick=function(){dm.style.opacity=dm.style.opacity==="0.45"?"1":"0.45";};
+    row.parentNode.insertBefore(dm,row);}
+  if(bottom&&!wrap.querySelector(".nx-vd-related")){
+    var cap=(wrap.querySelector(".nx-vd9-caption")||{}).textContent||"";
+    var tag=(cap.match(/#([^\s#]+)/)||[])[1]||cap.replace(/#\S+/g,"").trim().slice(0,8)||"奈索拉";
+    var rel=document.createElement("button");
+    rel.type="button";rel.className="nx-vd-related";
+    rel.innerHTML="<span>⌕</span><span>相关搜索 · </span><span></span><span class='nx-vd-arr'>›</span>";
+    rel.children[2].textContent=tag;
+    rel.onclick=function(){search.click();};
+    var bar=document.createElement("button");
+    bar.type="button";bar.className="nx-vd-commentbar";
+    bar.innerHTML="<span class='nx-vd-cb-ph'>留下你的友善评论吧</span>"+
+      "<span class='nx-vd-cb-ic'>▦</span><span class='nx-vd-cb-ic'>@</span><span class='nx-vd-cb-ic'>☺</span>";
+    bar.onclick=function(){
+      var c=wrap.querySelector("[data-vd9-comment]");if(c)c.click();};
+    bottom.appendChild(rel);bottom.appendChild(bar);}
+ }
+ upgrade();setInterval(upgrade,500);
+})();
