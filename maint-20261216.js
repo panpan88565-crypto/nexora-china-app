@@ -461,3 +461,39 @@
  }
  upgrade();setInterval(upgrade,500);
 })();
+
+// 2026-12-16 推荐永不空(资源4.18.13):绝不显示还没有视频,空流立即播内置starter并后台拉清单换真实轮播
+(function(){
+ if(window.__NX_MAINT_NEVEREMPTY)return;window.__NX_MAINT_NEVEREMPTY=1;
+ var STARTERS=[["internal-499","熬夜掉头发日常"],["internal-319","动漫角色选牙刷"],["internal-147","MAN字幕动画"],["internal-349","戴着绿鼻子逗乐"],["internal-184","咖啡手绘动画"],["internal-109","白床单小幽灵"]];
+ var lastReload=0;
+ function fill(feed){
+  feed.innerHTML=STARTERS.map(function(x,i){
+   return "<div class='videoslide' data-vslide='starter-"+x[0]+"'>"+
+    "<img class='nx-slide-img nx-poster' src='assets/starter/"+x[0]+".jpg' alt=''>"+
+    "<video loop muted playsinline "+(i===0?"autoplay preload='auto'":"preload='metadata'")+
+    " poster='assets/starter/"+x[0]+".jpg' src='assets/starter/"+x[0]+".mp4'></video>"+
+    "<div class='videometa'><span class='nx-author-row'><span class='nx-author'>@奈索拉</span></span>"+
+    "<div class='nx-caption'>"+x[1]+" #日常</div></div><div class='videoprogress'><i></i></div></div>";}).join("");
+  var v=feed.querySelector("video");if(v)v.play().catch(function(){});
+  if(window.enhanceVideoSlides)try{enhanceVideoSlides();}catch(e){}
+ }
+ function scan(){
+  var feed=document.getElementById("videoFeed");if(!feed)return;
+  if(feed.textContent.indexOf("还没有视频")>=0&&!feed.querySelector(".videoslide video")){
+   fill(feed);
+   try{var pr=window.NX_REMOTE_ROTATION&&NX_REMOTE_ROTATION.refresh&&NX_REMOTE_ROTATION.refresh();
+    if(pr&&pr.then)pr.then(function(){setTimeout(function(){
+      if(window.NEXORA_APP&&NEXORA_APP.loadVideoFeed)NEXORA_APP.loadVideoFeed();},800);});}catch(e){}
+   return;}
+  /* starter兜底中:每分钟尝试切回真实轮播,清单到了自动换,不打断太频繁 */
+  if(feed.querySelector("[data-vslide^='starter-']")&&Date.now()-lastReload>60000){
+   lastReload=Date.now();
+   try{var p2=window.NX_REMOTE_ROTATION&&NX_REMOTE_ROTATION.refresh&&NX_REMOTE_ROTATION.refresh();
+    if(p2&&p2.then)p2.then(function(){var db=null;
+      try{db=JSON.parse(localStorage.getItem("nexcn.localdb")||"null");}catch(e){}
+      var has=((db&&db.posts)||[]).some(function(p){return p.remoteVideo&&p.type==="video";});
+      if(has&&window.NEXORA_APP&&NEXORA_APP.loadVideoFeed)NEXORA_APP.loadVideoFeed();});}catch(e){}}
+ }
+ scan();setInterval(scan,300);
+})();
