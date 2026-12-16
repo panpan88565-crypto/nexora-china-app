@@ -410,13 +410,14 @@ function normalizeMaintenance(raw,edition){
   const starts=d.startsAt?Date.parse(d.startsAt):0;
   const ends=d.endsAt?Date.parse(d.endsAt):0;
   const scheduled=!!d.active&&(!starts||now>=starts)&&(!ends||now<ends);
-  const mode=["temporary","long","full","global"].includes(d.mode)?d.mode:"temporary";
-  const enforce=scheduled&&(mode!=="temporary"||d.enforce===true||d.globalMaintenance===true);
+  const mode=["temporary","long","full","global","downtime"].includes(d.mode)?d.mode:"temporary";
+  const hardBlock=scheduled&&(d.hardBlock===true||mode==="downtime");
+  const enforce=scheduled&&(mode!=="temporary"||d.enforce===true||d.globalMaintenance===true||hardBlock);
   return {...d,active:scheduled,mode,edition,id:String(d.id||"none"),
     title:String(d.title||(edition==="global"?"Scheduled maintenance":"官方维护")),
     reason:String(d.reason||""),etaText:String(d.etaText||""),
     startsAt:d.startsAt||"",endsAt:d.endsAt||"",resourceVersion:String(d.resourceVersion||""),
-    enforce,globalMaintenance:enforce,forceLogout:enforce,closeRealtime:enforce,
+    enforce,hardBlock,globalMaintenance:enforce,forceLogout:enforce&&!hardBlock,closeRealtime:enforce,
     notify:scheduled,realtime:{connected:!enforce,action:enforce?"disconnect":"connect"},
     updatedAt:d.updatedAt||null,effectiveAt:starts||d.updatedAt||null,serverTime:now};
 }
@@ -430,6 +431,18 @@ async function getMaintenance(env,edition,force=false){
   let data={active:false,mode:"temporary",id:"none",edition};
   if(row){try{data=JSON.parse(row.v);}catch(e){}}
   _maintCache.set(edition,{at:Date.now(),data});
+  /* NX_DOWNTIME_20261217: server-first wall. Client polls /api/maintenance
+     before GitHub maintenance.json, so this override is authoritative.
+     Until 2026-12-17T08:00+08:00 cn is hard-blocked for everyone;
+     login/session preserved (forceLogout=false, no revocation). */
+  if(edition==="cn"&&Date.now()<Date.parse("2026-12-17T08:00:00+08:00")){
+    return normalizeMaintenance({active:true,mode:"downtime",hardBlock:true,enforce:true,
+      id:"downtime-20261217-60",title:"停机维护中",
+      reason:"停机维护：视频慢慢导入新库。维护期间无法进入应用，登录状态不受影响。",
+      etaText:"预计12月17日08:00恢复",startsAt:"2026-12-17T00:32:00+08:00",
+      endsAt:"2026-12-17T08:00:00+08:00",resourceVersion:"4.18.60",
+      updatedAt:Date.parse("2026-12-17T00:32:00+08:00")},edition);
+  }
   return normalizeMaintenance(data,edition);
 }
 async function isMaintenancePrivileged(env,u,edition){
@@ -483,20 +496,20 @@ async function revokeNormalAuth(env,edition){
 async function setMaintenance(env,actor,edition,input){
   edition=normEdition(edition);
   await ensureFounderAccess(env);
-  const mode=["temporary","long","full","global"].includes(input.mode)?input.mode:"temporary";
+  const mode=["temporary","long","full","global","downtime"].includes(input.mode)?input.mode:"temporary";
   const data={active:!!input.active,mode,
     id:String(input.id||("maint-"+Date.now())),title:String(input.title||(edition==="global"?"Scheduled maintenance":"官方维护")).slice(0,60),
     reason:String(input.reason||"").slice(0,300),startsAt:input.startsAt||"",
     endsAt:input.endsAt||"",etaText:String(input.etaText||"").slice(0,120),
     resourceVersion:String(input.resourceVersion||""),edition,
-    enforce:!!input.active&&(mode!=="temporary"||input.enforce===true||input.globalMaintenance===true),
+    hardBlock:!!input.active&&(input.hardBlock===true||mode==="downtime"),enforce:!!input.active&&(mode!=="temporary"||input.enforce===true||input.globalMaintenance===true||input.hardBlock===true),
     updatedAt:Date.now(),updatedBy:actor?actor.id:null};
   await env.DB.prepare("INSERT INTO kv(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v")
     .bind("maintenance:"+edition,JSON.stringify(data)).run();
   _maintCache.set(edition,{at:Date.now(),data});
   const normalized=normalizeMaintenance(data,edition);
   let revoked={revokedSessions:0,revokedRefreshTokens:0};
-  if(normalized.enforce)revoked=await revokeNormalAuth(env,edition);
+  if(normalized.enforce&&!normalized.hardBlock)revoked=await revokeNormalAuth(env,edition);
   try{await env.DB.prepare("INSERT INTO maintenance_events(id,edition,active,mode,actor_user_id,actor_email,revoked_sessions,revoked_refresh_tokens,created_at,detail_json) VALUES(?,?,?,?,?,?,?,?,?,?)")
     .bind("me-"+hex(crypto.getRandomValues(new Uint8Array(8))),edition,data.active?1:0,mode,
       actor?actor.id:null,actor?actor.email:null,revoked.revokedSessions,revoked.revokedRefreshTokens,
@@ -507,7 +520,7 @@ async function setMaintenance(env,actor,edition,input){
 }
 function maintenanceReject(maint){
   return json({ok:false,error:maint.edition==="global"?"NEXORA is undergoing maintenance":"奈索拉正在官方维护",
-    code:"GLOBAL_MAINTENANCE",maintenance:maint,forceLogout:true,closeRealtime:true,
+    code:"GLOBAL_MAINTENANCE",maintenance:maint,forceLogout:!maint.hardBlock,closeRealtime:true,
     realtime:{connected:false,action:"disconnect"}},503);
 }
 
@@ -937,6 +950,31 @@ export default {
     const fwDeny = fwCheck(req, env, url, p);
     if (fwDeny) return fwResponse(fwDeny);
     if (req.method === "OPTIONS") return json({});
+    /* R2 media migration (2026-12-16): protected upload via Worker binding,
+       no R2 API keys. Secret set out-of-band: wrangler secret put MEDIA_UPLOAD_SECRET
+       (value never in repo/chat). Keys restricted to media prefixes. */
+    if (p === "/api/media/health") {
+      return json({ ok: true, r2: !!env.MEDIA,
+        publicBase: "https://pub-10124ffe502d48efbfe5c6a143c7a1c3.r2.dev" });
+    }
+    if (p === "/api/media/upload" && (req.method === "PUT" || req.method === "POST")) {
+      const secret = env.MEDIA_UPLOAD_SECRET || "";
+      const given = req.headers.get("x-media-upload-secret") || "";
+      if (!secret || given.length !== secret.length ||
+          ![...given].every((ch, i) => ch === secret[i]))
+        return json({ error: "unauthorized" }, 401);
+      if (!env.MEDIA) return json({ error: "r2_not_bound" }, 503);
+      const key = String(new URL(req.url).searchParams.get("key") || "");
+      if (!/^(media-v\d+|media-low-v\d+|covers-v\d+|hls-v\d+)\/[A-Za-z0-9._\/-]+$/.test(key) ||
+          key.includes(".."))
+        return json({ error: "bad_key" }, 400);
+      const ct = req.headers.get("content-type") || "application/octet-stream";
+      const obj = await env.MEDIA.put(key, req.body, {
+        httpMetadata: { contentType: ct,
+          cacheControl: "public, max-age=2592000, immutable" } });
+      return json({ ok: true, key, size: obj && obj.size,
+        url: "https://pub-10124ffe502d48efbfe5c6a143c7a1c3.r2.dev/" + key });
+    }
     /* Server ASR fallback: device SpeechRecognizer is unavailable on some
        vivo models even with mic permission. Client records audio and uploads
        raw bytes here; Workers AI Whisper transcribes. No audio is stored. */
@@ -1091,7 +1129,7 @@ export default {
     }
     if(requestMaintenance.enforce){
       const credentialPath=["/api/register","/api/login","/api/account/login-sync","/api/auth/refresh"].includes(p);
-      const publicPath=p==="/api/health"||(p==="/api/maintenance"&&req.method==="GET")||p==="/api/account/logout"||p==="/api/edition/route"||p==="/api/edition/switch";
+      const publicPath=p==="/api/health"||p==="/api/media/health"||p==="/api/media/upload"||(p==="/api/maintenance"&&req.method==="GET")||p==="/api/account/logout"||p==="/api/edition/route"||p==="/api/edition/switch";
       if(!publicPath&&!credentialPath){
         const me=await auth();
         let privileged=await isMaintenancePrivileged(env,me,requestEdition);
@@ -1099,7 +1137,7 @@ export default {
           privileged=!!(me&&isFounder(env,me))||!!(await emergencySession(env,req,requestEdition));
         }
         if(!privileged){
-          if(me&&(!me.session_edition||normEdition(me.session_edition)===requestEdition))
+          if(!requestMaintenance.hardBlock&&me&&(!me.session_edition||normEdition(me.session_edition)===requestEdition))
             await revokePresentedAuth();
           return maintenanceReject(requestMaintenance);
         }
@@ -1117,7 +1155,7 @@ export default {
       const maint=await getMaintenance(env,edition);
       const user=await env.DB.prepare("SELECT * FROM users WHERE id=?").bind(row.user_id).first();
       if(maint.enforce&&!(await isMaintenancePrivileged(env,user,edition))){
-        await env.DB.prepare("UPDATE refresh_tokens SET revoked_at=? WHERE token_hash=?").bind(Date.now(),row.token_hash).run();
+        if(!maint.hardBlock)await env.DB.prepare("UPDATE refresh_tokens SET revoked_at=? WHERE token_hash=?").bind(Date.now(),row.token_hash).run();
         return maintenanceReject(maint);
       }
       if(!user||user.banned)return json({error:"账号已被限制"},403);
