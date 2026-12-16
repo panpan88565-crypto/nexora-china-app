@@ -105,3 +105,69 @@
     });}
   scan();setInterval(scan,700);
 })();
+// 2026-12-16 三录屏修复(资源4.18.6):体育占位卡/弹幕压顶栏重叠/经验页臃肿
+(function(){
+  if(window.__NX_MAINT_BUG3)return;window.__NX_MAINT_BUG3=1;
+  var st=document.createElement("style");st.id="nx-maint-bug3";
+  st.textContent=
+   ".videoslide .nx-danmaku-layer{top:calc(env(safe-area-inset-top,0px) + 98px)!important;height:102px!important;overflow:hidden!important;left:0!important;right:0!important}"+
+   ".videoslide:not([data-nx-active='1']) .nx-danmaku-layer{display:none!important}"+
+   ".nx-danmaku-item{font-size:15px!important;line-height:20px!important}"+
+   ".nx-exp-head{padding:calc(env(safe-area-inset-top,0px) + 10px) 16px 9px!important;font-size:16px!important;gap:16px!important}"+
+   ".nx-exp-ai{margin-top:10px!important;padding:12px 14px!important;border-radius:14px!important}"+
+   ".nx-exp-ai h2{font-size:18px!important}"+
+   ".nx-exp-ai a{padding:9px 0!important;font-size:15px!important;line-height:1.45!important}"+
+   ".nx-exp-ai a.nx-exp-unavail{opacity:.55;font-size:13px!important;padding:6px 0!important}"+
+   ".nx-exp-cats{padding:12px 2px 10px!important}"+
+   ".nx-exp-cats button{padding:7px 14px!important;font-size:14px!important}"+
+   ".nx-exp-card{padding:14px!important}.nx-exp-card h3{font-size:17px!important}";
+  document.head.appendChild(st);
+  var SEED={"sports-welcome":1,"sports-matchday":1,"sports-fans":1};
+  function cleanDb(){try{var db=JSON.parse(localStorage.getItem("nexcn.localdb")||"null");
+    if(!db||!db.posts)return;var n=db.posts.length;
+    db.posts=db.posts.filter(function(p){return !SEED[p.id];});
+    if(db.posts.length!==n)localStorage.setItem("nexcn.localdb",JSON.stringify(db));}catch(e){}}
+  function scan(){
+    cleanDb();
+    document.querySelectorAll(".videoslide").forEach(function(s){
+      if(SEED[s.getAttribute("data-vslide")])s.remove();});
+    document.querySelectorAll(".nx-exp-ai a").forEach(function(a){
+      if(a.textContent.indexOf("暂不可用")>=0)a.classList.add("nx-exp-unavail");});
+    /* 同车道物理重叠兜底:后入场者与同轨前者矩形相交则移除后者 */
+    document.querySelectorAll(".videoslide[data-nx-active='1'] .nx-danmaku-layer").forEach(function(layer){
+      var byLane={};
+      Array.prototype.slice.call(layer.children).forEach(function(el){
+        var lane=el.dataset.lane||"0",r=el.getBoundingClientRect(),prev=byLane[lane];
+        if(prev&&r.left<prev.right&&r.right>prev.left)el.remove();
+        else byLane[lane]=r;});});
+  }
+  scan();setInterval(scan,800);
+})();
+// 2026-12-16 新闻两源兜底+体育混排(资源4.18.6):人民/新华官方RSS过期或失效时走公开聚合RSS补标题链接;体育卡同屏只留一张
+(function(){
+  if(window.__NX_MAINT_NEWSFIX)return;window.__NX_MAINT_NEWSFIX=1;
+  var FALLBACK={"人民日报":"https://plink.anyfeeder.com/people","新华社":"https://plink.anyfeeder.com/newscn/whxw"};
+  function fill(){
+    document.querySelectorAll(".nx-exp-ai a").forEach(function(a){
+      if(a.textContent.indexOf("暂不可用")<0||a.dataset.nxFill)return;
+      var src=(a.querySelector(".nx-exp-src")||{}).textContent||"";
+      var url=FALLBACK[src.trim()];if(!url)return;a.dataset.nxFill="1";
+      fetch(url).then(function(r){return r.text();}).then(function(xml){
+        var doc=new DOMParser().parseFromString(xml,"text/xml");
+        var item=doc.querySelector("item");if(!item)return;
+        var g=function(t){var e=item.getElementsByTagName(t)[0];return e?e.textContent.trim():"";};
+        var title=g("title"),link=g("link"),at=new Date(g("pubDate")).getTime();
+        if(!title||!link||!(Date.now()-at<48*3600e3))return;
+        a.href=link;a.target="_blank";a.rel="noopener";a.classList.remove("nx-exp-unavail");
+        a.innerHTML="<span><b class='nx-exp-src'>"+src+"</b> "+title.replace(/</g,"&lt;")+"</span>";
+      }).catch(function(){});});
+    /* 体育混排:同标题/连续体育图文只留第一张,其余移除让视频轮播进来 */
+    var seen={},prevSports=false;
+    document.querySelectorAll("#videoFeed .videoslide").forEach(function(s){
+      var t=s.textContent||"",isSports=t.indexOf("@奈索拉体育")>=0;
+      var title=(t.match(/比赛日图文速递|奈索拉体育开播|球迷讨论时间/)||[])[0]||"";
+      if(isSports&&(prevSports||(title&&seen[title]))){s.remove();return;}
+      if(title)seen[title]=1;prevSports=isSports;});
+  }
+  fill();setInterval(fill,1200);
+})();
