@@ -1999,3 +1999,97 @@
  window.NX_PERF={enforce:enforce,modeOf:modeOf,
   centreIndex:centreIndex};
 })();
+
+/* 4.18.36 slow-network crosstalk fix (user 2026-12-16 14:29: video
+   network is slow, at least it must not crosstalk). On a slow network
+   the audio track can start (or keep sounding from buffer) while the
+   picture is still the previous slide / cover / a frozen frame, so the
+   user hears one video over another's picture. Rule: NO FRAME, NO
+   SOUND. A feed video may unmute only after it has actually presented
+   a frame of its current src (requestVideoFrameCallback) while
+   centred, playing and readyState>=3. waiting/stalled/loadstart
+   re-mutes it until a fresh frame is presented; a 120ms enforcer
+   mutes+pauses every non-centred feed video even while the centred
+   one is still buffering (the old slide never keeps sounding just
+   because the new one is slow), and releases sound the moment the
+   centred frame lands. Detail/friend/audio/camera exempt. */
+(function(){if(window.__NX_MAINT_SLOWGUARD__)return;
+ window.__NX_MAINT_SLOWGUARD__=1;
+ function feed(){return document.getElementById("videoFeed");}
+ function inFeed(v){return !!(v&&v.closest&&v.closest("#videoFeed"));}
+ function vis(v){if(!v.isConnected)return 0;
+  var r=v.getBoundingClientRect();if(!r.width||!r.height)return 0;
+  var w=Math.max(0,Math.min(r.right,innerWidth)-Math.max(r.left,0));
+  var h=Math.max(0,Math.min(r.bottom,innerHeight)-Math.max(r.top,0));
+  return (w*h)/(r.width*r.height);}
+ function centred(v){if(!v.isConnected)return false;
+  var r=v.getBoundingClientRect();
+  return vis(v)>=0.85&&
+   Math.abs((r.top+r.bottom)/2-innerHeight/2)<=innerHeight*0.15;}
+ function framed(v){
+  return !!v.__nxFramed&&v.__nxFrameSrc===(v.currentSrc||v.src||"");}
+ function maySound(v){
+  return inFeed(v)&&centred(v)&&framed(v)&&!v.paused&&
+   v.readyState>=3&&!document.hidden;}
+ /* stricter unmute gate on top of bleed3's: feed video without a
+    presented frame of the current src stays muted, whoever asks */
+ try{var proto=HTMLMediaElement.prototype;
+  var desc=Object.getOwnPropertyDescriptor(proto,"muted");
+  if(desc&&desc.set&&!proto.__nxSlowGate){
+   var prevSet=desc.set;
+   Object.defineProperty(proto,"muted",{configurable:true,enumerable:true,
+    get:desc.get,
+    set:function(val){
+     if(val===false&&this.tagName==="VIDEO"&&inFeed(this)&&
+        !maySound(this)){
+      prevSet.call(this,true);this.__nxGuardMuted=1;return;}
+     prevSet.call(this,val);}});
+   proto.__nxSlowGate=1;}}catch(e){}
+ function track(v){
+  if(v.__nxSlowTracked)return;v.__nxSlowTracked=1;
+  function onFrame(){
+   v.__nxFramed=1;v.__nxFrameSrc=v.currentSrc||v.src||"";
+   if(maySound(v)&&v.muted){
+    var s=v.closest&&v.closest(".videoslide");
+    if(!(s&&s.dataset.nxUserPaused==="1")){
+     try{v.muted=false;}catch(e){}}}
+   if(v.requestVideoFrameCallback)
+    try{v.requestVideoFrameCallback(onFrame);}catch(e){}}
+  if(v.requestVideoFrameCallback)
+   try{v.requestVideoFrameCallback(onFrame);}catch(e){}
+  ["waiting","stalled","seeking"].forEach(function(ev){
+   v.addEventListener(ev,function(){
+    /* picture frozen/buffering: sound stops with it, resumes only
+       when a fresh frame is presented (onFrame) */
+    v.__nxFramed=0;try{v.muted=true;}catch(e){}});});
+  ["loadstart","emptied"].forEach(function(ev){
+   v.addEventListener(ev,function(){
+    v.__nxFramed=0;v.__nxFrameSrc="";try{v.muted=true;}catch(e){}});});
+  if(!v.requestVideoFrameCallback){
+   /* old WebView fallback: decoded frame dimensions + advancing
+      clock + readyState>=3 stands in for a presented frame */
+   v.addEventListener("timeupdate",function(){
+    if(v.readyState>=3&&v.videoWidth>0&&v.currentTime>0.05&&!v.paused){
+     v.__nxFramed=1;v.__nxFrameSrc=v.currentSrc||v.src||"";}});}}
+ function enforce(){
+  var f=feed();if(!f)return;
+  f.querySelectorAll("video").forEach(function(v){
+   if(v.srcObject)return;track(v);
+   if(v.__nxFrameSrc&&v.__nxFrameSrc!==(v.currentSrc||v.src||""))
+    v.__nxFramed=0;/* src swapped under us: old frame proves nothing */
+   if(!centred(v)){
+    if(!v.muted||!v.paused){
+     try{v.muted=true;if(!v.paused)v.pause();}catch(e){}}
+    return;}
+   if(!maySound(v)){if(!v.muted)try{v.muted=true;}catch(e){}return;}
+   if(v.muted){
+    var s=v.closest&&v.closest(".videoslide");
+    if(s&&s.dataset.nxUserPaused==="1")return;
+    if(window.NX_AUDIOBLEED3&&NX_AUDIOBLEED3.isSwiping())return;
+    try{v.muted=false;}catch(e){}}});}
+ setInterval(enforce,120);
+ document.addEventListener("playing",function(e){
+  if(e.target&&e.target.tagName==="VIDEO"&&inFeed(e.target))
+   setTimeout(enforce,0);},true);
+ window.NX_SLOWGUARD={enforce:enforce,maySound:maySound,framed:framed};
+})();

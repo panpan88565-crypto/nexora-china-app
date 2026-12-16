@@ -3,16 +3,16 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "91118bfe55608bdbb21b7786ac15204731d60fcc95ec32e0e038976167dae298",
+      "hash": "8cab808799eafa9225bac1538725dbc1b5f6300583662c771582c9e6d35be124",
       "path": "maint-20261216.js",
-      "size": 125129,
+      "size": 129729,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     }
   ],
-  "generatedAt": "2026-12-16T06:27:34.000Z",
+  "generatedAt": "2026-12-16T06:30:48.000Z",
   "minShellVersion": 36,
-  "notes": "静默维护：修复软件内卡顿——信息流只保留当前条及相邻条的解码器，远处视频暂停并卸源释放解码、滑回自动恢复；屏外条目跳过渲染绘制；滑动时关毛玻璃/弹幕动画/过渡，停稳恢复。维护已更新，请重启应用生效。",
-  "resourceVersion": "4.18.35",
+  "notes": "静默维护：慢网防串音——视频没真正出帧就不许出声，缓冲卡顿时立即静音、出新帧才恢复；新条还在加载时旧条也不许继续出声。维护已更新，请重启应用生效。",
+  "resourceVersion": "4.18.36",
   "shellVersion": 68,
   "targetVersion": "4.18.2",
   "updatePolicy": {
