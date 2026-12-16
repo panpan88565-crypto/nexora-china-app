@@ -3,16 +3,16 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "a00b67edb868b46f766e87becd0abed472ae1c2da171d3f318aab4d03ae29673",
+      "hash": "ef92dca584add15673b9afcf309302d4c1f77aff760a5c5b76d528bc227edd82",
       "path": "maint-20261216.js",
-      "size": 82860,
+      "size": 88610,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     }
   ],
-  "generatedAt": "2026-12-16T03:36:00.039635Z",
+  "generatedAt": "2026-12-16T03:39:18.894463Z",
   "minShellVersion": 36,
-  "notes": "静默维护：中国版法定节假日活动与自设计表情贴纸UI（节日横幅/飘落装饰/聊天节日贴纸）。维护已更新，请重启应用生效。",
-  "resourceVersion": "4.18.25",
+  "notes": "静默维护：相机预览卡顿修复（后台视频暂停独占解码、预览30fps上限、原始音频、帧率低自动降档）。维护已更新，请重启应用生效。",
+  "resourceVersion": "4.18.26",
   "shellVersion": 68,
   "targetVersion": "4.18.2",
   "updatePolicy": {

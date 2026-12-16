@@ -1178,3 +1178,120 @@
  if(document.body)boot();else document.addEventListener("DOMContentLoaded",boot);
  window.NX_HOLIDAY={current:cur,all:H,find:find};
 })();
+
+/* 4.18.26 camera preview lag: background feed kept decoding behind the
+   camera page (competing decoder/GPU), preview had no frame-rate cap and
+   no fallback when the device could not sustain the requested size.
+   Fix: pause+hide everything behind camera, cap preview at 30fps/720p-ish,
+   raw audio (no AEC/NS processing) while filming, and adaptively step the
+   preview resolution down if measured fps stays low. */
+(function(){if(window.__NX_MAINT_CAMPERF__)return;window.__NX_MAINT_CAMPERF__=1;
+ var st=document.createElement("style");st.id="nx-maint-camperf";
+ st.textContent=
+  "#nxCamVideo{will-change:transform;backface-visibility:hidden;-webkit-backface-visibility:hidden}"+
+  "body.nx-camera-open .videofeed,body.nx-camera-open #tabs,body.nx-camera-open #nxTopbar{visibility:hidden!important}"+
+  "body.nx-camera-open .nx-holiday-deco{display:none!important}"+
+  "body.nx-camera-open .danmaku,body.nx-camera-open .nx-danmaku{animation-play-state:paused!important}";
+ (document.head||document.documentElement).appendChild(st);
+ /* --- normalize camera constraints: 30fps cap, sane size, raw audio --- */
+ function normVideo(v){
+  if(v===true)v={};
+  if(!v||typeof v!=="object")return v;
+  var o={},k;for(k in v)o[k]=v[k];
+  if(!o.frameRate)o.frameRate={ideal:30,max:30};
+  if(!o.width)o.width={ideal:1280,max:1920};
+  else if(typeof o.width==="object"&&!o.width.max)o.width=Object.assign({},o.width,{max:1920});
+  if(!o.height)o.height={ideal:720,max:1080};
+  else if(typeof o.height==="object"&&!o.height.max)o.height=Object.assign({},o.height,{max:1080});
+  if(!o.resizeMode)o.resizeMode={ideal:"crop-and-scale"};
+  return o;}
+ function norm(c){
+  if(!c||!c.video)return c;
+  var o={},k;for(k in c)o[k]=c[k];
+  o.video=normVideo(c.video);
+  if(c.audio===true)o.audio={echoCancellation:false,noiseSuppression:false,autoGainControl:false};
+  return o;}
+ try{
+  var md=navigator.mediaDevices;
+  if(md&&md.getUserMedia&&!md.__nxCamPerf){
+   var orig=md.getUserMedia.bind(md);
+   md.getUserMedia=function(c){
+    var n=norm(c);
+    return orig(n).catch(function(e){
+     if(e&&(e.name==="OverconstrainedError"||e.name==="ConstraintNotSatisfiedError"))
+      return orig(c); /* normalized constraints rejected: original ask */
+     throw e;});};
+   md.__nxCamPerf=1;}
+ }catch(e){}
+ /* --- while camera is open, nothing behind it decodes --- */
+ function camOpen(){var c=document.getElementById("nxCamera");
+  return !!(c&&!c.hidden&&document.body.classList.contains("nx-camera-open"));}
+ var wasOpen=false;
+ function enforce(){
+  var open=camOpen();
+  if(open){
+   document.querySelectorAll("video,audio").forEach(function(v){
+    if(v.id==="nxCamVideo"||v.srcObject)return;
+    try{if(!v.paused)v.pause();v.muted=true;
+     if(v.dataset.nxCamPreload==null)v.dataset.nxCamPreload=v.preload||"";
+     v.preload="none";}catch(e){}});
+   var pv=document.getElementById("nxCamVideo");
+   if(pv&&pv.srcObject){pv.muted=true;pv.playsInline=true;
+    if(pv.paused){var p=pv.play();if(p&&p.catch)p.catch(function(){});}}
+  }else if(wasOpen){
+   document.querySelectorAll("video").forEach(function(v){
+    if(v.dataset&&v.dataset.nxCamPreload!=null){
+     v.preload=v.dataset.nxCamPreload||"metadata";
+     delete v.dataset.nxCamPreload;}});
+   try{window.dispatchEvent(new Event("resize"));
+    document.dispatchEvent(new Event("scroll",{bubbles:true}));}catch(e){}
+  }
+  wasOpen=open;
+  return open;}
+ document.addEventListener("play",function(e){
+  var v=e.target;
+  if(!v||!/^(VIDEO|AUDIO)$/.test(v.tagName||"")||v.id==="nxCamVideo"||v.srcObject)return;
+  if(camOpen()){try{v.muted=true;v.pause();}catch(err){}}},true);
+ var queued=false;
+ function queue(){if(queued)return;queued=true;
+  requestAnimationFrame(function(){queued=false;enforce();});}
+ function boot(){
+  new MutationObserver(queue).observe(document.body,
+   {childList:true,subtree:true,attributes:true,attributeFilter:["class","hidden"]});
+  setInterval(enforce,600);enforce();}
+ if(document.body)boot();else document.addEventListener("DOMContentLoaded",boot);
+ /* --- adaptive preview: measure real fps, step size down if lagging --- */
+ var tier=0,monStream=null,frames=0,winStart=0,lowWins=0;
+ var TIERS=[[1280,720],[960,540],[640,360]];
+ function applyTier(v,t){
+  var track=v.srcObject&&v.srcObject.getVideoTracks&&v.srcObject.getVideoTracks()[0];
+  if(!track||!track.applyConstraints)return;
+  var s=track.getSettings?track.getSettings():{};
+  var portrait=(s.height||0)>(s.width||0);
+  var w=portrait?TIERS[t][1]:TIERS[t][0],h=portrait?TIERS[t][0]:TIERS[t][1];
+  try{var p=track.applyConstraints({width:{ideal:w},height:{ideal:h},
+   frameRate:{ideal:30,max:30}});
+   if(p&&p.catch)p.catch(function(){});}catch(e){}}
+ function onFrame(v){
+  if(!camOpen()||v.srcObject!==monStream)return;
+  var now=performance.now();
+  if(!winStart){winStart=now;frames=0;}
+  frames++;
+  if(now-winStart>=2000){
+   var fps=frames*1000/(now-winStart);
+   var recording=document.querySelector(".nx-cam-shutter.recording");
+   if(fps<18&&tier<TIERS.length-1&&!recording){
+    if(++lowWins>=2){tier++;lowWins=0;applyTier(v,tier);
+     try{console.log("[nx-cam] preview fps",fps.toFixed(1),"-> tier",tier);}catch(e){}}
+   }else lowWins=0;
+   winStart=now;frames=0;}
+  if(v.requestVideoFrameCallback)v.requestVideoFrameCallback(function(){onFrame(v);});}
+ setInterval(function(){
+  if(!camOpen()){monStream=null;tier=0;lowWins=0;winStart=0;return;}
+  var v=document.getElementById("nxCamVideo");
+  if(!v||!v.srcObject||v.srcObject===monStream)return;
+  monStream=v.srcObject;tier=0;lowWins=0;winStart=0;frames=0;
+  if(v.requestVideoFrameCallback)v.requestVideoFrameCallback(function(){onFrame(v);});
+ },500);
+ window.NX_CAMPERF={enforce:enforce,norm:norm,tier:function(){return tier;}};
+})();
