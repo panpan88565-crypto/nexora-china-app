@@ -2974,3 +2974,140 @@ function tick(){dedupe();guard();var c=center();if(!c)return;var v=c.querySelect
 setInterval(tick,400);tick();
 window.NX_DOWNTIME44={tick:tick,center:center};
 })();
+/* 4.18.45 downtime hard block: no dismissible notice, no privileged bypass.
+   Root cause of bypass: v41714 card had a 知道了 button + seen-by-id;
+   maintenance-board/a1 fetched server first (inactive there) and never
+   reached GitHub active:true; mode:"downtime" was not in enforced list.
+   This gate merges ALL sources, any hard-active wins, embedded window
+   blocks even if every fetch fails, explicit newer active:false lifts. */
+(function(){'use strict';if(window.__NX_DOWNTIME45__)return;window.__NX_DOWNTIME45__=1;
+var EMBED={active:true,mode:'downtime',hardBlock:true,enforce:true,
+ id:'downtime-20261216-44',resourceVersion:'4.18.45',
+ title:'停机维护中',
+ reason:'停机维护：修复启动紫屏、巨型播放键、黑屏冻帧、信息流错位与大陆加载。维护期间无法进入应用，账号与作品不受影响。',
+ etaText:'停机维护约2小时，预计17:52恢复',
+ endsAt:'2026-12-16T17:52:00+08:00'};
+var GH='https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maintenance.json';
+var URLS=[GH,'https://gh-proxy.org/'+GH,'https://gh-proxy.com/'+GH,
+ 'https://ghfast.top/'+GH,
+ 'https://nexora-api.panpan88565.workers.dev/api/maintenance?edition=cn'];
+function isHard(d){return !!(d&&(d.hardBlock||d.enforce||d.globalMaintenance||
+ ['downtime','long','full','global'].indexOf(d.mode)>=0));}
+function expired(d,now){var e=d&&d.endsAt?Date.parse(d.endsAt):NaN;
+ return !isNaN(e)&&e<=now;}
+function verGte(v,min){var a=String(v||'0').split('.').map(Number),
+ b=String(min).split('.').map(Number);
+ for(var i=0;i<3;i++){if((a[i]||0)!==(b[i]||0))return (a[i]||0)>(b[i]||0);}
+ return true;}
+/* results: maintenance objects from every source (nulls allowed).
+   Newest updatedAt wins; else any hard-active wins over inactive;
+   else embedded window blocks until endsAt (fetch-fail safe). */
+function decide(results,now){
+ now=now||Date.now();
+ var list=(results||[]).filter(function(d){return d&&d.active!==undefined;});
+ var stamped=list.filter(function(d){return d.updatedAt&&!isNaN(Date.parse(d.updatedAt));});
+ if(stamped.length){
+  stamped.sort(function(x,y){return Date.parse(y.updatedAt)-Date.parse(x.updatedAt);});
+  var top=stamped[0];
+  if(top.active===false)return{block:false,why:'newest-off',data:top};
+  if(top.active&&isHard(top)&&!expired(top,now))return{block:true,why:'newest-hard',data:top};
+ }
+ for(var i=0;i<list.length;i++){var d=list[i];
+  if(d.active&&isHard(d)&&!expired(d,now))return{block:true,why:'any-hard',data:d};}
+ for(var j=0;j<list.length;j++){var o=list[j];
+  if(o.active===false&&verGte(o.resourceVersion,'4.18.45'))
+   return{block:false,why:'explicit-off',data:o};}
+ if(!expired(EMBED,now))return{block:true,why:'embedded',data:EMBED};
+ return{block:false,why:'window-over',data:EMBED};}
+var blocked=false,current=EMBED,overlay=null,checking=false;
+function esc(s){return String(s==null?'':s).replace(/[&<>\"']/g,function(c){
+ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
+function remainText(d){var e=d&&d.endsAt?Date.parse(d.endsAt):NaN;
+ if(isNaN(e))return (d&&d.etaText)||'恢复时间另行通知';
+ var ms=e-Date.now();if(ms<=0)return '正在确认恢复…';
+ var m=Math.ceil(ms/60000),h=Math.floor(m/60);
+ return '预计剩余 '+(h>0?(h+' 小时 '+(m%60)+' 分钟'):(m+' 分钟'))+
+  ' · '+(d.etaText||'');}
+function killDismissible(){
+ ['nxMaintenance','nxmbDetail'].forEach(function(id){
+  var e=document.getElementById(id);if(e)e.remove();});
+ document.body&&document.body.classList.remove('nx-maintenance-open');}
+function pauseAll(){document.querySelectorAll('video,audio').forEach(function(v){
+ try{v.pause();v.muted=true;}catch(e){}});}
+function render(){
+ killDismissible();pauseAll();
+ if(!overlay){
+  overlay=document.createElement('div');overlay.id='nxDowntimeHard';
+  overlay.setAttribute('role','alertdialog');
+  overlay.setAttribute('aria-label','停机维护中');
+  overlay.style.cssText='position:fixed;inset:0;z-index:2147483647;'+
+   'background:radial-gradient(120% 60% at 85% -10%,rgba(255,196,64,.5),transparent 60%),'+
+   'linear-gradient(165deg,#1b0b3d 0%,#3a1c71 55%,#141428 130%);color:#fff;'+
+   'display:flex;flex-direction:column;align-items:center;justify-content:center;'+
+   'gap:16px;padding:28px;text-align:center;'+
+   'font-family:system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif';
+ }
+ overlay.innerHTML=
+  '<div style="width:64px;height:64px;border-radius:18px;background:linear-gradient(135deg,#ffd54d,#ff7e5f);'+
+  'display:flex;align-items:center;justify-content:center;font-weight:900;color:#4a1d00;font-size:32px">奈</div>'+
+  '<h1 style="margin:0;font-size:28px;letter-spacing:.08em">'+esc(current.title||'停机维护中')+'</h1>'+
+  '<p style="margin:0;max-width:340px;font-size:15px;line-height:1.7;opacity:.95">'+esc(current.reason||EMBED.reason)+'</p>'+
+  '<p data-nx45-eta style="margin:0;font-size:16px;font-weight:800;color:#ffd54d">'+esc(remainText(current))+'</p>'+
+  '<button type="button" data-nx45-recheck style="border:0;border-radius:14px;padding:15px 38px;'+
+  'font-size:17px;font-weight:900;color:#173a05;background:linear-gradient(180deg,#b8f06a,#69c81e);cursor:pointer">重新检查</button>'+
+  '<p style="margin:0;font-size:12.5px;opacity:.75">维护结束将自动恢复进入，无需重新安装</p>';
+ var rb=overlay.querySelector('[data-nx45-recheck]');if(rb)rb.onclick=function(){check(true);};
+ if(document.body&&overlay.parentNode!==document.body)
+  document.body.appendChild(overlay);}
+function setBlocked(on,data){
+ current=data||EMBED;
+ if(on){blocked=true;window.__NX_MAINTENANCE_ENFORCED=true;render();}
+ else if(blocked){blocked=false;window.__NX_MAINTENANCE_ENFORCED=false;
+  if(overlay){overlay.remove();overlay=null;}
+  try{if(!sessionStorage.getItem('nx45reloaded')){
+   sessionStorage.setItem('nx45reloaded','1');location.reload();}}catch(e){}}}
+/* hard input gate: nothing outside overlay receives events while blocked */
+['click','touchstart','touchmove','wheel','keydown','contextmenu'].forEach(function(ev){
+ document.addEventListener(ev,function(e){
+  if(!blocked)return;
+  if(overlay&&(e.target===overlay||overlay.contains(e.target)))return;
+  e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();
+ },true);});
+function fetchOne(url){
+ return fetch(url+(url.indexOf('?')>=0?'&':'?')+'t='+Date.now(),
+  {cache:'no-store'}).then(function(r){return r.ok?r.json():null;})
+  .catch(function(){return null;});}
+function check(manual){
+ if(checking)return Promise.resolve(blocked);checking=true;
+ return Promise.all(URLS.map(fetchOne)).then(function(results){
+  checking=false;
+  var d=decide(results,Date.now());
+  setBlocked(d.block,d.data);
+  return d.block;
+ }).catch(function(){checking=false;
+  var d=decide([],Date.now());setBlocked(d.block,d.data);return d.block;});}
+/* assert every second: overlay present, dismissible cards gone, media paused */
+setInterval(function(){
+ if(!blocked)return;
+ killDismissible();pauseAll();
+ if(!overlay||!document.body||overlay.parentNode!==document.body)render();
+ else{var eta=overlay.querySelector('[data-nx45-eta]');
+  if(eta)eta.textContent=remainText(current);}
+ if(expired(current,Date.now()))check(false);
+},1000);
+try{new MutationObserver(function(){
+ if(!blocked)return;killDismissible();
+ if(document.body&&overlay&&overlay.parentNode!==document.body)
+  document.body.appendChild(overlay);
+}).observe(document.documentElement,{childList:true,subtree:true});}catch(e){}
+/* block immediately on embedded window, then confirm with sources */
+var boot=decide([],Date.now());setBlocked(boot.block,boot.data);
+check(false);
+setInterval(function(){check(false);},15000);
+['online','pageshow','focus'].forEach(function(ev){
+ window.addEventListener(ev,function(){check(false);});});
+document.addEventListener('visibilitychange',function(){
+ if(!document.hidden)check(false);});
+window.NX_DOWNTIME45={check:check,decide:decide,isHard:isHard,
+ blocked:function(){return blocked;},embed:EMBED};
+})();
