@@ -1,14 +1,14 @@
 {
-  "active": true,
-  "endsAt": "2026-12-16T18:22:00+08:00",
-  "enforce": true,
-  "etaText": "停机维护延长半小时，预计18:22恢复",
-  "hardBlock": true,
+  "active": false,
+  "endsAt": "2026-12-16T18:19:14+08:00",
+  "enforce": false,
+  "etaText": "停机维护已结束，重启应用即可进入",
+  "hardBlock": false,
   "id": "downtime-20261216-44",
-  "mode": "downtime",
-  "reason": "停机维护：修复启动紫屏、巨型播放键、黑屏冻帧、信息流错位、停机绕过与大陆加载。预计18:22恢复，请稍后再来。",
-  "resourceVersion": "4.18.49",
-  "title": "停机维护中",
+  "mode": "temporary",
+  "reason": "停机维护已结束：登录状态保留修复、大陆服务器媒体优先（失败自动回退）、中国版与国际版服务器分开治理共用视频库。",
+  "resourceVersion": "4.18.50",
+  "title": "维护已结束",
   "updatePolicy": {
     "forceBelow": "4.13.0",
     "promptEveryStartup": true,
@@ -16,5 +16,5 @@
     "promptThrough": "4.17.15",
     "targetVersion": "4.18.2"
   },
-  "updatedAt": "2026-12-16T16:23:00+08:00"
+  "updatedAt": "2026-12-16T18:19:14+08:00"
 }

@@ -146,7 +146,7 @@ function maintPrivileged(){
 }
 function maintEnforced(data){
  return !!(data&&data.active&&(data.enforce||data.globalMaintenance||data.forceLogout||
-  ["long","full","global"].indexOf(data.mode)>=0));
+  ["downtime","long","full","global"].indexOf(data.mode)>=0||data.hardBlock));
 }
 function closeRealtime(){
  window.__NX_MAINTENANCE_ENFORCED=true;
@@ -157,8 +157,7 @@ function closeRealtime(){
 }
 function forceMaintLogout(data){
  closeRealtime();
- try{["nexcn.token","nexcn.me","nexcn.serverToken","nexcn.serverSession","nexcn.refreshToken","nexcn.serverRefreshToken"]
-  .forEach(function(k){localStorage.removeItem(k);});}catch(e){}
+ /* 4.18.50:维护永不清除登录/账号键(用户2026-12-16反馈登录被清) */
  try{document.dispatchEvent(new CustomEvent("nx-maintenance-logout",{detail:data}));}catch(e){}
  document.querySelectorAll("video,audio").forEach(function(v){try{v.pause();v.muted=true;}catch(e){}});
 }
@@ -180,7 +179,7 @@ function handleMaint(data){
     toast((data.title||"官方公告")+"："+(data.reason||""));}
    return;}
   /* 全局维护:普通用户自动退出+断实时连接;创始人/授权维护人员保留入口 */
-  if(maintEnforced(data)&&maintPrivileged()){
+  if(maintEnforced(data)&&maintPrivileged()&&!data.hardBlock&&data.mode!=="downtime"){
    if(ls("nexcn.a1announce","")!==id){set("nexcn.a1announce",id);
     toast("全局维护中：维护入口已保留");}
    return;}

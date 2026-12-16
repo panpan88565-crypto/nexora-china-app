@@ -3,16 +3,16 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "a1fe601e2f76a5f2fd89d4a6f20443a293274d967a8c3c3c5ad00fe03a6cc919",
+      "hash": "8339befd3e805feb6dd9f526f2708e7aff7d747833b17a042576925442f7bdfc",
       "path": "maint-20261216.js",
-      "size": 235893,
+      "size": 241783,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     }
   ],
-  "generatedAt": "2026-12-16T08:23:00Z",
+  "generatedAt": "2026-12-16T10:19:14Z",
   "minShellVersion": 36,
-  "notes": "停机切后台自结束修复：回前台同步硬拦截、解除须连续两次确认、维护延长至18:22、重新载入改退出软件(名称不变)。",
-  "resourceVersion": "4.18.49",
+  "notes": "结束停机维护；修复维护清除登录状态（登录键永不清除+自动恢复）；中国版媒体优先杭州大陆服务器118.178.227.224失败自动回退，API待账号迁移后切换；国际版Cloudflare不动，两版共用视频库media-v1。重启应用生效。",
+  "resourceVersion": "4.18.50",
   "shellVersion": 68,
   "targetVersion": "4.18.2",
   "updatePolicy": {

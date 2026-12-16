@@ -198,11 +198,36 @@
     var end = d.endsAt ? Date.parse(d.endsAt) : NaN;
     return isNaN(end) || end > Date.now();
   }
+  function privileged() {
+    try {
+      var me = JSON.parse(localStorage.getItem('nexcn.me') || 'null');
+      if (!me) return false;
+      var email = String(me.email || '').toLowerCase();
+      return email === '2283132244@qq.com' || email === 'panpan88565@gmail.com' ||
+        me.role === 'admin' || me.maintenanceAccess === true;
+    } catch (e) { return false; }
+  }
+  function enforced(d) {
+    return !!(d && d.active && (d.enforce || d.globalMaintenance || d.forceLogout ||
+      ['downtime', 'long', 'full', 'global'].indexOf(d.mode) >= 0 || d.hardBlock));
+  }
+  function forceLogout(d) {
+    window.__NX_MAINTENANCE_ENFORCED = true;
+    try {
+      if (window.NX_REALTIME && NX_REALTIME.close) NX_REALTIME.close();
+      (window.NX_REALTIME_CONNECTIONS || []).forEach(function (c) { try { c.close(); } catch (e) {} });
+      document.dispatchEvent(new CustomEvent('nx-maintenance-disconnect'));
+      /* 4.18.50:维护永不清除登录/账号键 */
+      document.dispatchEvent(new CustomEvent('nx-maintenance-logout', { detail: d }));
+    } catch (e) {}
+    document.querySelectorAll('video,audio').forEach(function (v) { try { v.pause(); v.muted = true; } catch (e) {} });
+  }
   function apply(d, manual) {
     var live = isLive(d);
+    if (live && enforced(d) && !privileged()) forceLogout(d);
     if (live) {
       state.wasActive = true;
-      if (d.mode === 'temporary') renderTemporary(d); else renderFull(d);
+      if (d.mode === 'temporary' || (enforced(d) && privileged() && !d.hardBlock && d.mode !== 'downtime')) renderTemporary(d); else renderFull(d);
     } else {
       var had = state.wasActive || !!document.getElementById('nxmbRoot') || !!document.getElementById('nxmbBar');
       removeUI(); state.wasActive = false;
@@ -212,10 +237,20 @@
     state.data = d;
   }
   function refresh(manual) {
-    return fetch('maintenance.json?t=' + Date.now(), { cache: 'no-store' })
-      .then(function (r) { return r.json(); })
-      .then(function (d) { apply(d, manual); return d; })
-      .catch(function () { return null; });
+    /* A1: server + GitHub joint delivery, local file last fallback */
+    var urls = ['https://nexora-api.panpan88565.workers.dev/api/maintenance?edition=cn',
+      'https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maintenance.json',
+      'https://ghfast.top/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maintenance.json',
+      'maintenance.json'];
+    var i = 0;
+    function next() {
+      if (i >= urls.length) return Promise.resolve(null);
+      return fetch(urls[i++] + '?t=' + Date.now(), { cache: 'no-store' })
+        .then(function (r) { return r.ok ? r.json() : next(); })
+        .then(function (d) { if (d && d.active !== undefined) { apply(d, manual); return d; } return next(); })
+        .catch(next);
+    }
+    return next();
   }
   window.NexoraMaintenance = {
     isDisabled: function (feature) {
@@ -232,7 +267,13 @@
   };
   function boot() {
     refresh(false);
-    state.poll = setInterval(function () { refresh(false); }, 30000);
+    ['online', 'pageshow', 'focus'].forEach(function (ev) {
+      window.addEventListener(ev, function () { refresh(false); });
+    });
+    document.addEventListener('visibilitychange', function () {
+      if (!document.hidden) refresh(false);
+    });
+    state.poll = setInterval(function () { refresh(false); }, 15000);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
 })();
