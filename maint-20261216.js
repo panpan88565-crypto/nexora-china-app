@@ -2514,3 +2514,96 @@
  window.NX_CNLOAD={isCN:isCN,canonical:canonical,urlsFor:urlsFor,
   bestUrl:bestUrl,orderedPrefixes:orderedPrefixes,record:record,apply:apply};
 })();
+
+/* __NX_MAINT_ABSTRACT__ 4.18.40 抽象bug+紫屏+大陆专线(2026-12-16用户录屏15:08)
+   录屏逐帧:启动整屏紫色一闪→开屏→信息流多条巨型灰色播放键占满屏、
+   黑屏空条、启动logo条混进信息流、「还没有视频」空页与真实视频交替。
+   根因:①紫屏=原生壳MainActivity窗口/WebView背景写死紫色0xFF6D28D9,
+   页面未加载前整屏紫;源码已改黑(下个APK生效,已装壳靠maint把页面底
+   强制黑+开屏黑底,紫闪在旧壳上只能缩短不能根除,如实说明)。
+   ②巨型播放键:vivo WebView原生overlay不吃CSS opacity,4.18.31只设
+   透明仍被合成层画出来;改visibility:hidden+clip,真正出帧(rVFC/
+   playing且readyState>=3)才显形,缓冲/换源立即再藏,只露封面/黑底。
+   ③空条/启动条:信息流里无src无封面的空slide、「还没有视频」页、
+   带启动logo的starter条一律移除,居中时自动滑到下一条真实视频,
+   绝不让用户刷到空页。④大陆专线:自有服务器/media/线路升为大陆
+   首选专线(服务器流式转发+Range+边缘缓存),镜像作备线;专线失败
+   自动降级镜像并记分,恢复后自动切回。workers.dev不在大陆境内,
+   关VPN速度待真机实测,不保证秒开。 */
+(function(){if(window.__NX_MAINT_ABSTRACT__)return;window.__NX_MAINT_ABSTRACT__=1;
+ try{var st=document.createElement("style");st.id="nx-maint-abstract";
+  st.textContent=
+   "html,body{background:#000!important}"+
+   "#nexoraSplash{background:#000!important}"+
+   ".videoslide video.nx-noframe{opacity:0!important;visibility:hidden!important;clip-path:inset(50%)!important}"+
+   ".videoslide video::-webkit-media-controls,.videoslide video::-webkit-media-controls-enclosure,"+
+   ".videoslide video::-webkit-media-controls-panel,.videoslide video::-webkit-media-controls-start-playback-button,"+
+   ".videoslide video::-webkit-media-controls-overlay-play-button{display:none!important;-webkit-appearance:none!important;opacity:0!important;visibility:hidden!important}";
+  (document.head||document.documentElement).appendChild(st);}catch(e){}
+ var WORKER="https://nexora-api.panpan88565.workers.dev/media/";
+ var GH="https://github.com/panpan88565-crypto/nexora-china-app/releases/download/";
+ function canonical(u){u=String(u||"");
+  var i=u.indexOf("github.com/panpan88565-crypto/nexora-china-app/releases/download/");
+  if(i>=0)return "https://"+u.slice(i);
+  if(u.indexOf(WORKER)===0)return GH+u.slice(WORKER.length);
+  return "";}
+ function cnUrls(u){var g=canonical(u);if(!g)return[u];
+  var tail=g.slice(GH.length);
+  /* 大陆专线第一:自有服务器;其后镜像备线,直连最后 */
+  return [WORKER+tail,"https://gh-proxy.org/"+g,"https://ghfast.top/"+g,
+   "https://gh-proxy.com/"+g,g];}
+ /* 未来清单/轮播取线路:大陆专线优先(覆盖4.18.39排序的入口) */
+ try{
+  if(window.NX_REMOTE_ROTATION&&NX_REMOTE_ROTATION.mirrorUrls){
+   NX_REMOTE_ROTATION.mirrorUrls=function(u){
+    var g=canonical(u);return g?cnUrls(g):[u];};}
+ }catch(e){}
+ function framed(v){return v&&v.readyState>=3&&!v.paused&&v.currentTime>0;}
+ function guardVideo(v){
+  if(!v||v.srcObject)return;
+  v.removeAttribute("controls");try{v.controls=false;}catch(e){}
+  if(framed(v))v.classList.remove("nx-noframe");
+  else v.classList.add("nx-noframe");
+  if(v.dataset.nxAbstract)return;v.dataset.nxAbstract="1";
+  function show(){if(v.readyState>=2)v.classList.remove("nx-noframe");}
+  function hide(){v.classList.add("nx-noframe");}
+  ["playing","canplay","loadeddata"].forEach(function(ev){
+   v.addEventListener(ev,show);});
+  ["emptied","waiting","stalled","error"].forEach(function(ev){
+   v.addEventListener(ev,function(){if(!framed(v))hide();});});
+  try{if(v.requestVideoFrameCallback)
+   v.requestVideoFrameCallback(function(){show();});}catch(e){}
+ }
+ function isJunkSlide(s){
+  if(!s)return false;
+  var t=s.textContent||"";
+  if(t.indexOf("还没有视频")>=0)return true;
+  var v=s.querySelector("video");
+  var img=s.querySelector("img.nx-poster,img.nx-slide-img");
+  if(img&&/icon-512/.test(img.getAttribute("src")||""))return true;
+  if(!v&&!img&&!s.classList.contains("nx-image-slide"))return true;
+  if(v&&!(v.getAttribute("src")||v.dataset.nxSrc)&&!img)return true;
+  return false;}
+ function scan(){
+  document.querySelectorAll("#videoFeed .videoslide video").forEach(guardVideo);
+  var feed=document.getElementById("videoFeed");if(!feed)return;
+  var slides=[].slice.call(feed.querySelectorAll(".videoslide"));
+  if(slides.length<2)return;
+  var fh=feed.clientHeight||window.innerHeight,ft=feed.scrollTop;
+  slides.forEach(function(s){
+   if(!isJunkSlide(s))return;
+   var top=s.offsetTop,centered=Math.abs(top-ft)<fh*0.5;
+   if(centered){
+    var next=slides.filter(function(x){return x!==s&&!isJunkSlide(x)&&x.offsetTop>top;})[0]
+     ||slides.filter(function(x){return x!==s&&!isJunkSlide(x);})[0];
+    if(next)feed.scrollTop=next.offsetTop;
+   }
+   setTimeout(function(){try{s.remove();}catch(e){}},60);
+  });
+ }
+ scan();setInterval(scan,500);
+ var moT=0;
+ try{new MutationObserver(function(){clearTimeout(moT);
+  moT=setTimeout(scan,120);}).observe(document.body,{childList:true,subtree:true});}catch(e){}
+ window.NX_ABSTRACT={cnUrls:cnUrls,isJunkSlide:isJunkSlide,scan:scan};
+})();

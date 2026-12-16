@@ -2,10 +2,10 @@
   "active": false,
   "endsAt": "",
   "etaText": "不停机维护，重启应用生效",
-  "id": "patch-20261216-cnload",
+  "id": "patch-20261216-abstract",
   "mode": "temporary",
-  "reason": "静默维护资源4.18.39已下发：精选页眉挡封面修复+中国大陆本地化加载，维护已更新，请重启应用生效。",
-  "resourceVersion": "4.18.39",
+  "reason": "静默维护资源4.18.40已下发：抽象bug（巨型播放键/空条）修复+启动紫屏改黑+服务器大陆专线，维护已更新，请重启应用生效。",
+  "resourceVersion": "4.18.40",
   "title": "临时维护补丁已下发",
   "updatePolicy": {
     "forceBelow": "4.13.0",
