@@ -858,18 +858,18 @@
      else if(--left===0&&!done)resolve(list[0]);
     }).catch(function(){clearTimeout(to);if(--left===0&&!done)resolve(list[0]);});});});}
  var warmed={};
- function warm(v){var u=v&&(v.currentSrc||v.src);if(!u||warmed[u])return;warmed[u]=1;
-  race(u).then(function(fast){if(fast&&fast!==u&&v.isConnected&&v.readyState<3){
+ function warm(v){if(window.NX_SINGLE_PLAYER&&v!==NX_SINGLE_PLAYER.current())return;var u=v&&(v.currentSrc||v.src);if(!u||warmed[u])return;warmed[u]=1;
+  race(u).then(function(fast){if(fast&&fast!==u&&v.isConnected&&v.readyState<3&&(!window.NX_SINGLE_PLAYER||v===NX_SINGLE_PLAYER.current())){
    var t=v.currentTime||0,was=!v.paused;v.src=fast;v.preload="auto";
    v.addEventListener("loadedmetadata",function h(){v.removeEventListener("loadedmetadata",h);
-    try{if(t>0.5)v.currentTime=t;}catch(e){}if(was)v.play().catch(function(){});});v.load();}
+    try{if(t>0.5)v.currentTime=t;}catch(e){}if(was&&(!window.NX_SINGLE_PLAYER||v===NX_SINGLE_PLAYER.current()))v.play().catch(function(){});});v.load();}
    /* prefetch first 512KB of next videos into HTTP cache */
    document.querySelectorAll("video").forEach(function(nv,i){if(i>3)return;
     var nu=nv.currentSrc||nv.src;if(!nu||nu===u||warmed["p"+nu])return;warmed["p"+nu]=1;
     race(nu).then(function(f){fetch(f,{headers:{Range:"bytes=0-524287"}}).then(function(r){return r.arrayBuffer();}).catch(function(){});});});
   });}
  function scan(){document.querySelectorAll("video").forEach(function(v){
-  if(v.__nxFast)return;v.__nxFast=1;v.preload="auto";
+  if(v.__nxFast)return;v.__nxFast=1;v.preload=(window.NX_SINGLE_PLAYER&&v===NX_SINGLE_PLAYER.current())?"auto":"metadata";
   v.addEventListener("play",function(){warm(v);});
   var stall=null;
   ["waiting","stalled"].forEach(function(ev){v.addEventListener(ev,function(){
@@ -906,10 +906,10 @@
  /* low-bitrate variant: internal-XXX.mp4 -> internal-XXX-low.mp4, only swap if it really exists */
  var lowCache=ls("nexcn.lowUrlOk",{});
  function lowUrl(u){return /internal-\d+\.mp4($|\?)/.test(u)?u.replace(/(internal-\d+)\.mp4/,"$1-low.mp4"):"";}
- function trySwap(v){var u=v.currentSrc||v.src;if(!u)return;
+ function trySwap(v){var u=v.currentSrc||v.src;if(!u)return;if(window.NX_SINGLE_PLAYER&&v!==NX_SINGLE_PLAYER.current())return;
   if(eff()){var lu=lowUrl(u);if(!lu||u.indexOf("-low.mp4")>=0)return;
    if(lowCache[lu]===0)return;
-   var go=function(){if(!eff()||!v.isConnected)return;var t=v.currentTime||0,was=!v.paused;
+   var go=function(){if(!eff()||!v.isConnected)return;if(window.NX_SINGLE_PLAYER&&v!==NX_SINGLE_PLAYER.current())return;var t=v.currentTime||0,was=!v.paused;
     v.src=lu;v.addEventListener("loadedmetadata",function h(){v.removeEventListener("loadedmetadata",h);
      try{if(t>0.5)v.currentTime=t;}catch(e){}if(was)v.play().catch(function(){});});v.load();};
    if(lowCache[lu]===1){go();return;}
@@ -924,7 +924,7 @@
   try{document.body.classList.toggle("nx-lowdata",on);}catch(e){}
   document.querySelectorAll("video").forEach(function(v){
    if(on){if(v.paused)v.preload="metadata";trySwap(v);}
-   else if(!v.__nxLowTouched){v.preload="auto";}});
+   else{v.preload=(window.NX_SINGLE_PLAYER&&v===NX_SINGLE_PLAYER.current())?"auto":"metadata";}});
   if(on)document.querySelectorAll("img").forEach(function(im){
    if(!im.loading)im.loading="lazy";im.decoding="async";});
   if(on&&mode==="auto"&&!toasted){toasted=true;toast("弱网环境，已自动开启省流模式");}
@@ -1333,4 +1333,169 @@
   {childList:true,subtree:true,attributes:true,attributeFilter:["hidden"]});
  setInterval(inject,1500);
  window.NX_PILLFIX={inject:inject};
+})();
+
+/* 4.18.28 audio crosstalk round 2: the 4.18.24 guard only saw media still
+   in the DOM and judged ownership by rect area. Remaining ghost paths:
+   (1) feed/detail innerHTML rebuild removes the playing <video> from the
+       DOM - detached media keeps sounding, invisible to querySelectorAll;
+   (2) autoplay-attribute starts bypass play() entirely;
+   (3) detail/overlay stacked fullscreen over the feed ties on area, so the
+       hidden feed could win ownership and sound under the overlay;
+   (4) detached `new Audio()` voice notes were unregistered;
+   (5) FASTVID/LOWDATA async src swaps could re-play a slide after swipe.
+   Fix: registry of every media element that ever plays + play() hard gate
+   (non-owner video is muted-only, detached video never plays, audio intent
+   wins and silences the feed) + occlusion-aware owner (elementFromPoint
+   vote) + removed-node kill + 100ms enforce over registry AND DOM. */
+(function(){if(window.__NX_MAINT_AUDIOGUARD2__)return;window.__NX_MAINT_AUDIOGUARD2__=1;
+ var reg=new Set(),explicit=null;
+ var proto=window.HTMLMediaElement&&HTMLMediaElement.prototype;
+ var origPlay=proto&&proto.play;
+ function isMedia(v){return !!v&&/^(VIDEO|AUDIO)$/.test(v.tagName||"");}
+ function regAdd(v){if(isMedia(v))reg.add(v);}
+ function vis(v){if(!v.isConnected)return 0;
+  var r=v.getBoundingClientRect();if(!r.width||!r.height)return 0;
+  var w=Math.max(0,Math.min(r.right,innerWidth)-Math.max(r.left,0));
+  var h=Math.max(0,Math.min(r.bottom,innerHeight)-Math.max(r.top,0));
+  return (w*h)/(r.width*r.height);}
+ function shown(v){if(!v.isConnected)return false;
+  try{if(v.checkVisibility)
+   return v.checkVisibility({checkOpacity:true,checkVisibilityCSS:true});}catch(e){}
+  var n=v;
+  while(n&&n!==document.body){try{var cs=getComputedStyle(n);
+   if(cs.display==="none"||cs.visibility==="hidden"||cs.opacity==="0")return false;
+  }catch(e){break;}n=n.parentElement;}
+  return true;}
+ function cur(){try{return window.NX_SINGLE_PLAYER&&NX_SINGLE_PLAYER.current();}
+  catch(e){return null;}}
+ function bgAudioOn(){try{var s=JSON.parse(localStorage.getItem("nexcn.playback")||"{}");
+  return !!s.bgAudio;}catch(e){return false;}}
+ /* occlusion vote: what is actually on top at screen centre column */
+ function pointVote(){var votes=new Map(),covered=0,best=null,bn=0;
+  if(!document.elementFromPoint)return{v:null,n:0,covered:0};
+  [[0.5,0.35],[0.5,0.5],[0.5,0.65]].forEach(function(p){
+   var el=null;
+   try{el=document.elementFromPoint(innerWidth*p[0],innerHeight*p[1]);}catch(e){}
+   if(!el)return;
+   var v=null;
+   if(el.tagName==="VIDEO")v=el;
+   else if(el.closest){var wrap=el.closest(".videoslide,.nx-friend-slide,.nx-vd-wrap");
+    if(wrap)v=wrap.querySelector("video");}
+   if(v)votes.set(v,(votes.get(v)||0)+1);else covered++;});
+  votes.forEach(function(n,v){if(n>bn){bn=n;best=v;}});
+  return{v:best,n:bn,covered:covered};}
+ function owner(){
+  if(document.hidden||window.__nxAppBackground){
+   if(!bgAudioOn())return null;
+   if(explicit&&explicit.tagName==="AUDIO"&&!explicit.paused)return explicit;
+   return cur();}
+  if(explicit&&!explicit.paused&&!explicit.ended){
+   if(explicit.tagName==="AUDIO")return explicit;/* voice/music intent wins */
+   if(explicit.isConnected&&shown(explicit)&&vis(explicit)>0.15)return explicit;}
+  var pv=pointVote();
+  if(pv.v&&!pv.v.srcObject&&shown(pv.v)&&vis(pv.v)>=0.35)return pv.v;
+  if(pv.covered>=2)return null;/* overlay page (profile/search/camera) covers feed */
+  if(pv.v&&pv.covered>=1)return null;/* grid/card page over feed: feed must not sound */
+  var best=null,bs=-1;
+  document.querySelectorAll("video").forEach(function(v){
+   if(v.srcObject||!shown(v))return;var s=vis(v);
+   if(s<0.5)return;
+   var r=v.getBoundingClientRect();
+   s-=Math.abs((r.top+r.bottom)/2-innerHeight/2)/innerHeight*0.1;
+   if(v===cur())s+=0.05;
+   if(s>bs){bs=s;best=v;}});
+  return best;}
+ function kill(v,hard){if(!v)return;
+  try{if(!v.muted)v.__nxGuardMuted=1;v.muted=true;
+   if(!v.paused)v.pause();}catch(e){}
+  if(hard&&v.tagName==="VIDEO"&&!v.isConnected){
+   try{var s=v.getAttribute&&v.getAttribute("src");
+    if(s&&v.dataset&&!v.dataset.nxSrc)v.dataset.nxSrc=s;
+    if(s){v.removeAttribute("src");v.load();}}catch(e){}}}
+ function killOthers(keep){
+  reg.forEach(function(v){if(v!==keep&&!v.srcObject&&(!v.paused||!v.muted))kill(v);});
+  document.querySelectorAll("video,audio").forEach(function(v){
+   regAdd(v);
+   if(v!==keep&&!v.srcObject&&(!v.paused||!v.muted))kill(v);});}
+ function enforce(){var o=owner();
+  if(explicit&&(explicit.paused||explicit.ended||
+     (explicit.tagName==="VIDEO"&&!explicit.isConnected)))explicit=null;
+  var seen=new Set();
+  function handle(v){if(seen.has(v))return;seen.add(v);
+   if(v.srcObject){try{v.muted=true;}catch(e){}return;}
+   if(!v.isConnected){
+    if(v.tagName==="VIDEO"){kill(v,true);reg.delete(v);}
+    else if(v!==o){kill(v);if(v.paused)reg.delete(v);}
+    return;}
+   if(v!==o&&(!v.paused||!v.muted))kill(v);}
+  reg.forEach(handle);
+  document.querySelectorAll("video,audio").forEach(function(v){regAdd(v);handle(v);});
+  /* owner we force-muted earlier (transition) gets its voice back once
+     it is truly on screen and frames are flowing; single-player stall
+     muting does not set our flag, so this never fights it */
+  if(o&&!o.paused&&o.muted&&o.__nxGuardMuted&&o.readyState>=3&&!o.__nxWaiting){
+   try{o.muted=false;o.__nxGuardMuted=0;}catch(e){}}
+  return o;}
+ /* hard gate: every play() is judged before sound can start */
+ if(proto&&origPlay&&!proto.__nxGuardPlay){
+  proto.play=function(){var v=this;regAdd(v);
+   if(v.srcObject){try{v.muted=true;}catch(e){}return origPlay.call(v);}
+   if(v.tagName==="AUDIO"){explicit=v;
+    try{v.muted=false;v.__nxGuardMuted=0;}catch(e){}
+    killOthers(v);return origPlay.call(v);}
+   if(!v.isConnected){kill(v,true);return Promise.resolve();}
+   var gesture=!!(navigator.userActivation&&navigator.userActivation.isActive);
+   var o=owner();
+   if(v===o||(v===cur()&&shown(v)&&vis(v)>0.2)||
+      (gesture&&shown(v)&&vis(v)>0.2)){
+    if(gesture&&v!==o)explicit=v;
+    killOthers(v);/* synchronous: previous owner silenced before this starts */
+    return origPlay.call(v);}
+   try{v.muted=true;v.__nxGuardMuted=1;}catch(e){}
+   return origPlay.call(v);};
+  proto.__nxGuardPlay=1;}
+ try{var OrigAudio=window.Audio;
+  if(OrigAudio&&!OrigAudio.__nxGuard){
+   var NA=function(src){var a=new OrigAudio(src);regAdd(a);return a;};
+   NA.prototype=OrigAudio.prototype;NA.__nxGuard=1;window.Audio=NA;}}catch(e){}
+ /* autoplay-attribute starts and unmute attempts: capture-phase enforce */
+ ["play","playing","volumechange"].forEach(function(ev){
+  document.addEventListener(ev,function(e){var v=e.target;
+   if(!isMedia(v))return;regAdd(v);
+   if(ev!=="volumechange")v.__nxWaiting=0;
+   if(v.srcObject){try{v.muted=true;}catch(err){}return;}
+   var o=enforce();
+   if(v!==o&&(!v.paused||!v.muted))kill(v,!v.isConnected);
+   else if(v===o&&!v.muted)v.__nxGuardMuted=0;
+  },true);});
+ ["waiting","stalled"].forEach(function(ev){
+  document.addEventListener(ev,function(e){
+   if(isMedia(e.target))e.target.__nxWaiting=1;},true);});
+ document.addEventListener("ended",function(e){
+  if(e.target===explicit)explicit=null;},true);
+ /* removed from DOM while playing = ghost audio: kill in the same microtask
+    (reinserted/moved nodes are connected again by callback time, spared) */
+ try{new MutationObserver(function(muts){
+  muts.forEach(function(m){
+   m.removedNodes&&m.removedNodes.forEach(function(n){
+    if(!n||n.nodeType!==1)return;
+    var list=isMedia(n)?[n]:(n.querySelectorAll?n.querySelectorAll("video,audio"):[]);
+    Array.prototype.forEach.call(list,function(v){
+     regAdd(v);if(!v.isConnected)kill(v,true);});});
+   m.addedNodes&&m.addedNodes.forEach(function(n){
+    if(!n||n.nodeType!==1)return;
+    if(isMedia(n))regAdd(n);
+    else if(n.querySelectorAll)n.querySelectorAll("video,audio").forEach(regAdd);});
+  });}).observe(document.documentElement,{childList:true,subtree:true});}catch(e){}
+ var queued=false;
+ function queue(){if(queued)return;queued=true;
+  requestAnimationFrame(function(){queued=false;enforce();});}
+ document.addEventListener("scroll",queue,true);
+ document.addEventListener("touchmove",queue,{capture:true,passive:true});
+ document.addEventListener("visibilitychange",function(){enforce();},true);
+ setInterval(enforce,100);
+ enforce();
+ window.NX_AUDIOGUARD2={enforce:enforce,owner:owner,
+  registry:function(){return Array.from(reg);}};
 })();

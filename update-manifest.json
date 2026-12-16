@@ -3,16 +3,16 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "2886e86c814f188ca9a54cefb213a66589b963174fe7e42a13d4ad5bc2ef54d2",
+      "hash": "6c9a77dd663eade7a588aa7d38b00f00eec751371e1f4e8a791704233f8f81f4",
       "path": "maint-20261216.js",
-      "size": 91122,
+      "size": 100049,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     }
   ],
-  "generatedAt": "2026-12-16T03:50:59.408228Z",
+  "generatedAt": "2026-12-16T04:05:00.659528Z",
   "minShellVersion": 36,
-  "notes": "静默维护：冬至横幅关闭叉对齐、长按菜单识别图片下新增省流模式开关（点按循环自动/开/关）。维护已更新，请重启应用生效。",
-  "resourceVersion": "4.18.27",
+  "notes": "静默维护：串音根治第二轮——播放注册表+play硬闸门，信息流重建后脱离DOM的幽灵视频立即掐声卸源，详情/覆盖页遮挡判定，语音条与信息流互斥。维护已更新，请重启应用生效。",
+  "resourceVersion": "4.18.28",
   "shellVersion": 68,
   "targetVersion": "4.18.2",
   "updatePolicy": {
