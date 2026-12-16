@@ -2,10 +2,10 @@
   "active": false,
   "endsAt": "",
   "etaText": "不停机维护，重启应用生效",
-  "id": "patch-20261216-voice-asr",
+  "id": "patch-20261216-bigplay",
   "mode": "temporary",
-  "reason": "静默维护资源4.18.30已下发：语音输入服务器识别接通+超时重试，维护已更新，请重启应用生效。",
-  "resourceVersion": "4.18.30",
+  "reason": "静默维护资源4.18.31已下发：修复巨型播放键显示问题，维护已更新，请重启应用生效。",
+  "resourceVersion": "4.18.31",
   "title": "临时维护补丁已下发",
   "updatePolicy": {
     "forceBelow": "4.13.0",

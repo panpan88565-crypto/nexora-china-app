@@ -1610,3 +1610,45 @@
 (function(){if(window.__NX_MAINT_ASR_WARM__)return;window.__NX_MAINT_ASR_WARM__=1;
  try{var l=document.createElement("link");l.rel="preconnect";l.href="https://nexora-api.panpan88565.workers.dev";document.head.appendChild(l);}catch(e){}
 })();
+
+/* __NX_MAINT_BIGPLAY__ 4.18.31 显示修复:录屏巨型灰色播放键占满屏
+   根因:视频未出首帧且无poster时,vivo WebView原生overlay播放键被全屏
+   video拉满;旧补丁只在新建封面img时才给video设poster,已有封面img的
+   条目video仍无poster。修:所有信息流video强制poster(封面图>透明图),
+   去controls,首帧(readyState>=2)前video透明只露封面图/黑底,出帧淡入;
+   slide黑底全幅,防白边白底。 */
+(function(){if(window.__NX_MAINT_BIGPLAY__)return;window.__NX_MAINT_BIGPLAY__=1;
+ var GIF="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+ var st=document.createElement("style");st.id="nx-maint-bigplay";
+ st.textContent=
+  "#videoFeed,.videoslide{background:#000!important}"+
+  ".videoslide video::-webkit-media-controls,.videoslide video::-webkit-media-controls-enclosure,"+
+  ".videoslide video::-webkit-media-controls-panel,.videoslide video::-webkit-media-controls-start-playback-button,"+
+  ".videoslide video::-webkit-media-controls-overlay-play-button{display:none!important;-webkit-appearance:none!important;opacity:0!important}"+
+  ".videoslide:not(.nx-image-slide) video{position:absolute!important;inset:0!important;width:100%!important;height:100%!important;object-fit:cover!important;background:#000!important;transition:opacity .18s!important}"+
+  ".videoslide:not(.nx-image-slide) video.nx-noframe{opacity:0!important}";
+ document.head.appendChild(st);
+ function coverFor(u){var m=String(u||"").match(/\/media-v\d+\/(.+)\.mp4(?:[?#].*)?$/);
+  return m?"https://gh-proxy.org/https://github.com/panpan88565-crypto/nexora-china-app/releases/download/covers-v1/"+m[1]+".jpg":"";}
+ function fixSlide(slide){
+  var v=slide.querySelector("video");if(!v)return;
+  v.removeAttribute("controls");try{v.controls=false;}catch(e){}
+  var img=slide.querySelector("img.nx-poster");
+  var cover=(img&&(img.currentSrc||img.src))||coverFor(v.getAttribute("src")||v.dataset.nxSrc||"");
+  if(cover&&!img){img=document.createElement("img");img.className="nx-slide-img nx-poster";
+   img.alt="";img.loading="lazy";img.src=cover;img.onerror=function(){img.remove();};
+   slide.insertBefore(img,slide.firstChild);}
+  var p=v.getAttribute("poster")||"";
+  if(!p||p===GIF){if(cover)v.setAttribute("poster",cover);else if(!p)v.setAttribute("poster",GIF);}
+  if(v.readyState>=2)v.classList.remove("nx-noframe");
+  else v.classList.add("nx-noframe");
+  if(!v.dataset.nxBigplay){v.dataset.nxBigplay="1";
+   ["loadeddata","canplay","playing","seeked"].forEach(function(ev){
+    v.addEventListener(ev,function(){v.classList.remove("nx-noframe");});});
+   v.addEventListener("emptied",function(){v.classList.add("nx-noframe");});}
+ }
+ function scan(){document.querySelectorAll("#videoFeed .videoslide").forEach(fixSlide);}
+ scan();setInterval(scan,600);
+ document.addEventListener("loadeddata",function(e){
+  if(e.target&&e.target.tagName==="VIDEO")e.target.classList.remove("nx-noframe");},true);
+})();

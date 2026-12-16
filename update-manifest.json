@@ -3,16 +3,16 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "03ee12960abbd647c835267289ec1ac911a362db4895a3299950fd66f414671a",
+      "hash": "f3abe877f80eda8353d763e1f2e44c2fc0a62cc197bfbd57b14f2d74fbcc6959",
       "path": "maint-20261216.js",
-      "size": 105446,
+      "size": 108443,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     }
   ],
-  "generatedAt": "2026-12-16T04:26:19.000Z",
+  "generatedAt": "2026-12-16T04:30:19.000Z",
   "minShellVersion": 36,
-  "notes": "静默维护：语音输入服务器识别已接通并实测（录音上传自家服务器Whisper转文字上屏），加25秒超时自动重试与预连接。维护已更新，请重启应用生效。",
-  "resourceVersion": "4.18.30",
+  "notes": "静默维护：修复视频未出首帧时巨型灰色播放键占满屏（强制封面poster+首帧前只露封面）。维护已更新，请重启应用生效。",
+  "resourceVersion": "4.18.31",
   "shellVersion": 68,
   "targetVersion": "4.18.2",
   "updatePolicy": {
