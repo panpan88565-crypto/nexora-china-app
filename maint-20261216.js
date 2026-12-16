@@ -1068,3 +1068,39 @@
   .observe(document.body,{childList:true,subtree:true});
  window.NX_PASTE={paste:paste};
 })();
+
+/* 4.18.24 audio crosstalk: FASTVID/LOWDATA swapped src + play() on ALL videos,
+   bypassing single-player authority -> two videos audible. Single-audio arbiter:
+   only the most-visible video may sound; every other media muted+paused instantly. */
+(function(){if(window.__NX_MAINT_AUDIOGUARD__)return;window.__NX_MAINT_AUDIOGUARD__=1;
+ function vis(v){var r=v.getBoundingClientRect();if(!r.width||!r.height)return 0;
+  var w=Math.max(0,Math.min(r.right,innerWidth)-Math.max(r.left,0));
+  var h=Math.max(0,Math.min(r.bottom,innerHeight)-Math.max(r.top,0));
+  return (w*h)/(r.width*r.height);}
+ function owner(){var best=null,bs=-1;
+  document.querySelectorAll("video").forEach(function(v){
+   if(v.srcObject)return;var s=vis(v);
+   if(s<0.5)return;
+   var r=v.getBoundingClientRect();
+   s-=Math.abs((r.top+r.bottom)/2-innerHeight/2)/innerHeight*0.1;
+   if(window.NX_SINGLE_PLAYER&&v===window.NX_SINGLE_PLAYER.current())s+=0.05;
+   if(s>bs){bs=s;best=v;}});
+  return best;}
+ function kill(v){if(!v||v.srcObject)return;
+  try{v.muted=true;if(!v.paused)v.pause();}catch(e){}}
+ function enforce(){var o=(document.hidden||window.__nxAppBackground)?null:owner();
+  if(!o&&!document.hidden){var a=document.querySelector("audio");if(a&&!a.paused)o=a;}/* music page: one audio allowed */
+  document.querySelectorAll("video,audio").forEach(function(v){
+   if(v!==o&&!v.srcObject&&(!v.paused||!v.muted))kill(v);});
+  return o;}
+ ["play","playing","volumechange"].forEach(function(ev){
+  document.addEventListener(ev,function(e){var v=e.target;
+   if(!v||!/^(VIDEO|AUDIO)$/.test(v.tagName||"")||v.srcObject)return;
+   var o=enforce();
+   if(v!==o)kill(v);
+  },true);});
+ document.addEventListener("scroll",function(){enforce();},true);
+ setInterval(enforce,150);
+ enforce();
+ window.NX_AUDIOGUARD={enforce:enforce,owner:owner};
+})();

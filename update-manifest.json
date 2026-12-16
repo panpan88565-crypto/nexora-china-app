@@ -3,16 +3,16 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "23efb77a648ceaf0c9027833e20e5d7d1b906846e74462192ffae96178003eb7",
+      "hash": "d6ecb1453e67227265d72e9d37222558a2e3b56ea2232bc0978b1216a5ca4bc9",
       "path": "maint-20261216.js",
-      "size": 71919,
+      "size": 73743,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     }
   ],
-  "generatedAt": "2026-12-16T03:32:08.940835Z",
+  "generatedAt": "2026-12-16T03:33:27.679326Z",
   "minShellVersion": 36,
-  "notes": "静默维护：安全键盘新增「粘贴」按钮，点按读取剪贴板粘贴到输入框；收起键盘小尖尖居中上移。维护已更新，请重启应用生效。",
-  "resourceVersion": "4.18.23",
+  "notes": "静默维护：修复视频串音，只允许当前可见视频出声，其余立即静音暂停。维护已更新，请重启应用生效。",
+  "resourceVersion": "4.18.24",
   "shellVersion": 68,
   "targetVersion": "4.18.2",
   "updatePolicy": {
