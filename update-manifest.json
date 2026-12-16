@@ -3,16 +3,22 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "8f0cfd879a85b2cab903d8e144529ceb48e2a9624048ec3e2fb5ea15d4924f7d",
+      "hash": "a1c4f4f6a4be419213946ac56fad6cb440ed6059c13f3c64e93dcb458564f900",
       "path": "maint-20261216.js",
-      "size": 278150,
-      "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
+      "size": 280942,
+      "url": "https://gh-proxy.org/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
+    },
+    {
+      "hash": "0ac3376bbd8e4b5b21b407f82eed9e7d9391af9eee8881f70142219305133728",
+      "path": "maintenance.json",
+      "size": 423,
+      "url": "https://gh-proxy.org/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maintenance.json"
     }
   ],
-  "generatedAt": "2026-12-16T16:26:00Z",
+  "generatedAt": "2026-12-16T16:30:00Z",
   "minShellVersion": 36,
-  "notes": "停机维护：视频库全量导入新存储，修复大陆加载与精选更新。维护期间无法进入应用，登录状态与账号作品不受影响。恢复后精选直连原画、推荐最高画质策略生效。",
-  "resourceVersion": "4.18.58",
+  "notes": "停机维护中：视频导入新库，明早8点恢复，登录不受影响。",
+  "resourceVersion": "4.18.59",
   "shellVersion": 68,
   "targetVersion": "4.18.2",
   "updatePolicy": {

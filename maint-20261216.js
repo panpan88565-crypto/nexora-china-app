@@ -1,3 +1,32 @@
+/* NX_WALL59 FIRST: unconditional downtime wall until 2026-12-17T08:00+08:00.
+   No server/inactive/founder exemption. Reload=exit. Login preserved. */
+(function(){'use strict';if(window.NX_WALL59)return;
+var END=Date.parse('2026-12-17T08:00:00+08:00');var ov=null;
+function exitApp(){try{if(window.NexoraNative&&NexoraNative.exitApp)return NexoraNative.exitApp();}catch(e){}
+ try{if(window.Android&&Android.exitApp)return Android.exitApp();}catch(e){}
+ try{if(window.Capacitor&&Capacitor.Plugins&&Capacitor.Plugins.App)return Capacitor.Plugins.App.exitApp();}catch(e){}
+ try{window.close();}catch(e){}document.body.innerHTML='<div style="position:fixed;inset:0;background:#141428;color:#fff;display:flex;align-items:center;justify-content:center;font-family:system-ui">已退出，请关闭应用</div>';}
+function render(){if(Date.now()>=END){if(ov){ov.remove();ov=null;}return;}
+ document.querySelectorAll('video,audio').forEach(function(v){try{v.pause();v.muted=true;}catch(e){}});
+ if(!ov){ov=document.createElement('div');ov.id='nxWall59';
+  ov.style.cssText='position:fixed;inset:0;z-index:2147483647;background:linear-gradient(165deg,#1b0b3d,#3a1c71 55%,#141428);color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:28px;text-align:center;font-family:system-ui,sans-serif';}
+ var m=Math.ceil((END-Date.now())/60000);
+ ov.innerHTML='<div style="width:64px;height:64px;border-radius:18px;background:linear-gradient(135deg,#ffd54d,#ff7e5f);display:flex;align-items:center;justify-content:center;font-weight:900;color:#4a1d00;font-size:32px">奈</div>'
+ +'<h1 style="margin:0;font-size:28px">停机维护中</h1>'
+ +'<p style="margin:0;max-width:340px;line-height:1.7">视频慢慢导入新库，维护期间无法进入应用，登录状态不受影响。</p>'
+ +'<p style="margin:0;color:#ffd54d;font-weight:800">预计剩余 '+Math.floor(m/60)+' 小时 '+(m%60)+' 分钟 · 预计12月17日08:00恢复</p>'
+ +'<button type="button" id="nxWall59Reload" style="border:0;border-radius:14px;padding:15px 38px;font-size:17px;font-weight:900;background:linear-gradient(180deg,#b8f06a,#69c81e)">重新载入</button>';
+ if(document.body&&ov.parentNode!==document.body)document.body.appendChild(ov);
+ var b=ov.querySelector('#nxWall59Reload');if(b)b.onclick=exitApp;
+ window.__NX_MAINTENANCE_ENFORCED=true;}
+['click','touchstart','touchmove','wheel','keydown'].forEach(function(ev){
+ document.addEventListener(ev,function(e){if(Date.now()>=END)return;
+  if(ov&&ov.contains(e.target))return;
+  e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();},true);});
+render();document.addEventListener('DOMContentLoaded',render);
+setInterval(render,500);
+window.NX_WALL59={endsAt:END,blocked:function(){return Date.now()<END;}};
+})();
 // 奈索拉凌晨静默维护补丁 2026-12-16（资源 4.18.3，不升版本，重启生效）
 // 只做残留清理：离线图册元素、朋友页已看完胶囊/计数/收藏星残留。
 // 官方作品不动：带官方标记的推荐条不删（图册烧录字除外由源头过滤）。
