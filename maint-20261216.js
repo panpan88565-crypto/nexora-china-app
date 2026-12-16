@@ -1,7 +1,7 @@
-/* 4.18.60: server /api/maintenance downtime wall; 知道了/重新载入 both exit. */
-/* NX_WALL60 FIRST: unconditional downtime wall until 2026-12-17T08:00+08:00.
+/* 4.18.61: 数据保护功能维护 wall resource; server /api/maintenance synced; 知道了/重新载入 both exit; login preserved. */
+/* NX_WALL61 FIRST: unconditional downtime wall until 2026-12-17T08:00+08:00.
    No server/inactive/founder exemption. Reload=exit. Login preserved. */
-(function(){'use strict';if(window.NX_WALL60)return;
+(function(){'use strict';if(window.NX_WALL61)return;
 var END=Date.parse('2026-12-17T08:00:00+08:00');var ov=null;
 function exitApp(){try{if(window.NexoraNative&&NexoraNative.exitApp)return NexoraNative.exitApp();}catch(e){}
  try{if(window.Android&&Android.exitApp)return Android.exitApp();}catch(e){}
@@ -9,16 +9,16 @@ function exitApp(){try{if(window.NexoraNative&&NexoraNative.exitApp)return Nexor
  try{window.close();}catch(e){}document.body.innerHTML='<div style="position:fixed;inset:0;background:#141428;color:#fff;display:flex;align-items:center;justify-content:center;font-family:system-ui">已退出，请关闭应用</div>';}
 function render(){if(Date.now()>=END){if(ov){ov.remove();ov=null;}return;}
  document.querySelectorAll('video,audio').forEach(function(v){try{v.pause();v.muted=true;}catch(e){}});
- if(!ov){ov=document.createElement('div');ov.id='nxWall60';
+ if(!ov){ov=document.createElement('div');ov.id='nxWall61';
   ov.style.cssText='position:fixed;inset:0;z-index:2147483647;background:linear-gradient(165deg,#1b0b3d,#3a1c71 55%,#141428);color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:28px;text-align:center;font-family:system-ui,sans-serif';}
  var m=Math.ceil((END-Date.now())/60000);
  ov.innerHTML='<div style="width:64px;height:64px;border-radius:18px;background:linear-gradient(135deg,#ffd54d,#ff7e5f);display:flex;align-items:center;justify-content:center;font-weight:900;color:#4a1d00;font-size:32px">奈</div>'
- +'<h1 style="margin:0;font-size:28px">停机维护中</h1>'
+ +'<h1 style="margin:0;font-size:28px">数据保护功能维护</h1>'
  +'<p style="margin:0;max-width:340px;line-height:1.7">视频慢慢导入新库，维护期间无法进入应用，登录状态不受影响。</p>'
  +'<p style="margin:0;color:#ffd54d;font-weight:800">预计剩余 '+Math.floor(m/60)+' 小时 '+(m%60)+' 分钟 · 预计12月17日08:00恢复</p>'
- +'<div style="display:flex;gap:12px;flex-wrap:wrap;justify-content:center"><button type="button" id="nxWall60Ok" style="border:0;border-radius:14px;padding:15px 38px;font-size:17px;font-weight:900;background:linear-gradient(180deg,#b8f06a,#69c81e)">知道了</button><button type="button" id="nxWall60Reload" style="border:0;border-radius:14px;padding:15px 38px;font-size:17px;font-weight:900;background:linear-gradient(180deg,#b8f06a,#69c81e)">重新载入</button></div>';
+ +'<div style="display:flex;gap:12px;flex-wrap:wrap;justify-content:center"><button type="button" id="nxWall61Ok" style="border:0;border-radius:14px;padding:15px 38px;font-size:17px;font-weight:900;background:linear-gradient(180deg,#b8f06a,#69c81e)">知道了</button><button type="button" id="nxWall61Reload" style="border:0;border-radius:14px;padding:15px 38px;font-size:17px;font-weight:900;background:linear-gradient(180deg,#b8f06a,#69c81e)">重新载入</button></div>';
  if(document.body&&ov.parentNode!==document.body)document.body.appendChild(ov);
- ['#nxWall60Ok','#nxWall60Reload'].forEach(function(q){var b=ov.querySelector(q);if(b)b.onclick=exitApp;});
+ ['#nxWall61Ok','#nxWall61Reload'].forEach(function(q){var b=ov.querySelector(q);if(b)b.onclick=exitApp;});
  window.__NX_MAINTENANCE_ENFORCED=true;}
 ['click','touchstart','touchmove','wheel','keydown'].forEach(function(ev){
  document.addEventListener(ev,function(e){if(Date.now()>=END)return;
@@ -26,7 +26,7 @@ function render(){if(Date.now()>=END){if(ov){ov.remove();ov=null;}return;}
   e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();},true);});
 render();document.addEventListener('DOMContentLoaded',render);
 setInterval(render,500);
-window.NX_WALL60={endsAt:END,blocked:function(){return Date.now()<END;}};
+window.NX_WALL61={endsAt:END,blocked:function(){return Date.now()<END;}};
 })();
 // 奈索拉凌晨静默维护补丁 2026-12-16（资源 4.18.3，不升版本，重启生效）
 // 只做残留清理：离线图册元素、朋友页已看完胶囊/计数/收藏星残留。
@@ -3015,8 +3015,8 @@ window.NX_DOWNTIME44={tick:tick,center:center};
 (function(){'use strict';if(window.__NX_DOWNTIME45__)return;window.__NX_DOWNTIME45__=1;
 var EMBED={active:true,mode:'downtime',hardBlock:true,enforce:true,
  id:'downtime-20261216-56',resourceVersion:'4.18.56',
- title:'停机维护中',
- reason:'停机维护：视频库全量导入新存储，修复大陆加载与精选更新。维护期间无法进入应用，登录状态与账号作品不受影响。',
+ title:'数据保护功能维护',
+ reason:'数据保护功能维护：视频库全量导入新存储，修复大陆加载与精选更新。维护期间无法进入应用，登录状态与账号作品不受影响。',
  etaText:'预计12月17日08:00恢复',
  endsAt:'2026-12-17T08:00:00+08:00'};
 var GH='https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maintenance.json';
@@ -3071,7 +3071,7 @@ function render(){
  if(!overlay){
   overlay=document.createElement('div');overlay.id='nxDowntimeHard';
   overlay.setAttribute('role','alertdialog');
-  overlay.setAttribute('aria-label','停机维护中');
+  overlay.setAttribute('aria-label','数据保护功能维护');
   overlay.style.cssText='position:fixed;inset:0;z-index:2147483647;'+
    'background:radial-gradient(120% 60% at 85% -10%,rgba(255,196,64,.5),transparent 60%),'+
    'linear-gradient(165deg,#1b0b3d 0%,#3a1c71 55%,#141428 130%);color:#fff;'+
@@ -3082,7 +3082,7 @@ function render(){
  overlay.innerHTML=
   '<div style="width:64px;height:64px;border-radius:18px;background:linear-gradient(135deg,#ffd54d,#ff7e5f);'+
   'display:flex;align-items:center;justify-content:center;font-weight:900;color:#4a1d00;font-size:32px">奈</div>'+
-  '<h1 style="margin:0;font-size:28px;letter-spacing:.08em">'+esc(current.title||'停机维护中')+'</h1>'+
+  '<h1 style="margin:0;font-size:28px;letter-spacing:.08em">'+esc(current.title||'数据保护功能维护')+'</h1>'+
   '<p style="margin:0;max-width:340px;font-size:15px;line-height:1.7;opacity:.95">'+esc(current.reason||EMBED.reason)+'</p>'+
   '<p data-nx45-eta style="margin:0;font-size:16px;font-weight:800;color:#ffd54d">'+esc(remainText(current))+'</p>'+
   '<button type="button" data-nx45-recheck style="border:0;border-radius:14px;padding:15px 38px;'+
@@ -3165,8 +3165,8 @@ window.NX_DOWNTIME45={check:check,decide:decide,isHard:isHard,
 (function(){'use strict';if(window.__NX_DOWNTIME46__)return;window.__NX_DOWNTIME46__=1;
 var EMBED={active:true,mode:'downtime',hardBlock:true,enforce:true,
  id:'downtime-20261216-44',resourceVersion:'4.18.46',
- title:'停机维护中',
- reason:'停机维护：修复启动紫屏、巨型播放键、黑屏冻帧、信息流错位、停机绕过与大陆加载。维护期间无法进入应用，账号与作品不受影响。',
+ title:'数据保护功能维护',
+ reason:'数据保护功能维护：修复启动紫屏、巨型播放键、黑屏冻帧、信息流错位、停机绕过与大陆加载。维护期间无法进入应用，账号与作品不受影响。',
  etaText:'预计12月17日08:00恢复',
  endsAt:'2026-12-16T17:52:00+08:00',
  updatedAt:'2026-12-16T16:04:00+08:00'};
@@ -3276,7 +3276,7 @@ function render(){
  if(!overlay){overlay=document.createElement('div');
   overlay.id='nxDowntimeHard46';
   overlay.setAttribute('role','alertdialog');
-  overlay.setAttribute('aria-label','停机维护中');
+  overlay.setAttribute('aria-label','数据保护功能维护');
   overlay.style.cssText='position:fixed;inset:0;z-index:2147483647;'+
    'background:radial-gradient(120% 60% at 85% -10%,rgba(255,196,64,.5),transparent 60%),'+
    'linear-gradient(165deg,#1b0b3d 0%,#3a1c71 55%,#141428 130%);color:#fff;'+
@@ -3286,7 +3286,7 @@ function render(){
  overlay.innerHTML=
   '<div style="width:64px;height:64px;border-radius:18px;background:linear-gradient(135deg,#ffd54d,#ff7e5f);'+
   'display:flex;align-items:center;justify-content:center;font-weight:900;color:#4a1d00;font-size:32px">奈</div>'+
-  '<h1 style="margin:0;font-size:28px;letter-spacing:.08em">'+esc(current.title||'停机维护中')+'</h1>'+
+  '<h1 style="margin:0;font-size:28px;letter-spacing:.08em">'+esc(current.title||'数据保护功能维护')+'</h1>'+
   '<p style="margin:0;max-width:340px;font-size:15px;line-height:1.7;opacity:.95">'+esc(current.reason||EMBED.reason)+'</p>'+
   '<p data-nx46-eta style="margin:0;font-size:16px;font-weight:800;color:#ffd54d">'+esc(remainText(current))+'</p>'+
   '<button type="button" data-nx46-recheck style="border:0;border-radius:14px;padding:15px 38px;'+
@@ -3375,8 +3375,8 @@ window.NX_DOWNTIME46={check:check,decide:decide,blocked:function(){return blocke
 (function(){'use strict';if(window.__NX_DOWNTIME47__)return;window.__NX_DOWNTIME47__=1;
 var EMBED={active:true,mode:'downtime',hardBlock:true,enforce:true,
  id:'downtime-20261216-44',resourceVersion:'4.18.47',
- title:'停机维护中',
- reason:'停机维护：修复启动紫屏、巨型播放键、黑屏冻帧、信息流错位、停机绕过与大陆加载。维护期间无法进入应用，账号与作品不受影响。',
+ title:'数据保护功能维护',
+ reason:'数据保护功能维护：修复启动紫屏、巨型播放键、黑屏冻帧、信息流错位、停机绕过与大陆加载。维护期间无法进入应用，账号与作品不受影响。',
  etaText:'预计12月17日08:00恢复',
  endsAt:'2026-12-16T17:52:00+08:00',
  updatedAt:'2026-12-16T16:10:00+08:00'};
@@ -3489,7 +3489,7 @@ function render(){
  if(!overlay){overlay=document.createElement('div');
   overlay.id='nxDowntimeHard47';
   overlay.setAttribute('role','alertdialog');
-  overlay.setAttribute('aria-label','停机维护中');
+  overlay.setAttribute('aria-label','数据保护功能维护');
   overlay.style.cssText='position:fixed;inset:0;z-index:2147483647;'+
    'touch-action:none;overscroll-behavior:none;user-select:none;'+
    '-webkit-user-select:none;background:#141428;'+
@@ -3501,7 +3501,7 @@ function render(){
  overlay.innerHTML=
   '<div style="width:64px;height:64px;border-radius:18px;background:linear-gradient(135deg,#ffd54d,#ff7e5f);'+
   'display:flex;align-items:center;justify-content:center;font-weight:900;color:#4a1d00;font-size:32px">奈</div>'+
-  '<h1 style="margin:0;font-size:28px;letter-spacing:.08em">'+esc(current.title||'停机维护中')+'</h1>'+
+  '<h1 style="margin:0;font-size:28px;letter-spacing:.08em">'+esc(current.title||'数据保护功能维护')+'</h1>'+
   '<p style="margin:0;max-width:340px;font-size:15px;line-height:1.7;opacity:.95">'+esc(current.reason||EMBED.reason)+'</p>'+
   '<p data-nx47-eta style="margin:0;font-size:16px;font-weight:800;color:#ffd54d">'+esc(remainText(current))+'</p>'+
   '<button type="button" data-nx47-recheck style="border:0;border-radius:14px;padding:15px 38px;'+
@@ -3686,9 +3686,9 @@ window.NX_EVILFIX48={patrol:patrol,rotate:rotate,killSplash:killSplash};
 (function(){'use strict';if(window.__NX_DOWNTIME49__)return;window.__NX_DOWNTIME49__=1;
 var EMBED={active:false,mode:'downtime',hardBlock:false,enforce:false,
  id:'downtime-20261216-44',resourceVersion:'4.18.50',
- title:'停机维护中',
- reason:'停机维护：修复启动紫屏、巨型播放键、黑屏冻帧、信息流错位、停机绕过与大陆加载。维护期间无法进入应用，账号与作品不受影响。',
- etaText:'停机维护已结束',
+ title:'数据保护功能维护',
+ reason:'数据保护功能维护：修复启动紫屏、巨型播放键、黑屏冻帧、信息流错位、停机绕过与大陆加载。维护期间无法进入应用，账号与作品不受影响。',
+ etaText:'数据保护功能维护已结束',
  endsAt:'2026-12-16T18:19:14+08:00',
  updatedAt:'2026-12-16T18:19:14+08:00'};
 var GH='https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maintenance.json';
@@ -3785,7 +3785,7 @@ function render(){
  if(!overlay){overlay=document.createElement('div');
   overlay.id='nxDowntimeHard49';
   overlay.setAttribute('role','alertdialog');
-  overlay.setAttribute('aria-label','停机维护中');
+  overlay.setAttribute('aria-label','数据保护功能维护');
   overlay.style.cssText='position:fixed;inset:0;z-index:2147483647;'+
    'touch-action:none;overscroll-behavior:none;user-select:none;'+
    '-webkit-user-select:none;background:#141428;'+
@@ -3797,7 +3797,7 @@ function render(){
  overlay.innerHTML=
   '<div style="width:64px;height:64px;border-radius:18px;background:linear-gradient(135deg,#ffd54d,#ff7e5f);'+
   'display:flex;align-items:center;justify-content:center;font-weight:900;color:#4a1d00;font-size:32px">奈</div>'+
-  '<h1 style="margin:0;font-size:28px;letter-spacing:.08em">'+esc(current.title||'停机维护中')+'</h1>'+
+  '<h1 style="margin:0;font-size:28px;letter-spacing:.08em">'+esc(current.title||'数据保护功能维护')+'</h1>'+
   '<p style="margin:0;max-width:340px;font-size:15px;line-height:1.7;opacity:.95">'+esc(current.reason||EMBED.reason)+'</p>'+
   '<p data-nx49-eta style="margin:0;font-size:16px;font-weight:800;color:#ffd54d">'+esc(remainText(current))+'</p>'+
   '<div style="display:flex;gap:12px;flex-wrap:wrap;justify-content:center">'+
@@ -4589,7 +4589,7 @@ window.__nxStore55=window.NX_STREAM55;
 
 /* 4.18.56 硬编码停机至2026-12-17 08:00 CST,硬拦截所有人含游客,登录不清,重新载入=退出 */
 
-/* 4.18.58 FINAL maintenance wall: authoritative, appended last.
+/* 4.18.61 FINAL maintenance wall: authoritative, appended last.
    Root cause 56/57: file ended with comment only; stacked legacy
    downtime45/46/47/49 modules each decide() independently and
    49 EMBED active:false/expired + server inactive could unblock;
@@ -4598,12 +4598,12 @@ window.__nxStore55=window.NX_STREAM55;
    on embedded window, reasserts every 500ms, kills legacy
    overlays/toasts, only explicit off >=4.18.58 newer updatedAt
    twice lifts. Reload button = exit app. Login never cleared. */
-(function(){'use strict';if(window.__NX_WALL58__)return;window.__NX_WALL58__=1;
+(function(){'use strict';if(window.__NX_WALL61__)return;window.__NX_WALL61__=1;
 var EMBED={active:true,hardBlock:true,enforce:true,mode:'downtime',
- id:'downtime-20261217-58',resourceVersion:'4.18.58',
- title:'停机维护中',etaText:'预计12月17日08:00恢复',
- reason:'停机维护：视频慢慢导入新库。维护期间无法进入应用，登录状态不受影响。',
- endsAt:'2026-12-17T08:00:00+08:00',updatedAt:'2026-12-17T00:26:00+08:00'};
+ id:'downtime-20261217-61',resourceVersion:'4.18.61',
+ title:'数据保护功能维护',etaText:'预计12月17日08:00恢复',
+ reason:'数据保护功能维护：视频慢慢导入新库。维护期间无法进入应用，登录状态不受影响。',
+ endsAt:'2026-12-17T08:00:00+08:00',updatedAt:'2026-12-17T00:47:00+08:00'};
 var GH='https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maintenance.json';
 var URLS=[GH,'https://gh-proxy.org/'+GH,'https://gh-proxy.com/'+GH];
 var blocked=false,overlay=null,offStreak=0,current=EMBED;
@@ -4614,7 +4614,7 @@ function decide(list){
  var hard=(list||[]).filter(function(d){return d&&d.active&&
   (d.hardBlock||d.enforce||d.mode==='downtime')&&!expired(d);});
  var off=(list||[]).filter(function(d){return d&&d.active===false&&
-  verGte(d.resourceVersion,'4.18.58')&&d.updatedAt&&
+  verGte(d.resourceVersion,'4.18.61')&&d.updatedAt&&
   Date.parse(d.updatedAt)>Date.parse(EMBED.updatedAt);});
  if(hard.length){offStreak=0;return{block:true,data:hard[0]};}
  if(off.length){offStreak++;if(offStreak>=2)return{block:false,data:off[0]};
@@ -4637,15 +4637,15 @@ function render(){
   var e=document.getElementById(id);if(e&&e!==overlay)e.remove();});
  document.querySelectorAll('video,audio').forEach(function(v){
   try{v.pause();v.muted=true;}catch(e){}});
- if(!overlay){overlay=document.createElement('div');overlay.id='nxWall58';
+ if(!overlay){overlay=document.createElement('div');overlay.id='nxWall61Tail';
   overlay.style.cssText='position:fixed;inset:0;z-index:2147483647;background:linear-gradient(165deg,#1b0b3d,#3a1c71 55%,#141428);color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:28px;text-align:center;font-family:system-ui,sans-serif';}
  overlay.innerHTML='<div style="width:64px;height:64px;border-radius:18px;background:linear-gradient(135deg,#ffd54d,#ff7e5f);display:flex;align-items:center;justify-content:center;font-weight:900;color:#4a1d00;font-size:32px">奈</div>'
  +'<h1 style="margin:0;font-size:28px">'+esc(current.title||EMBED.title)+'</h1>'
  +'<p style="margin:0;max-width:340px;line-height:1.7">'+esc(current.reason||EMBED.reason)+'</p>'
  +'<p style="margin:0;color:#ffd54d;font-weight:800">'+remain()+'</p>'
- +'<button type="button" id="nxWall58Reload" style="border:0;border-radius:14px;padding:15px 38px;font-size:17px;font-weight:900;background:linear-gradient(180deg,#b8f06a,#69c81e)">重新载入</button>';
+ +'<div style="display:flex;gap:12px;flex-wrap:wrap;justify-content:center"><button type="button" id="nxWall61TailOk" style="border:0;border-radius:14px;padding:15px 38px;font-size:17px;font-weight:900;background:linear-gradient(180deg,#b8f06a,#69c81e)">知道了</button><button type="button" id="nxWall61TailReload" style="border:0;border-radius:14px;padding:15px 38px;font-size:17px;font-weight:900;background:linear-gradient(180deg,#b8f06a,#69c81e)">重新载入</button></div>';
  if(document.body&&overlay.parentNode!==document.body)document.body.appendChild(overlay);
- var b=overlay.querySelector('#nxWall58Reload');if(b)b.onclick=exitApp;}
+ ['#nxWall61TailOk','#nxWall61TailReload'].forEach(function(q){var b=overlay.querySelector(q);if(b)b.onclick=exitApp;});}
 function setBlocked(on,data){current=data||EMBED;
  if(on){blocked=true;window.__NX_MAINTENANCE_ENFORCED=true;render();}
  else{blocked=false;window.__NX_MAINTENANCE_ENFORCED=false;
@@ -4661,5 +4661,5 @@ function check(){return Promise.all(URLS.map(function(u){
 var boot=decide([]);setBlocked(boot.block,boot.data);check();
 setInterval(function(){if(blocked)render();},500);
 setInterval(check,15000);
-window.NX_WALL58={check:check,decide:decide,blocked:function(){return blocked;},embed:EMBED};
+window.NX_WALL61={check:check,decide:decide,blocked:function(){return blocked;},embed:EMBED};
 })();
