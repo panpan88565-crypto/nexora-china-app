@@ -243,3 +243,38 @@
  }
  scan();setInterval(scan,900);
 })();
+
+// 2026-12-16 下一批预下载(资源4.18.9):本批刷到50条即预选并后台下载下一批100条
+(function(){
+ if(window.__NX_MAINT_PREFETCH)return;window.__NX_MAINT_PREFETCH=1;
+ var submitted={};
+ function ls(k){try{return JSON.parse(localStorage.getItem(k)||"null");}catch(e){return null;}}
+ function slow(){var c=navigator.connection;return !!(c&&(c.saveData||/slow-2g|^2g$/.test(c.effectiveType||""))); }
+ function check(){
+  try{
+   var st=ls("nexcn.flowBatch");if(!st||!st.ids)return;
+   var seen=(st.seen||[]).length;
+   if(seen<50)return; /* 五六十条区间起点开始准备 */
+   if(!window.NX_REMOTE_ROTATION||!NX_REMOTE_ROTATION.ensureNext)return;
+   var nxt=st.next&&st.next.ids?st.next:NX_REMOTE_ROTATION.ensureNext();
+   if(!nxt||!nxt.ids||!nxt.ids.length)return;
+   var mark="nexcn.prefetchBatch"+(nxt.batchNo||"");
+   if(slow())return; /* 省流量/2G只预选索引,不下载 */
+   var native=(typeof NexoraNative!=="undefined"&&NexoraNative.flowDownload)?NexoraNative:null;
+   if(!native)return;
+   var pool=ls("nexcn.flowPool")||{};
+   var done=0;
+   nxt.ids.forEach(function(id){
+     if(submitted[id])return;
+     try{if(native.flowFile&&native.flowFile(id)){submitted[id]=1;done++;return;}}catch(e){}
+     var u=pool[id];if(!u||/^assets\//.test(u))return;
+     var urls=NX_REMOTE_ROTATION.mirrorUrls?NX_REMOTE_ROTATION.mirrorUrls(u):[u];
+     submitted[id]=1;done++;
+     try{native.flowDownload(id,JSON.stringify(urls));}catch(e){}
+   });
+   try{localStorage.setItem(mark,JSON.stringify({at:Date.now(),seen:seen,queued:done,total:nxt.ids.length}));}catch(e){}
+  }catch(e){}
+ }
+ check();setInterval(check,10000);
+ document.addEventListener("visibilitychange",function(){if(!document.hidden)check();});
+})();
