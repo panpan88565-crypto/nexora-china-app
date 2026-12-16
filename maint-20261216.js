@@ -351,3 +351,16 @@
  },500);
  window.NX_EXP_FIX={closeAll:closeExpAll,closeReader:closeReader};
 })();
+
+// 2026-12-16 弹幕位置校准(资源4.18.11):对照用户抖音参考录屏,弹幕紧贴顶栏下方三轨
+// 4.18.6为防压顶栏下移到safe+98,比抖音参考低了约一轨多;校回safe+54(顶栏44+10间隙),
+// 层高108=3轨*34,字号16/行高22恢复参考规格,去重/防重叠逻辑不变。
+(function(){
+ if(window.__NX_MAINT_DMPOS)return;window.__NX_MAINT_DMPOS=1;
+ var st=document.createElement("style");st.id="nx-maint-dmpos";
+ st.textContent=
+  ".videoslide .nx-danmaku-layer{top:calc(env(safe-area-inset-top,0px) + 54px)!important;"+
+  "height:108px!important;overflow:hidden!important;left:0!important;right:0!important}"+
+  ".nx-danmaku-item{font-size:16px!important;line-height:22px!important;font-weight:600!important}";
+ document.head.appendChild(st);
+})();
