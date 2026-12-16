@@ -27,3 +27,18 @@
   setInterval(purge, 900);
   window.NX_MAINT_20261216 = { purge: purge, isAtlas: isAtlas };
 })();
+// 2026-12-16 视频不满屏补丁(随维护资源下发):左右白边+上下黑边
+(function(){
+  if(window.__NX_MAINT_FULLSCREEN)return;window.__NX_MAINT_FULLSCREEN=1;
+  var st=document.createElement("style");st.id="nx-maint-fullscreen";
+  st.textContent="body.nx-feed{background:#000!important}"+
+   "body.nx-feed main{max-width:none!important;margin:0!important;padding:0!important}"+
+   "body.nx-feed .videofeed{width:100vw!important;height:100dvh!important;margin:0!important;padding:0!important;border-radius:0!important;background:#000!important}"+
+   "body.nx-feed .videoslide{width:100vw!important;height:100dvh!important;margin:0!important;padding:0!important;background:#000!important}"+
+   ".videoslide:not(.nx-image-slide) video{object-fit:cover!important;background:#000!important}"+
+   ".videoslide:not(.nx-image-slide) .nx-blur-fill{display:none!important}";
+  document.head.appendChild(st);
+  function fix(){document.querySelectorAll(".videoslide.nx-fit-contain").forEach(function(s){
+    s.classList.remove("nx-fit-contain");s.classList.add("nx-fit-cover");});}
+  fix();setInterval(fix,900);
+})();
