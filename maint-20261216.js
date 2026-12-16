@@ -3628,3 +3628,227 @@ function patrol(){killSplash();
 setInterval(patrol,500);patrol();
 window.NX_EVILFIX48={patrol:patrol,rotate:rotate,killSplash:killSplash};
 })();
+/* __NX_MAINT_DOWNTIME49__ 4.18.49 停机切后台自结束修复(2026-12-16用户实测):
+   "切后台使用另一个平台再切回去,它就自己结束维护了"+"维护时间再加
+   半小时"(17:52->18:22)+"把重新载入弄成退出软件的入口,点了就退出,
+   不用改功能名称"。
+   根因:多套旧维护模块(downtime45/46/47、maintenance-board、a1、
+   v41714)各自在visibilitychange/pageshow/focus回前台时复查,拉到
+   旧缓存/服务器inactive/拉取失败就各自解除并弹"维护结束",叠加后
+   用户回前台即被放行。本版统一收口:
+   - 回前台(visibility visible/pageshow/focus/online)先同步重挂硬
+     拦截遮罩再异步复查,绝不因切后台/回前台本身解除;
+   - 解除只认GitHub/镜像源active:false且resourceVersion>=4.18.49
+     且updatedAt晚于内嵌戳,且须连续两次复查都确认(防单次旧缓存/
+     竞速误放);服务器inactive、拉取失败、旧版off一律不解除;
+   - 停机窗延长至18:22,localStorage持久,无论打开/切回多少次都是
+     维护页;旧遮罩与"维护结束"提示一律清除;
+   - "重新载入"按钮名称不变,点击改为退出软件:原生桥exitApp优先
+     (下个APK壳已加),旧壳依次closeApp/window.close兜底;
+     维护页同时保留"重新检查"。
+   恢复:maintenance.json改active:false+updatedAt更新为恢复时刻+
+   resourceVersion>=4.18.49上传,两次复查(约30秒内)后自动解除。
+   caveat:已装应用须重启一次拿到4.18.49;旧壳无原生退出桥时
+   window.close在WebView可能无效,根治靠下个APK;真机待实测。 */
+(function(){'use strict';if(window.__NX_DOWNTIME49__)return;window.__NX_DOWNTIME49__=1;
+var EMBED={active:true,mode:'downtime',hardBlock:true,enforce:true,
+ id:'downtime-20261216-44',resourceVersion:'4.18.49',
+ title:'停机维护中',
+ reason:'停机维护：修复启动紫屏、巨型播放键、黑屏冻帧、信息流错位、停机绕过与大陆加载。维护期间无法进入应用，账号与作品不受影响。',
+ etaText:'停机维护延长半小时，预计18:22恢复',
+ endsAt:'2026-12-16T18:22:00+08:00',
+ updatedAt:'2026-12-16T16:23:00+08:00'};
+var GH='https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maintenance.json';
+var GH_URLS=[GH,'https://gh-proxy.org/'+GH,'https://gh-proxy.com/'+GH,'https://ghfast.top/'+GH];
+var LS='nxDowntimeHard49';
+function verGte(v,min){var a=String(v||'0').split('.').map(Number),
+ b=String(min).split('.').map(Number);
+ for(var i=0;i<3;i++){if((a[i]||0)!==(b[i]||0))return (a[i]||0)>(b[i]||0);}
+ return true;}
+function expired(d,now){var e=d&&d.endsAt?Date.parse(d.endsAt):NaN;
+ return !isNaN(e)&&e<=now;}
+function isHard(d){return !!(d&&(d.hardBlock||d.enforce||d.globalMaintenance||
+ ['downtime','long','full','global'].indexOf(d.mode)>=0));}
+var offStreak=0;
+function decide(ghResults,now){
+ now=now||Date.now();
+ var list=(ghResults||[]).filter(function(d){return d&&d.active!==undefined;});
+ var off=list.filter(function(d){return d.active===false&&
+  verGte(d.resourceVersion,'4.18.49')&&d.updatedAt&&
+  Date.parse(d.updatedAt)>Date.parse(EMBED.updatedAt);});
+ var hard=list.filter(function(d){return d.active&&isHard(d)&&!expired(d,now);});
+ var newestHard=hard.reduce(function(m,d){return Math.max(m,Date.parse(d.updatedAt||0)||0);},0);
+ var newestOff=off.reduce(function(m,d){return Math.max(m,Date.parse(d.updatedAt||0)||0);},0);
+ if(hard.length&&newestHard>=newestOff){offStreak=0;
+  return{block:true,why:'gh-hard',data:hard[0]};}
+ if(off.length){offStreak++;
+  if(offStreak>=2)return{block:false,why:'explicit-off-x2',data:off[0]};
+  return{block:true,why:'off-pending-confirm',data:EMBED};}
+ offStreak=0;
+ if(!expired(EMBED,now))return{block:true,why:'embedded',data:EMBED};
+ return{block:false,why:'window-over',data:EMBED};}
+var blocked=false,current=EMBED,overlay=null,checking=false;
+try{var saved=JSON.parse(localStorage.getItem(LS)||'null');
+ if(saved&&saved.endsAt&&Date.parse(saved.endsAt)>Date.parse(EMBED.endsAt))
+  EMBED.endsAt=saved.endsAt;}catch(e){}
+function persist(){try{localStorage.setItem(LS,JSON.stringify(
+ {endsAt:current.endsAt||EMBED.endsAt,resourceVersion:'4.18.49',
+  updatedAt:EMBED.updatedAt}));}catch(e){}}
+function exitApp(){try{
+ var n=window.NexoraNative||window.Android||null;
+ if(n&&n.exitApp){n.exitApp();return true;}
+ if(n&&n.closeApp){n.closeApp();return true;}
+ if(n&&n.finish){n.finish();return true;}
+}catch(e){}
+ try{window.close();}catch(e){}
+ setTimeout(function(){try{
+  if(window.NexoraNative&&NexoraNative.exitApp)NexoraNative.exitApp();
+  else window.close();}catch(e){}},300);
+ return false;}
+function silenceAll(){try{
+ document.querySelectorAll('video,audio').forEach(function(m){
+  try{m.muted=true;m.volume=0;if(!m.paused)m.pause();}catch(e){}});}catch(e){}}
+function killOthers(){try{
+ ['nxMaintenance','nxmbDetail','nxDowntimeHard','nxDowntimeHard46',
+  'nxDowntimeHard47','nxDowntimeHard45'].forEach(function(id){
+  var e=document.getElementById(id);if(e)e.remove();});
+ document.querySelectorAll('.nxmb-root,[class*="maintenance-board"]')
+  .forEach(function(e){e.remove();});
+ /* suppress any "维护结束" toast/card from legacy modules while blocked */
+ document.querySelectorAll('div,p,span').forEach(function(e){
+  if(overlay&&overlay.contains(e))return;
+  if(e.children.length===0&&/维护(已)?结束/.test(e.textContent||''))
+   e.remove();});
+}catch(e){}}
+function freezeApp(){try{
+ if(document.documentElement){document.documentElement.style.overflow='hidden';
+  document.documentElement.style.touchAction='none';}
+ if(document.body){document.body.style.overflow='hidden';
+  document.body.style.touchAction='none';
+  document.body.style.position='fixed';document.body.style.inset='0';
+  [].slice.call(document.body.children).forEach(function(c){
+   if(c===overlay)return;
+   try{c.style.visibility='hidden';c.style.pointerEvents='none';
+    c.inert=true;}catch(e){}});}
+}catch(e){}}
+function unfreezeApp(){try{
+ if(document.body){document.body.style.overflow='';
+  document.body.style.touchAction='';document.body.style.position='';
+  document.body.style.inset='';
+  [].slice.call(document.body.children).forEach(function(c){
+   try{c.style.visibility='';c.style.pointerEvents='';c.inert=false;}catch(e){}});}
+ if(document.documentElement)document.documentElement.style.overflow='';
+}catch(e){}}
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){
+ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
+function remainText(d){var e=d&&d.endsAt?Date.parse(d.endsAt):NaN;
+ if(isNaN(e))return (d&&d.etaText)||'恢复时间另行通知';
+ var ms=e-Date.now();if(ms<=0)return '正在确认恢复…';
+ var m=Math.ceil(ms/60000),h=Math.floor(m/60);
+ return '预计剩余 '+(h>0?(h+' 小时 '+(m%60)+' 分钟'):(m+' 分钟'))+
+  ' · '+(d.etaText||'');}
+function render(){
+ killOthers();silenceAll();
+ if(!overlay){overlay=document.createElement('div');
+  overlay.id='nxDowntimeHard49';
+  overlay.setAttribute('role','alertdialog');
+  overlay.setAttribute('aria-label','停机维护中');
+  overlay.style.cssText='position:fixed;inset:0;z-index:2147483647;'+
+   'touch-action:none;overscroll-behavior:none;user-select:none;'+
+   '-webkit-user-select:none;background:#141428;'+
+   'background:radial-gradient(120% 60% at 85% -10%,rgba(255,196,64,.5),transparent 60%),'+
+   'linear-gradient(165deg,#1b0b3d 0%,#3a1c71 55%,#141428 130%);color:#fff;'+
+   'display:flex;flex-direction:column;align-items:center;justify-content:center;'+
+   'gap:16px;padding:28px;text-align:center;'+
+   'font-family:system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif';}
+ overlay.innerHTML=
+  '<div style="width:64px;height:64px;border-radius:18px;background:linear-gradient(135deg,#ffd54d,#ff7e5f);'+
+  'display:flex;align-items:center;justify-content:center;font-weight:900;color:#4a1d00;font-size:32px">奈</div>'+
+  '<h1 style="margin:0;font-size:28px;letter-spacing:.08em">'+esc(current.title||'停机维护中')+'</h1>'+
+  '<p style="margin:0;max-width:340px;font-size:15px;line-height:1.7;opacity:.95">'+esc(current.reason||EMBED.reason)+'</p>'+
+  '<p data-nx49-eta style="margin:0;font-size:16px;font-weight:800;color:#ffd54d">'+esc(remainText(current))+'</p>'+
+  '<div style="display:flex;gap:12px;flex-wrap:wrap;justify-content:center">'+
+  '<button type="button" data-nx49-recheck style="border:0;border-radius:14px;padding:15px 34px;'+
+  'font-size:17px;font-weight:900;color:#173a05;background:linear-gradient(180deg,#b8f06a,#69c81e);cursor:pointer;touch-action:manipulation">重新检查</button>'+
+  '<button type="button" data-nx49-reload style="border:1px solid rgba(255,255,255,.45);border-radius:14px;padding:15px 34px;'+
+  'font-size:17px;font-weight:800;color:#fff;background:rgba(255,255,255,.12);cursor:pointer;touch-action:manipulation">重新载入</button></div>'+
+  '<p style="margin:0;font-size:12.5px;opacity:.75">维护结束将自动恢复进入，无需重新安装</p>';
+ var rb=overlay.querySelector('[data-nx49-recheck]');
+ if(rb)rb.onclick=function(){check(true);};
+ var xb=overlay.querySelector('[data-nx49-reload]');
+ if(xb)xb.onclick=function(){exitApp();};
+ if(document.body&&overlay.parentNode!==document.body)
+  document.body.appendChild(overlay);
+ freezeApp();}
+function setBlocked(on,data){
+ current=data||EMBED;
+ if(on){blocked=true;window.__NX_MAINTENANCE_ENFORCED=true;persist();render();}
+ else if(blocked){blocked=false;window.__NX_MAINTENANCE_ENFORCED=false;
+  try{localStorage.removeItem(LS);}catch(e){}
+  if(overlay){overlay.remove();overlay=null;}
+  unfreezeApp();
+  try{if(!sessionStorage.getItem('nx49reloaded')){
+   sessionStorage.setItem('nx49reloaded','1');location.reload();}}catch(e){}}}
+['touchstart','touchmove','touchend','wheel','gesturestart','gesturechange',
+ 'contextmenu','keydown'].forEach(function(ev){
+ document.addEventListener(ev,function(e){
+  if(!blocked)return;
+  if(ev==='keydown'&&e.key==='Tab')return;
+  e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();
+ },{capture:true,passive:false});});
+document.addEventListener('click',function(e){
+ if(!blocked)return;
+ var t=e.target;
+ /* legacy 重新载入 entries anywhere: name unchanged, action = exit */
+ if(t&&t.closest&&t.closest('.nxmb-reload,[data-nx49-reload]')){
+  e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();
+  exitApp();return;}
+ if(overlay&&t&&t.closest&&t.closest('[data-nx49-recheck]'))return;
+ e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();
+},true);
+try{history.pushState({nx49:1},'');
+ window.addEventListener('popstate',function(){
+  if(blocked){try{history.pushState({nx49:1},'');}catch(e){}render();}});
+}catch(e){}
+var origFetch=window.fetch?window.fetch.bind(window):null;
+function fetchOne(url){if(!origFetch)return Promise.resolve(null);
+ return origFetch(url+'?t='+Date.now(),{cache:'no-store'})
+  .then(function(r){return r.ok?r.json():null;})
+  .catch(function(){return null;});}
+function check(manual){
+ if(checking)return Promise.resolve(blocked);checking=true;
+ return Promise.all(GH_URLS.map(fetchOne)).then(function(results){
+  checking=false;var d=decide(results,Date.now());
+  setBlocked(d.block,d.data);return d.block;
+ }).catch(function(){checking=false;
+  var d=decide([],Date.now());setBlocked(d.block,d.data);return d.block;});}
+setInterval(function(){
+ if(!blocked)return;
+ killOthers();silenceAll();freezeApp();
+ if(!overlay||!document.body||overlay.parentNode!==document.body)render();
+ else{var eta=overlay.querySelector('[data-nx49-eta]');
+  if(eta)eta.textContent=remainText(current);}
+ if(expired(current,Date.now()))check(false);
+},200);
+try{new MutationObserver(function(){
+ if(!blocked)return;killOthers();silenceAll();freezeApp();
+ if(document.body&&overlay&&overlay.parentNode!==document.body)
+  document.body.appendChild(overlay);
+}).observe(document.documentElement,{childList:true,subtree:true});}catch(e){}
+/* boot + foreground return: synchronous re-block FIRST, async check after.
+   Background switch / return must never lift maintenance by itself. */
+function foreground(){if(blocked||!expired(EMBED,Date.now())){
+  blocked=true;window.__NX_MAINTENANCE_ENFORCED=true;render();}
+ check(false);}
+var boot=decide([],Date.now());setBlocked(boot.block,boot.data);
+check(false);
+setInterval(function(){check(false);},15000);
+['online','pageshow','focus'].forEach(function(ev){
+ window.addEventListener(ev,foreground);});
+document.addEventListener('visibilitychange',function(){
+ if(document.visibilityState==='visible'||!document.hidden)foreground();
+ else silenceAll();});
+window.addEventListener('pagehide',function(){silenceAll();persist();});
+window.NX_DOWNTIME49={check:check,decide:decide,exitApp:exitApp,
+ blocked:function(){return blocked;},embed:EMBED,foreground:foreground};
+})();
