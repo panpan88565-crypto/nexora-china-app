@@ -960,3 +960,20 @@
  syncPrefs();injectUI();apply();
  setInterval(function(){injectUI();apply();},2000);
 })();
+
+/* 4.18.22 handwriting candidate buttons stretched tall: hard-cap strip/button/keyboard height */
+(function(){if(window.__NX_MAINT_HANDCAND__)return;window.__NX_MAINT_HANDCAND__=1;
+ var s=document.createElement("style");s.textContent=
+ ".nx-safekb{height:auto!important;max-height:62dvh!important;overflow-y:auto!important}"+
+ ".nx-kb-hand-cand,.nx-kb-cand{display:flex!important;align-items:center!important;align-content:center!important;height:45px!important;min-height:45px!important;max-height:45px!important;flex:0 0 45px!important;overflow-x:auto!important;overflow-y:hidden!important;box-sizing:border-box!important}"+
+ ".nx-kb-hand-cand .nx-kb-cand-btn,.nx-kb-cand .nx-kb-cand-btn{flex:0 0 auto!important;align-self:center!important;height:36px!important;min-height:36px!important;max-height:36px!important;line-height:36px!important;padding:0 13px!important;box-sizing:border-box!important;white-space:nowrap!important}"+
+ ".nx-kb-hand-wrap{flex:0 0 auto!important;height:168px!important;max-height:168px!important}"+
+ ".nx-kb-hand-canvas{height:168px!important;max-height:168px!important}";
+ document.head.appendChild(s);
+ /* re-sync keyboard height after cap so composer does not float on stale --nx-kb-h */
+ function resync(){var kb=document.querySelector(".nx-safekb");
+  if(kb&&!kb.hidden)document.documentElement.style.setProperty("--nx-kb-h",kb.offsetHeight+"px");}
+ requestAnimationFrame(resync);setTimeout(resync,300);
+ document.addEventListener("pointerdown",function(e){
+  if(e.target&&e.target.closest&&e.target.closest(".nx-kb-mode"))setTimeout(resync,60);},true);
+})();
