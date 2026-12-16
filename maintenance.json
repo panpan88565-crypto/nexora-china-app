@@ -6,8 +6,8 @@
   "hardBlock": false,
   "id": "downtime-20261216-44",
   "mode": "temporary",
-  "reason": "分发彻底分流中国大陆云服务器：视频/封面/manifest默认全部走杭州118.178.227.224本地分发，失败才紧急回退原镜像；登录状态保留；国际版不动共用视频库。",
-  "resourceVersion": "4.18.51",
+  "reason": "纯流式播放:停本地导入/整文件下载/本地库存推送,当前条低码率优先Range流式,只预取下一条封面+首分片,非当前preload=none,卡住单调切线原镜像->杭州->备用镜像,封面先显首帧不黑屏;不清登录不删点赞收藏。重启生效。",
+  "resourceVersion": "4.18.53",
   "title": "维护已结束",
   "updatePolicy": {
     "forceBelow": "4.13.0",
@@ -16,5 +16,5 @@
     "promptThrough": "4.17.15",
     "targetVersion": "4.18.2"
   },
-  "updatedAt": "2026-12-16T19:02:23+08:00"
+  "updatedAt": "2026-12-16T19:54:02+08:00"
 }
