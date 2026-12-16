@@ -3,16 +3,16 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "8cab808799eafa9225bac1538725dbc1b5f6300583662c771582c9e6d35be124",
+      "hash": "b328e48ae45ca65fe34ed54eac7f11b3ba1b0e067c871cd6f59320be94ac9e79",
       "path": "maint-20261216.js",
-      "size": 129729,
+      "size": 137389,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     }
   ],
-  "generatedAt": "2026-12-16T06:30:48.000Z",
+  "generatedAt": "2026-12-16T06:58:00.000Z",
   "minShellVersion": 36,
-  "notes": "静默维护：慢网防串音——视频没真正出帧就不许出声，缓冲卡顿时立即静音、出新帧才恢复；新条还在加载时旧条也不许继续出声。维护已更新，请重启应用生效。",
-  "resourceVersion": "4.18.36",
+  "notes": "静默维护：指定视频进精选板块（官方精选号奈索拉精选，简介标明视频来源于站外、侵权删除），同时进服务器轮播；本地缓存轮换，刷一条删旧一条、下一条提前下载。维护已更新，请重启应用生效。",
+  "resourceVersion": "4.18.37",
   "shellVersion": 68,
   "targetVersion": "4.18.2",
   "updatePolicy": {

@@ -2093,3 +2093,134 @@
    setTimeout(enforce,0);},true);
  window.NX_SLOWGUARD={enforce:enforce,maySound:maySound,framed:framed};
 })();
+
+/* __NX_MAINT_FEATURED_CACHE__ 4.18.37 精选板块+本地缓存轮换(2026-12-16用户):
+   指定视频既进服务器轮播也进APP精选板块,作者官方精选号奈索拉精选,
+   简介标明视频来源于站外/侵权删除;本地库存优先播,刷一条删旧一条留新。 */
+(function(){
+ if(window.__NX_MAINT_FEATURED_CACHE__)return;window.__NX_MAINT_FEATURED_CACHE__=1;
+ var FEATURED=[622,623,624,625,626,629,633,641,643,651,653,655,656,657,658,659,660,661,663,664,665,666,667,668,669,670,671,672,673,674,675,676,677,678,679,681,682,683,684];
+ var FSET={};FEATURED.forEach(function(n){FSET["internal-"+n]=1;});
+ var BIO="奈索拉精选官方精选号。精选视频来源于站外，侵权删除；如有版权问题请私信联系处理。每天挑好看的视频，循环轮播给你看。";
+ var SRC="视频来源于站外，侵权删除";
+ function isFeatured(it){return !!(it&&(it.featured||it.featuredBoard||FSET[it.id]));}
+ /* 1) 精选号简介:本地库用户资料同步(已入精选的不动内容,只改简介) */
+ function fixBio(){
+  try{var db=JSON.parse(localStorage.getItem("nexcn.localdb")||"null");
+   if(db&&db.users){var ch=false;
+    db.users.forEach(function(u){if(u&&(u.id==="bot-jingxuan"||u.name==="奈索拉精选")&&u.bio!==BIO){u.bio=BIO;ch=true;}});
+    if(ch)localStorage.setItem("nexcn.localdb",JSON.stringify(db));}}catch(e){}
+  document.querySelectorAll("*").forEach(function(el){
+   if(el.children.length===0&&/奈索拉精选小官号。每天挑站内好看的视频/.test(el.textContent||""))
+    el.textContent=BIO;});
+ }
+ /* 2) 轮播帖子归属:精选条作者改官方精选号并带来源标记 */
+ function patchRotation(){
+  var R=window.NX_REMOTE_ROTATION;
+  if(!R||R.__nxFeaturedPatched||!R.toPost)return;
+  var orig=R.toPost;
+  R.toPost=function(it,now,users){
+   var p=orig(it,now,users);
+   if(isFeatured(it)){p.authorId="bot-jingxuan";p.author="奈索拉精选";
+    p.featured=true;p.featuredBoard=true;p.sourceLabel=SRC;
+    p.sections=(p.sections||[]);if(p.sections.indexOf("featured")<0)p.sections.push("featured");}
+   return p;};
+  R.__nxFeaturedPatched=1;
+ }
+ /* 3) 精选板块:把指定精选条置顶进网格(旧壳只认红V官方号,这里补齐),
+       卡片点击全屏播放并显示来源说明 */
+ function esc(s){return String(s||"").replace(/[&<>"']/g,function(c){
+  return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];});}
+ function coverUrl(it){var m=String(it.videoUrl||"").match(/\/media-v\d+\/(.+)\.mp4/);
+  return m?"https://github.com/panpan88565-crypto/nexora-china-app/releases/download/covers-v1/"+m[1]+".jpg":"";}
+ function playFeatured(it){
+  var old=document.getElementById("nxFeatPlayer");if(old)old.remove();
+  var box=document.createElement("div");box.id="nxFeatPlayer";
+  box.style.cssText="position:fixed;inset:0;z-index:99999;background:#000;display:flex;flex-direction:column";
+  box.innerHTML="<div style='display:flex;align-items:center;gap:10px;padding:12px;color:#fff'>"+
+   "<button type='button' id='nxFeatClose' style='background:none;border:0;color:#fff;font-size:26px'>‹</button>"+
+   "<div><div style='font-weight:700'>"+esc(it.title||"奈索拉精选")+"</div>"+
+   "<div style='font-size:12px;opacity:.75'>奈索拉精选 · "+SRC+"</div></div></div>"+
+   "<video controls autoplay playsinline style='flex:1;width:100%;object-fit:contain;background:#000' src='"+esc(it.videoUrl)+"'></video>";
+  document.body.appendChild(box);
+  box.querySelector("#nxFeatClose").onclick=function(){
+   var v=box.querySelector("video");try{v.pause();v.removeAttribute("src");v.load();}catch(e){}
+   box.remove();};
+ }
+ var featItems=null,featLoading=false;
+ function loadFeatured(cb){
+  if(featItems)return cb(featItems);
+  if(featLoading)return;featLoading=true;
+  var R=window.NX_REMOTE_ROTATION;
+  if(!R||!R.fetchManifests){featLoading=false;return;}
+  R.fetchManifests().then(function(ms){
+   var seen={},out=[];
+   (ms||[]).forEach(function(m){R.approvedItems(m).forEach(function(it){
+    if(isFeatured(it)&&!R.isAgeGated(it)&&!seen[it.id]){seen[it.id]=1;out.push(it);}});});
+   out.sort(function(a,b){return Number(String(b.id).replace(/\D/g,""))-Number(String(a.id).replace(/\D/g,""));});
+   featItems=out;featLoading=false;cb(out);
+  }).catch(function(){featLoading=false;});
+ }
+ function augmentFeatured(){
+  var grid=document.getElementById("nxFeatGrid");if(!grid)return;
+  var sub=document.querySelector(".nx-feat-sub");
+  if(sub)sub.textContent="奈索拉精选 · "+SRC;
+  if(grid.__nxFeaturedDone)return;
+  loadFeatured(function(items){
+   if(!document.getElementById("nxFeatGrid")||grid.__nxFeaturedDone)return;
+   grid.__nxFeaturedDone=1;
+   var html=items.map(function(it){
+    return "<button type='button' class='nx-feat-card' data-nx-feat='"+esc(it.id)+"'>"+
+     "<span class='nx-feat-cover'><img loading='lazy' decoding='async' src='"+esc(coverUrl(it))+"' alt='封面'>"+
+     "<span class='nx-feat-play'>▶</span></span>"+
+     "<span class='nx-feat-title'>"+esc(it.title||"精选视频")+"</span>"+
+     "<span class='nx-feat-meta'><span>奈索拉精选</span><span>精选</span></span></button>";}).join("");
+   if(html)grid.insertAdjacentHTML("afterbegin",html);
+   grid.querySelectorAll("[data-nx-feat]").forEach(function(b){
+    b.onclick=function(ev){ev.stopPropagation();
+     var it=items.filter(function(x){return x.id===b.getAttribute("data-nx-feat");})[0];
+     if(it)playFeatured(it);};});
+  });
+ }
+ /* 4) 本地缓存轮换:本地有的先播(flow-cache已换本地源),刷一条删旧一条,
+       只留最近2条回滑+点赞/收藏/精选,下一条新的提前下载补位。
+       无原生桥时不删任何东西(HTTP缓存由WebView管),绝不删服务器源。 */
+ function pruneSeen(seen,keepLast,protectedIds){
+  var keep={},prot=protectedIds||{};
+  (seen||[]).slice(-(keepLast||2)).forEach(function(id){keep[id]=1;});
+  return (seen||[]).filter(function(id){return !keep[id]&&!prot[id];});
+ }
+ function protectedIds(){
+  var keep={};FEATURED.forEach(function(n){keep["internal-"+n]=1;});
+  try{var db=JSON.parse(localStorage.getItem("nexcn.localdb")||"null");
+   ((db&&db.posts)||[]).forEach(function(p){
+    if(p&&((p.likes&&p.likes.length)||(p.collects&&p.collects.length)))
+     keep[String(p.id).replace(/^p-remote-/,"")]=1;});}catch(e){}
+  return keep;
+ }
+ var deletedOnce={};
+ function cacheRotate(){
+  var native=(typeof NexoraNative!=="undefined"&&NexoraNative.flowDelete)?NexoraNative:null;
+  if(!native)return;
+  var st=null,pool={};
+  try{st=JSON.parse(localStorage.getItem("nexcn.flowBatch")||"null");
+      pool=JSON.parse(localStorage.getItem("nexcn.flowPool")||"{}");}catch(e){}
+  if(!st||!st.ids)return;
+  var del=pruneSeen(st.seen||[],2,protectedIds())
+   .filter(function(id){return !deletedOnce[id];});
+  if(del.length){del.forEach(function(id){deletedOnce[id]=1;});
+   try{native.flowDelete(JSON.stringify(del));}catch(e){}}
+  /* 补位:下一批未刷的前3条提前下载,刷到时本地直接播 */
+  if(native.flowDownload){
+   var seen={};(st.seen||[]).forEach(function(id){seen[id]=1;});
+   st.ids.filter(function(id){return !seen[id];}).slice(0,3).forEach(function(id){
+    var u=pool[id];if(!u||/^assets\//.test(u))return;
+    var urls=(window.NX_REMOTE_ROTATION&&NX_REMOTE_ROTATION.mirrorUrls)
+     ?NX_REMOTE_ROTATION.mirrorUrls(u):[u];
+    try{native.flowDownload(id,JSON.stringify(urls));}catch(e){}});}
+ }
+ function tick(){patchRotation();fixBio();augmentFeatured();cacheRotate();}
+ tick();setInterval(tick,2500);
+ window.NX_FEATURED_CACHE={FEATURED:FEATURED,BIO:BIO,isFeatured:isFeatured,
+  pruneSeen:pruneSeen,cacheRotate:cacheRotate};
+})();
