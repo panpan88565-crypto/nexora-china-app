@@ -552,3 +552,30 @@
   }else go();
  },true);
 })();
+
+// 2026-12-16 内容重复修复(资源4.18.15):同一条反复刷——未看池只剩一条/同源多id
+(function(){
+ if(window.__NX_MAINT_REPEAT)return;window.__NX_MAINT_REPEAT=1;
+ var last=0,tries=0;
+ function key(slide){var v=slide.querySelector("video");var u=(v&&(v.currentSrc||v.src||v.dataset.nxSrc))||"";
+  var m=String(u).match(/internal-\d+/);if(m)return m[0];
+  var cap=slide.querySelector(".nx-caption");return slide.dataset.vslide||(cap?cap.textContent.trim():"");}
+ function scan(){try{
+  var feed=document.getElementById("videoFeed");if(!feed)return;
+  var slides=[].slice.call(feed.querySelectorAll(".videoslide"));if(!slides.length)return;
+  var seen={},uniq=0;
+  slides.forEach(function(s,i){var k=key(s);if(!k)return;
+   if(seen[k]&&i>0){s.remove();}else{seen[k]=1;uniq++;}});
+  /* 只剩1-2条:清已看开新轮并重拉,补足轮播,不让同一条循环 */
+  if(uniq<=2&&Date.now()-last>20000&&tries<8){last=Date.now();tries++;
+   try{var fb=JSON.parse(localStorage.getItem("nexcn.flowBatch")||"null");
+    if(fb){fb.seen=[];localStorage.setItem("nexcn.flowBatch",JSON.stringify(fb));}
+    var st=JSON.parse(localStorage.getItem("nexcn.a1round")||"null");
+    if(st){st.seen=[];localStorage.setItem("nexcn.a1round",JSON.stringify(st));}}catch(e){}
+   var done=function(){try{if(window.NEXORA_APP&&NEXORA_APP.loadVideoFeed)NEXORA_APP.loadVideoFeed();}catch(e){}};
+   try{var pr=window.NX_REMOTE_ROTATION&&NX_REMOTE_ROTATION.refresh&&NX_REMOTE_ROTATION.refresh();
+    if(pr&&pr.then)pr.then(done,done);else done();}catch(e){done();}
+  }else if(uniq>2)tries=0;
+ }catch(e){}}
+ scan();setInterval(scan,900);
+})();
