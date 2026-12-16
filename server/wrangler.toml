@@ -1,18 +1,14 @@
-# Founder Access deploy
 name = "nexora-api"
 main = "worker.js"
-compatibility_date = "2026-12-14"
-workers_dev = true
+compatibility_date = "2026-12-01"
+
+[ai]
+binding = "AI"
 
 [[d1_databases]]
 binding = "DB"
 database_name = "nexora-db"
-database_id = "26bb2798-b31c-40ec-b666-579133c9d460"
-
-
-
-
-
-
-
-
+# database_id: reuse the existing nexora-db id already configured in
+# Cloudflare Workers Builds (server/wrangler.toml in GitHub repo).
+# Do NOT create a new D1 database.
+database_id = "REUSE_EXISTING_NEXORA_DB_ID"

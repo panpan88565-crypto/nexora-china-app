@@ -12,7 +12,71 @@ async function hashPw(pw, salt) {
 }
 const json = (o, status = 200) => new Response(JSON.stringify(o), {
   status, headers: { "content-type": "application/json", "access-control-allow-origin": "*",
-    "access-control-allow-headers": "content-type,authorization,x-nexora-edition,x-founder-emergency,x-selfie-signature", "access-control-allow-methods": "GET,POST,OPTIONS" } });
+    "access-control-allow-headers": "content-type,authorization,x-nexora-edition,x-founder-emergency,x-selfie-signature", "access-control-allow-methods": "GET,POST,OPTIONS", "x-content-type-options": "nosniff", "x-frame-options": "DENY", "referrer-policy": "no-referrer", "cache-control": "no-store" } });
+
+/* ===== Nexora Firewall (own WAF + rate limit) =====
+   In-isolate sliding windows + strike auto-ban. No DB hit on the hot path.
+   Kill switch: env FW_DISABLED=1. Allowlist: env FW_ALLOW_IPS="ip1,ip2".
+   Limits are generous for real app use, strict on auth/AI abuse surfaces. */
+const FW={hits:new Map(),strikes:new Map(),bans:new Map(),lastSweep:0};
+const fwIp=req=>req.headers.get("cf-connecting-ip")||
+  (req.headers.get("x-forwarded-for")||"").split(",")[0].trim()||"unknown";
+function fwSweep(now){ if(now-FW.lastSweep<60000)return; FW.lastSweep=now;
+  for(const[k,v]of FW.hits) if(now-v[v.length-1]>600000)FW.hits.delete(k);
+  for(const[k,v]of FW.bans) if(v<now)FW.bans.delete(k);
+  for(const[k,v]of FW.strikes) if(now-v[v.length-1]>600000)FW.strikes.delete(k); }
+function fwHit(key,limit,windowMs,now){
+  let a=FW.hits.get(key); if(!a){a=[];FW.hits.set(key,a);}
+  while(a.length&&now-a[0]>=windowMs)a.shift();
+  a.push(now);
+  return a.length<=limit?0:Math.ceil((windowMs-(now-a[0]))/1000);
+}
+const FW_WAF=[
+  /\.\.[\/\\]/,/%00|\x00/,/<\s*script/i,/javascript\s*:/i,
+  /\bunion\s+(all\s+)?select\b/i,/\b(drop|truncate)\s+table\b/i,
+  /'\s*or\s+'?\d+'?\s*=\s*'?\d+/i,/\bxp_cmdshell\b/i,/\/etc\/passwd/i,
+  /(^|\/)\.(env|git|svn|aws|ssh)(\/|\?|$)/i,/\/(wp-admin|wp-login|phpmyadmin|adminer)/i,
+  /\.php(\?|$)/i,/\(\)\s*\{.*\};/];
+function fwCheck(req,env,url,p){
+  if(env&&env.FW_DISABLED==="1")return null;
+  const now=Date.now(); fwSweep(now);
+  const ip=fwIp(req);
+  if(env&&env.FW_ALLOW_IPS&&env.FW_ALLOW_IPS.split(",").map(x=>x.trim()).includes(ip))return null;
+  const deny=(status,code,retry)=>({status,code,retry});
+  if(!["GET","POST","OPTIONS","HEAD"].includes(req.method))return deny(405,"FW_METHOD");
+  if(req.url.length>4096)return deny(414,"FW_URL_TOO_LONG");
+  const cl=Number(req.headers.get("content-length")||0);
+  if(cl>8*1024*1024)return deny(413,"FW_BODY_TOO_LARGE");
+  let probe=p; try{probe=decodeURIComponent((p+"?"+url.searchParams.toString()).replace(/\+/g," "));}catch(e){}
+  for(const re of FW_WAF) if(re.test(probe))return deny(403,"FW_WAF_BLOCK");
+  const banUntil=FW.bans.get(ip)||0;
+  if(banUntil>now)return deny(403,"FW_BANNED",Math.ceil((banUntil-now)/1000));
+  if(p==="/api/health")return null;
+  const rules=[[600,60000,"all"]];
+  if(req.method==="POST")rules.push([180,60000,"write"]);
+  if(/^\/(api)\/(login|register|auth\/refresh|account\/login-sync|founder\/)/.test(p))
+    rules.push([30,600000,"auth"]);
+  if(p==="/api/asr")rules.push([30,60000,"asr"]);
+  if(p==="/api/translate")rules.push([120,60000,"translate"]);
+  if(p.startsWith("/api/admin/"))rules.push([120,60000,"admin"]);
+  for(const[limit,win,name]of rules){
+    const retry=fwHit(ip+"|"+name,limit,win,now);
+    if(retry){
+      let st=FW.strikes.get(ip); if(!st){st=[];FW.strikes.set(ip,st);}
+      while(st.length&&now-st[0]>=600000)st.shift();
+      st.push(now);
+      if(st.length>=5){FW.bans.set(ip,now+30*60000);return deny(403,"FW_BANNED",1800);}
+      return deny(429,"FW_RATE_LIMITED",retry);
+    }
+  }
+  return null;
+}
+const fwResponse=d=>new Response(JSON.stringify({ok:false,error:d.code,
+  message:d.status===429?"请求太频繁，请稍后再试":"请求已被奈索拉防火墙拦截"}),
+  {status:d.status,headers:{"content-type":"application/json",
+   "access-control-allow-origin":"*","x-nexora-firewall":d.code,
+   ...(d.retry?{"retry-after":String(d.retry)}:{})}});
+
 const pub = u => u && ({ id: u.id, email: u.email, name: u.name, username: u.username,
   publicId: u.public_id, avatar: u.avatar, bio: u.bio, role: u.role, banned: !!u.banned,
   inviteCode: u.invite_code || u.username, invitedCount: u.invited_count || 0, points: u.points || 0 });
@@ -869,7 +933,36 @@ async function feedBatchPayload(env,batch,cfg){
 export default {
   async fetch(req, env) {
     const url = new URL(req.url), p = url.pathname;
+    const fwDeny = fwCheck(req, env, url, p);
+    if (fwDeny) return fwResponse(fwDeny);
     if (req.method === "OPTIONS") return json({});
+    /* Server ASR fallback: device SpeechRecognizer is unavailable on some
+       vivo models even with mic permission. Client records audio and uploads
+       raw bytes here; Workers AI Whisper transcribes. No audio is stored. */
+    if (p === "/api/asr" && req.method === "POST") {
+      if (!env.AI) return json({ ok: false, error: "asr_not_configured" }, 503);
+      const buf = await req.arrayBuffer();
+      if (!buf.byteLength) return json({ ok: false, error: "empty_audio" }, 400);
+      if (buf.byteLength > 3 * 1024 * 1024) return json({ ok: false, error: "audio_too_large" }, 413);
+      try {
+        const out = await env.AI.run("@cf/openai/whisper", { audio: [...new Uint8Array(buf)] });
+        const text = String((out && out.text) || "").trim();
+        return json({ ok: !!text, text });
+      } catch (e) {
+        return json({ ok: false, error: "asr_failed" }, 502);
+      }
+    }
+    if (p === "/api/translate" && req.method === "POST") {
+      if (!env.AI) return json({ ok: false, error: "translate_not_configured" }, 503);
+      const b = await req.json().catch(() => ({}));
+      const text = String(b.text || "").slice(0, 2000), target = String(b.target || "en").slice(0, 8);
+      if (!text) return json({ ok: false, error: "empty_text" }, 400);
+      try {
+        const out = await env.AI.run("@cf/meta/m2m100-1.2b", { text, source_lang: String(b.source || "en").slice(0,8), target_lang: target });
+        const t = String((out && (out.translated_text || out.text)) || "").trim();
+        return json({ ok: !!t, text: t, target });
+      } catch (e) { return json({ ok: false, error: "translate_failed" }, 502); }
+    }
     const body = req.method === "POST" ? await req.json().catch(() => ({})) : {};
     const bearerToken=()=>(req.headers.get("authorization")||"").replace(new RegExp("^Bearer"+String.fromCharCode(92)+"s+","i"),"");
     const auth = async () => {
