@@ -3,16 +3,16 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "ef92dca584add15673b9afcf309302d4c1f77aff760a5c5b76d528bc227edd82",
+      "hash": "2886e86c814f188ca9a54cefb213a66589b963174fe7e42a13d4ad5bc2ef54d2",
       "path": "maint-20261216.js",
-      "size": 88610,
+      "size": 91122,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     }
   ],
-  "generatedAt": "2026-12-16T03:39:18.894463Z",
+  "generatedAt": "2026-12-16T03:50:59.408228Z",
   "minShellVersion": 36,
-  "notes": "静默维护：相机预览卡顿修复（后台视频暂停独占解码、预览30fps上限、原始音频、帧率低自动降档）。维护已更新，请重启应用生效。",
-  "resourceVersion": "4.18.26",
+  "notes": "静默维护：冬至横幅关闭叉对齐、长按菜单识别图片下新增省流模式开关（点按循环自动/开/关）。维护已更新，请重启应用生效。",
+  "resourceVersion": "4.18.27",
   "shellVersion": 68,
   "targetVersion": "4.18.2",
   "updatePolicy": {

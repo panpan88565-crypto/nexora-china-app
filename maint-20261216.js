@@ -1295,3 +1295,42 @@
  },500);
  window.NX_CAMPERF={enforce:enforce,norm:norm,tier:function(){return tier;}};
 })();
+
+/* 4.18.27 holiday pill close-button alignment + data-saver row in long-press menu */
+(function(){if(window.__NX_MAINT_PILLFIX__)return;window.__NX_MAINT_PILLFIX__=1;
+ var css=".nx-holiday-pill{align-items:center!important;flex-wrap:nowrap!important}"+
+ ".nx-holiday-pill>span{white-space:nowrap!important;flex:none!important}"+
+ ".nx-holiday-pill small{min-width:0!important;flex:1 1 auto!important}"+
+ ".nx-holiday-pill button{box-sizing:border-box!important;width:22px!important;height:22px!important;min-width:22px!important;padding:0!important;margin:0!important;display:inline-flex!important;align-items:center!important;justify-content:center!important;align-self:center!important;font-size:15px!important;line-height:1!important;text-align:center!important;flex:none!important}";
+ var st=document.createElement("style");st.id="nx-pillfix-css";st.textContent=css;
+ (document.head||document.documentElement).appendChild(st);
+ function modeLabel(){try{var m=window.NX_LOWDATA&&NX_LOWDATA.mode();
+  return m==="on"?"开":m==="off"?"关":"自动";}catch(e){return"自动";}}
+ function isOn(){try{return !!(window.NX_LOWDATA&&NX_LOWDATA.effective());}catch(e){return false;}}
+ function paint(row){var sw=row.querySelector(".nx-vmenu-switch");
+  if(sw)sw.className="nx-vmenu-switch"+(isOn()?" on":"");
+  var sub=row.querySelector("[data-ld-menusub]");
+  if(sub)sub.textContent=modeLabel()+" ›";}
+ function inject(){var menu=document.getElementById("nxVideoMenu");
+  if(!menu||menu.hidden)return;
+  var rec=menu.querySelector("[data-vmenu='recognize']");if(!rec)return;
+  var row=menu.querySelector("[data-nx-lowdata-row]");
+  if(!row){row=document.createElement("button");row.type="button";
+   row.className="nx-vmenu-row";row.setAttribute("data-nx-lowdata-row","1");
+   row.innerHTML="<span class='nx-vmenu-icon'>📶</span>"+
+    "<span class='nx-vmenu-label'>省流模式</span>"+
+    "<span class='nx-vmenu-sub' data-ld-menusub></span>"+
+    "<span class='nx-vmenu-switch'></span>";
+   rec.parentNode.insertBefore(row,rec.nextSibling);
+   row.onclick=function(ev){ev.preventDefault();ev.stopPropagation();
+    if(!window.NX_LOWDATA)return;
+    var cur=NX_LOWDATA.mode();
+    NX_LOWDATA.set(cur==="auto"?"on":cur==="on"?"off":"auto");
+    paint(row);};}
+  paint(row);}
+ inject();
+ new MutationObserver(function(){inject();}).observe(document.documentElement,
+  {childList:true,subtree:true,attributes:true,attributeFilter:["hidden"]});
+ setInterval(inject,1500);
+ window.NX_PILLFIX={inject:inject};
+})();
