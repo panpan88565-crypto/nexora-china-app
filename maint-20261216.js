@@ -692,7 +692,7 @@
  };
 })();
 
-/* __NX_MAINT_ASR__ 服务器语音识别兜底(4.18.17):
+/* __NX_MAINT_ASR__ 服务器语音识别兜底(4.18.17,4.18.30超时重试):
    系统SpeechRecognizer在部分vivo授权后仍不可用(没听清死路)。
    改为录音上传服务器Whisper识别:点麦克风开始录,再点停止并识别上屏。 */
 (function(){
@@ -719,12 +719,22 @@
  function cleanup(){if(stream){stream.getTracks().forEach(function(t){t.stop();});stream=null;}rec=null;recording=false;}
  async function upload(blob){
   busy=true;setStatus("正在识别…");
-  try{
-   var r=await fetch(ASR,{method:"POST",headers:{"Content-Type":blob.type||"audio/webm"},body:blob});
-   var j=await r.json().catch(function(){return{};});
-   if(j&&j.text){insertText(j.text);setStatus("识别完成，可继续点麦克风");}
-   else setStatus("没听清，请靠近麦克风再点一次");
-  }catch(e){setStatus("识别失败，请检查网络再点一次");}
+  var done=false;
+  for(var attempt=0;attempt<2&&!done;attempt++){
+   try{
+    var ctl=(window.AbortController)?new AbortController():null;
+    var timer=ctl?setTimeout(function(){try{ctl.abort();}catch(e){}},25000):null;
+    var r=await fetch(ASR,{method:"POST",headers:{"Content-Type":blob.type||"audio/webm"},body:blob,signal:ctl?ctl.signal:undefined});
+    if(timer)clearTimeout(timer);
+    var j=await r.json().catch(function(){return{};});
+    if(j&&j.text){insertText(j.text);setStatus("识别完成，可继续点麦克风");done=true;}
+    else if(r.status>=500&&attempt===0){setStatus("服务器忙，正在重试…");}
+    else{setStatus("没听清，请靠近麦克风再点一次");done=true;}
+   }catch(e){
+    if(attempt===0)setStatus("网络慢，正在重试识别…");
+    else setStatus("识别失败，请检查网络再点一次");
+   }
+  }
   busy=false;
  }
  async function start(){
@@ -1594,4 +1604,9 @@
     "Content-Type":"application/json","x-nx-hand-race":"1"}});});
  };
  W.NX_HANDRACE={server:SERVER,google:GOOGLE};
+})();
+
+/* __NX_MAINT_ASR_WARM__ 4.18.30 语音服务器预连接:键盘打开前先热连接,点麦克风少等 */
+(function(){if(window.__NX_MAINT_ASR_WARM__)return;window.__NX_MAINT_ASR_WARM__=1;
+ try{var l=document.createElement("link");l.rel="preconnect";l.href="https://nexora-api.panpan88565.workers.dev";document.head.appendChild(l);}catch(e){}
 })();

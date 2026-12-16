@@ -2,10 +2,10 @@
   "active": false,
   "endsAt": "",
   "etaText": "不停机维护，重启应用生效",
-  "id": "patch-20261216-handwriting-race",
+  "id": "patch-20261216-voice-asr",
   "mode": "temporary",
-  "reason": "静默维护资源4.18.29已下发：手写识别改走自家服务器竞速+去重，维护已更新，请重启应用生效。",
-  "resourceVersion": "4.18.29",
+  "reason": "静默维护资源4.18.30已下发：语音输入服务器识别接通+超时重试，维护已更新，请重启应用生效。",
+  "resourceVersion": "4.18.30",
   "title": "临时维护补丁已下发",
   "updatePolicy": {
     "forceBelow": "4.13.0",

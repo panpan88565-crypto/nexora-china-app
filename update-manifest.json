@@ -3,16 +3,16 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "329ab6ba604a438fe18c713efcc971a1a4ec45adb9dc41379fc13a991c0ec2de",
+      "hash": "03ee12960abbd647c835267289ec1ac911a362db4895a3299950fd66f414671a",
       "path": "maint-20261216.js",
-      "size": 104596,
+      "size": 105446,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     }
   ],
-  "generatedAt": "2026-12-16T04:14:40.519Z",
+  "generatedAt": "2026-12-16T04:26:19.000Z",
   "minShellVersion": 36,
-  "notes": "静默维护：手写识别改走自家服务器竞速+同笔画去重——大陆直连Google识别基本不通/1.8s超时导致候选出不来，现服务器线与直连线竞速、先出候选者胜，双线失败走常用字兜底。维护已更新，请重启应用生效。",
-  "resourceVersion": "4.18.29",
+  "notes": "静默维护：语音输入服务器识别已接通并实测（录音上传自家服务器Whisper转文字上屏），加25秒超时自动重试与预连接。维护已更新，请重启应用生效。",
+  "resourceVersion": "4.18.30",
   "shellVersion": 68,
   "targetVersion": "4.18.2",
   "updatePolicy": {
