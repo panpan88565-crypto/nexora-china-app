@@ -841,3 +841,41 @@
   clearTimeout(timer);timer=setTimeout(recognize,50);
  },true);
 })();
+
+/* 4.18.20 mainland video loading: mirror race + stall switch + next preload */
+(function(){if(window.__NX_MAINT_FASTVID__)return;window.__NX_MAINT_FASTVID__=1;
+ var MIRR=["https://gh-proxy.org/","https://ghfast.top/","https://gh-proxy.com/",""];
+ function gh(u){var m=String(u||"").match(/github\.com\/panpan88565-crypto\/nexora-china-app\/releases\/download\/(.+)$/);return m?"https://github.com/panpan88565-crypto/nexora-china-app/releases/download/"+m[1]:"";}
+ function urls(u){var g=gh(u);if(!g)return[u];var tail=g.split("/releases/download/")[1];
+  return MIRR.map(function(m){return m+g;}).concat(["https://nexora-api.panpan88565.workers.dev/media/"+tail]);}
+ function race(u){var list=urls(u);if(list.length<2||!window.fetch)return Promise.resolve(u);
+  return new Promise(function(resolve){var done=false,left=list.length;
+   list.forEach(function(x){var c=("AbortController" in window)?new AbortController():null;
+    var to=setTimeout(function(){if(c)try{c.abort();}catch(e){}},3500);
+    fetch(x,{headers:{Range:"bytes=0-65535"},signal:c?c.signal:undefined}).then(function(r){
+     clearTimeout(to);if(c)try{c.abort();}catch(e){}
+     if(!done&&(r.ok||r.status===206)){done=true;try{localStorage.setItem("nexcn.fastMirror",x.slice(0,x.indexOf("github.com")>0?x.indexOf("github.com"):x.length));}catch(e){}resolve(x);}
+     else if(--left===0&&!done)resolve(list[0]);
+    }).catch(function(){clearTimeout(to);if(--left===0&&!done)resolve(list[0]);});});});}
+ var warmed={};
+ function warm(v){var u=v&&(v.currentSrc||v.src);if(!u||warmed[u])return;warmed[u]=1;
+  race(u).then(function(fast){if(fast&&fast!==u&&v.isConnected&&v.readyState<3){
+   var t=v.currentTime||0,was=!v.paused;v.src=fast;v.preload="auto";
+   v.addEventListener("loadedmetadata",function h(){v.removeEventListener("loadedmetadata",h);
+    try{if(t>0.5)v.currentTime=t;}catch(e){}if(was)v.play().catch(function(){});});v.load();}
+   /* prefetch first 512KB of next videos into HTTP cache */
+   document.querySelectorAll("video").forEach(function(nv,i){if(i>3)return;
+    var nu=nv.currentSrc||nv.src;if(!nu||nu===u||warmed["p"+nu])return;warmed["p"+nu]=1;
+    race(nu).then(function(f){fetch(f,{headers:{Range:"bytes=0-524287"}}).then(function(r){return r.arrayBuffer();}).catch(function(){});});});
+  });}
+ function scan(){document.querySelectorAll("video").forEach(function(v){
+  if(v.__nxFast)return;v.__nxFast=1;v.preload="auto";
+  v.addEventListener("play",function(){warm(v);});
+  var stall=null;
+  ["waiting","stalled"].forEach(function(ev){v.addEventListener(ev,function(){
+   clearTimeout(stall);stall=setTimeout(function(){if(v.readyState<3)warm(v);},2500);});});
+  v.addEventListener("playing",function(){clearTimeout(stall);});
+ });}
+ scan();setInterval(scan,1500);
+ try{MIRR.forEach(function(m){if(!m)return;var l=document.createElement("link");l.rel="preconnect";l.href=m;document.head.appendChild(l);});}catch(e){}
+})();
