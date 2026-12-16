@@ -3,13 +3,13 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "3237bf5b05abbdcbb20e220b78862a3de8b7fcc9d7d696f6dd63853b55653197",
+      "hash": "7eb02bc9bfaba4b83a50e68360b995bda68186a9b34492b553d8e2b2cf6c27d6",
       "path": "maint-20261216.js",
-      "size": 286847,
+      "size": 290580,
       "url": "https://gh-proxy.org/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     },
     {
-      "hash": "1134151460be31ddac7e6e9d6cded320b97b5d2c41f1c6fb6e184686307a7d73",
+      "hash": "c19a5bbf8a96bd200a23184003045ef0d1f2fb26b2fe629caca7f6c220e2393b",
       "path": "maintenance.json",
       "size": 445,
       "url": "https://gh-proxy.org/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maintenance.json"
@@ -17,8 +17,8 @@
   ],
   "generatedAt": "2026-12-16T16:52:00Z",
   "minShellVersion": 36,
-  "notes": "数据保护功能维护：视频导入新库，明早8点恢复，登录不受影响。含评论区点击账号进主页修复。",
-  "resourceVersion": "4.18.62",
+  "notes": "数据保护功能维护：防火墙级拦截，维护期间无法刷视频，登录不受影响，明早8点恢复。含评论区点击账号进主页修复。",
+  "resourceVersion": "4.18.63",
   "shellVersion": 68,
   "targetVersion": "4.18.2",
   "updatePolicy": {
