@@ -764,3 +764,80 @@
  "body.nx-safekb-open .nx-dm-emojirow,body.nx-safekb-open .nx-dm-stickers{position:fixed!important;left:0!important;right:0!important;bottom:calc(var(--nx-kb-h) + 58px)!important;z-index:19989!important}"+
  "body.nx-safekb-open #chatBox{height:calc(100dvh - 208px - var(--nx-kb-h))!important;padding-bottom:64px!important;box-sizing:border-box!important}";
  document.head.appendChild(s);})();
+
+/* 4.18.19 assistant/service input white text + cannot type; handwriting speed like DM */
+(function(){if(window.__NX_MAINT_SVCINPUT__)return;window.__NX_MAINT_SVCINPUT__=1;
+ var s=document.createElement("style");s.textContent=
+ "#nxServicePage .nx-service-form input,#nxServiceInput{color:#161823!important;background:#f5f5f7!important;caret-color:#fe2c55!important;opacity:1!important;-webkit-text-fill-color:#161823!important;pointer-events:auto!important}"+
+ "#nxServicePage .nx-service-form input::placeholder{color:#8a8b93!important;opacity:1!important;-webkit-text-fill-color:#8a8b93!important}"+
+ "body.nx-safekb-open #nxServicePage .nx-service-form{position:fixed!important;left:0!important;right:0!important;bottom:var(--nx-kb-h)!important;z-index:19990!important;margin:0!important}"+
+ "body.nx-safekb-open #nxServicePage .nx-service-quick{padding-bottom:76px!important}"+
+ ".nx-kb-hand-canvas{touch-action:none!important}";
+ document.head.appendChild(s);
+ try{var pc=document.createElement("link");pc.rel="preconnect";pc.href="https://inputtools.google.com";document.head.appendChild(pc);}catch(e){}
+ var lastInput=null;
+ document.addEventListener("pointerdown",function(e){
+  var inp=e.target&&e.target.closest?e.target.closest("input,textarea"):null;
+  if(inp)lastInput=inp;
+  var svc=e.target&&e.target.closest?e.target.closest("#nxServiceInput"):null;
+  if(svc){svc.disabled=false;lastInput=svc;
+   setTimeout(function(){try{svc.focus();}catch(err){}
+    if(window.NX_SAFEKB&&NX_SAFEKB.show)NX_SAFEKB.show(svc);},0);}
+ },true);
+ /* fast handwriting: track strokes, downsample, abort stale, cache, render ASAP */
+ var strokes=[],cur=null,abort=null,cache={},seq=0,timer=null;
+ function pos(canvas,e){var r=canvas.getBoundingClientRect();
+  return{x:(e.clientX-r.left)*(canvas.width/r.width),y:(e.clientY-r.top)*(canvas.height/r.height),t:Date.now()};}
+ function insertText(text){
+  var inp=lastInput||document.querySelector("#nxServiceInput,input,textarea");if(!inp)return;
+  var a=(typeof inp.selectionStart==="number")?inp.selectionStart:inp.value.length;
+  var b=(typeof inp.selectionEnd==="number")?inp.selectionEnd:inp.value.length;
+  inp.value=inp.value.slice(0,a)+text+inp.value.slice(b);
+  try{inp.setSelectionRange(a+text.length,a+text.length);}catch(e){}
+  inp.dispatchEvent(new Event("input",{bubbles:true}));
+ }
+ function renderCands(cands){
+  var strip=document.querySelector(".nx-kb-hand-cand");if(!strip||!cands.length)return;
+  strip.innerHTML=cands.slice(0,8).map(function(c,i){
+   return "<button type='button' class='nx-kb-cand-btn"+(i===0?" first":"")+"' data-nx-fast-hand='"+String(c).replace(/'/g,"&#39;")+"'>"+c+"</button>";}).join("");
+ }
+ document.addEventListener("pointerdown",function(e){
+  var b=e.target&&e.target.closest?e.target.closest("[data-nx-fast-hand]"):null;
+  if(b){e.preventDefault();e.stopPropagation();insertText(b.dataset.nxFastHand);strokes=[];cur=null;
+   var clr=document.querySelector("[data-kb='hand:clear']");if(clr)clr.dispatchEvent(new PointerEvent("pointerdown",{bubbles:true}));return;}
+  var canvas=e.target&&e.target.closest?e.target.closest(".nx-kb-hand-canvas"):null;
+  if(canvas){cur=[pos(canvas,e)];strokes.push(cur);}
+ },true);
+ document.addEventListener("pointermove",function(e){
+  var canvas=e.target&&e.target.closest?e.target.closest(".nx-kb-hand-canvas"):null;
+  if(!canvas||!cur)return;
+  var evs=e.getCoalescedEvents?e.getCoalescedEvents():[e];
+  evs.forEach(function(ev){var pt=pos(canvas,ev),last=cur[cur.length-1];
+   if(!last||Math.abs(pt.x-last.x)+Math.abs(pt.y-last.y)>=2)cur.push(pt);});
+ },true);
+ function recognize(){
+  if(!strokes.length)return;
+  var ink=strokes.map(function(st){
+   var pts=st.filter(function(p,i){return i===0||i===st.length-1||Math.abs(p.x-st[i-1].x)+Math.abs(p.y-st[i-1].y)>=3;});
+   return[pts.map(function(p){return Math.round(p.x);}),pts.map(function(p){return Math.round(p.y);}),pts.map(function(p){return p.t;})];});
+  var sig=JSON.stringify(ink);
+  if(cache[sig]){renderCands(cache[sig]);return;}
+  if(abort){try{abort.abort();}catch(e){}}
+  abort=("AbortController" in window)?new AbortController():null;
+  var my=++seq;
+  var to=setTimeout(function(){if(abort)try{abort.abort();}catch(e){}},1800);
+  fetch("https://inputtools.google.com/request?ime=handwriting&app=mobilesearch&dbg=1&cs=1&oe=UTF-8",{
+   signal:abort?abort.signal:undefined,method:"POST",headers:{"Content-Type":"application/json"},
+   body:JSON.stringify({options:"enable_pre_space",requests:[{writing_guide:{writing_area_width:360,writing_area_height:168},ink:ink,language:"zh_CN"}]})
+  }).then(function(r){return r.json();}).then(function(data){
+   clearTimeout(to);if(my!==seq)return;
+   var cands=data&&data[1]&&data[1][0]&&data[1][0][1];
+   if(cands&&cands.length){cache[sig]=cands;renderCands(cands);}
+  }).catch(function(){clearTimeout(to);});
+ }
+ document.addEventListener("pointerup",function(e){
+  var canvas=e.target&&e.target.closest?e.target.closest(".nx-kb-hand-canvas"):null;
+  if(!canvas||!cur)return;cur=null;
+  clearTimeout(timer);timer=setTimeout(recognize,50);
+ },true);
+})();
