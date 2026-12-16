@@ -171,3 +171,28 @@
   }
   fill();setInterval(fill,1200);
 })();
+
+// 2026-12-16 经验页板块跳转修复(资源4.18.7):顶栏纯文字无路由+底栏不关页,全板块可跳
+(function(){
+ if(window.__NX_MAINT_EXPBNAV)return;window.__NX_MAINT_EXPBNAV=1;
+ var BOARDS=[["menu","☰"],["groupbuy","团购"],["live","直播"],["following","关注"],["mall","商城"],["featured","精选"],["experience","经验"],["recommend","推荐"],["local","同城"],["hot","热点"],["search","⌕"]];
+ var st=document.createElement("style");st.textContent=".nx-exp-head button{background:none!important;border:0!important;color:rgba(255,255,255,.78)!important;font:inherit!important;padding:4px 2px!important;flex:none!important}.nx-exp-head button.on{color:#fff!important;font-weight:700!important;border-bottom:3px solid #fff!important}";
+ document.head.appendChild(st);
+ function closeExp(){var p=document.getElementById("nxExperienceNews");if(p)p.hidden=true;document.body.classList.remove("nx-exp-open");}
+ function go(k){
+  if(k==="experience"){var p=document.getElementById("nxExperienceNews");if(p)p.scrollTop=0;return;}
+  closeExp();if(k==="hot")k="search";
+  if(k==="local"){var f=document.querySelector('#tabs [data-tab="feed"]');if(f)f.click();
+   if(window.NEXORA_APP&&window.NEXORA_APP.setChannel)window.NEXORA_APP.setChannel("local");return;}
+  var t=document.querySelector('#nxTopbar [data-nx="'+k+'"]');if(t)t.click();}
+ function upgrade(){
+  document.querySelectorAll("#nxExperienceNews .nx-exp-head").forEach(function(h){
+   if(h.dataset.nxBnav)return;h.dataset.nxBnav="1";
+   h.innerHTML=BOARDS.map(function(x){return "<button type='button' data-exp-nav='"+x[0]+"' class='"+(x[0]==="experience"?"on":"")+"'>"+x[1]+"</button>";}).join("");});}
+ document.addEventListener("click",function(e){
+  var b=e.target.closest&&e.target.closest("#nxExperienceNews [data-exp-nav]");
+  if(b){e.preventDefault();e.stopPropagation();go(b.dataset.expNav);return;}
+  if(e.target.closest&&e.target.closest("#tabs [data-tab],#tabs .nx-publish"))closeExp();
+ },true);
+ upgrade();setInterval(upgrade,600);
+})();
