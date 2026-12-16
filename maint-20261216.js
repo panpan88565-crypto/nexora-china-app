@@ -757,3 +757,10 @@
   start();
  },true);
 })();
+/* 4.18.18 chat input too high: composer sticks directly above safe keyboard */
+(function(){if(window.__NX_MAINT_CHATKB__)return;window.__NX_MAINT_CHATKB__=1;
+ var s=document.createElement("style");s.textContent=
+ "body.nx-safekb-open .nx-dm-form{position:fixed!important;left:0!important;right:0!important;bottom:var(--nx-kb-h)!important;margin:0!important;z-index:19990!important;max-width:100vw!important}"+
+ "body.nx-safekb-open .nx-dm-emojirow,body.nx-safekb-open .nx-dm-stickers{position:fixed!important;left:0!important;right:0!important;bottom:calc(var(--nx-kb-h) + 58px)!important;z-index:19989!important}"+
+ "body.nx-safekb-open #chatBox{height:calc(100dvh - 208px - var(--nx-kb-h))!important;padding-bottom:64px!important;box-sizing:border-box!important}";
+ document.head.appendChild(s);})();
