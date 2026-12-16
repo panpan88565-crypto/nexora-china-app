@@ -3,16 +3,16 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "6fe13968dbbfe0b28aec6c57507dc3b98bf4d59f1f36afbae0c5c941bc6469a9",
+      "hash": "32a0fb6d41ad7933710d1be543a9ae89c44e48a39633cbdd4fe7d568f6381bcd",
       "path": "maint-20261216.js",
-      "size": 109672,
+      "size": 115476,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     }
   ],
-  "generatedAt": "2026-12-16T04:31:57.000Z",
+  "generatedAt": "2026-12-16T04:34:10.000Z",
   "minShellVersion": 36,
-  "notes": "静默维护：隐藏“已检查新视频，轮播不中断”提示，双击刷新仍静默进行、轮播不中断。维护已更新，请重启应用生效。",
-  "resourceVersion": "4.18.32",
+  "notes": "静默维护：手动刷新才刷新，禁止刷着刷着强制刷新（整点/回前台/批次刷完/滑到底重建全部延后），双击推荐或下拉手动刷下一批，避免强制刷新串音。维护已更新，请重启应用生效。",
+  "resourceVersion": "4.18.33",
   "shellVersion": 68,
   "targetVersion": "4.18.2",
   "updatePolicy": {

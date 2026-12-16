@@ -1677,3 +1677,122 @@
  try{new MutationObserver(hideDom).observe(document.documentElement,
   {childList:true,subtree:true,characterData:true});}catch(e){}
 })();
+
+/* __NX_MAINT_MANUALREFRESH__ 4.18.33 手动刷新才刷新,禁止强制刷新
+   用户2026-12-16:刷着刷着卡顿/莫名强制刷新,更容易音频串到下一条;
+   要用户自己点刷新才刷新。已装包自动刷新源:整点loadFeed、回前台
+   rotation.refresh、批次刷完refresh、batchChanged重建、滑到底整屏
+   重建、starter每分钟重试。修:信息流有真实视频时,非手动的
+   rotation.refresh/NEXORA_APP.refresh/loadFeed/loadVideoFeed一律延后
+   (只记pending,不拉清单不重建);手动=双击首页/推荐、下拉、点频道/
+   首页tab/排序/刷新按钮;空流/starter兜底/只剩<=2条的恢复放行
+   (首装与永不空不受影响);滑到底触发变量封顶30不再自动重建,只提示
+   手动刷下一批;万一仍被内部代码整屏重建,恢复到原来那条并掐其余
+   视频声音,不跳回顶部不串音。源码social.js/remote-rotation.js同步。 */
+(function(){if(window.__NX_MAINT_MANUALREFRESH__)return;window.__NX_MAINT_MANUALREFRESH__=1;
+ var lastManual=0,pendingManualUntil=0;
+ function markManual(){lastManual=Date.now();}
+ function isManual(){return Date.now()-lastManual<4000;}
+ function feedEl(){return document.getElementById("videoFeed");}
+ function slides(){var f=feedEl();return f?[].slice.call(f.querySelectorAll(".videoslide")):[];}
+ function recovery(){ /* 空流/兜底/残缺:放行自动恢复,不算强制刷新 */
+  var ss=slides();
+  if(!ss.length)return true;
+  var real=ss.filter(function(s){return !/^starter-/.test(s.dataset.vslide||"")&&
+   s.querySelector("video");});
+  return real.length<=2;}
+ function allowed(opts){
+  if(opts&&opts.manual)return true;
+  if(isManual())return true;
+  if(Date.now()<pendingManualUntil)return true;
+  return recovery();}
+ document.addEventListener("click",function(e){
+  var t=e.target;if(!t||!t.closest)return;
+  if(t.closest("[data-channel]")||t.closest('#tabs [data-tab="feed"]')||
+     t.closest("#nxTopbar button")||t.closest("[data-sort]")){markManual();return;}
+  var b=t.closest("button");
+  if(b&&/刷新/.test(b.textContent||""))markManual();
+ },true);
+ var pullY=null;
+ document.addEventListener("touchstart",function(e){
+  var f=feedEl();
+  pullY=(window.scrollY<=0&&(!f||f.scrollTop<=0)&&e.touches[0])?
+   e.touches[0].clientY:null;},{passive:true,capture:true});
+ document.addEventListener("touchend",function(e){
+  if(pullY==null)return;
+  var y=e.changedTouches[0]&&e.changedTouches[0].clientY;
+  if(y!=null&&y-pullY>70)markManual(); /* 下拉刷新=手动 */
+  pullY=null;},{passive:true,capture:true});
+ function wrapRotation(){
+  var R=window.NX_REMOTE_ROTATION;
+  if(!R||typeof R.refresh!=="function"||R.refresh.__nxManualOnly)return;
+  var orig=R.refresh;
+  var f=function(fetchFn,opts){
+   if(!allowed(opts)){window.__NX_PENDING_REFRESH=1;
+    return Promise.resolve({added:0,removed:0,fallback:true,
+     deferred:true,manualOnly:true});}
+   if(isManual()||(opts&&opts.manual))
+    pendingManualUntil=Date.now()+30000; /* 清单拉取慢,随后的重建仍算手动 */
+   window.__NX_PENDING_REFRESH=0;
+   return orig.apply(this,arguments);};
+  f.__nxManualOnly=1;R.refresh=f;}
+ function wrapApp(obj){
+  if(!obj)return;
+  ["refresh","loadFeed","loadVideoFeed"].forEach(function(k){
+   if(typeof obj[k]!=="function"||obj[k].__nxManualOnly)return;
+   var orig=obj[k];
+   var f=function(){
+    if(!allowed()){window.__NX_PENDING_REFRESH=1;
+     return Promise.resolve(false);}
+    if(Date.now()<pendingManualUntil)pendingManualUntil=0;
+    return orig.apply(this,arguments);};
+   f.__nxManualOnly=1;obj[k]=f;});}
+ function wrapAll(){wrapRotation();wrapApp(window.NEXORA_APP);
+  wrapApp(window.NX46_HOOKS);}
+ wrapAll();
+ var wn=0;var wiv=setInterval(function(){wrapAll();
+  if(++wn>80)clearInterval(wiv);},250);
+ /* 滑到底自动整屏重建封死:触发条件变量封顶,只提示手动刷 */
+ var hintFor="";
+ function capAndHint(){
+  if((window.__nxFlowUnseen||0)>30)window.__nxFlowUnseen=30;
+  var f=feedEl();if(!f||f._nxManualHint)return;f._nxManualHint=1;
+  var lastHint=0;
+  f.addEventListener("scroll",function(){
+   if(Date.now()-lastHint<8000)return;
+   var ss=slides();if(ss.length<10)return;
+   if(f.scrollTop+f.clientHeight>=f.scrollHeight-40){
+    var key=(ss[0]&&ss[0].dataset.vslide)||"";
+    if(hintFor===key)return;hintFor=key;lastHint=Date.now();
+    if(window.NX_TOAST)NX_TOAST("滑到底了，双击「推荐」刷新下一批");}
+  },{passive:true});}
+ capAndHint();setInterval(capAndHint,500);
+ /* 兜底:内部代码仍整屏重建(整点等)时恢复原位置+掐其余声音 */
+ var curId="",curIdx=0;
+ function track(){
+  var f=feedEl();if(!f)return;
+  var ss=slides();if(!ss.length)return;
+  var mid=f.scrollTop+f.clientHeight/2,best=0,bd=1e18;
+  ss.forEach(function(s,i){var d=Math.abs((s.offsetTop+s.offsetHeight/2)-mid);
+   if(d<bd){bd=d;best=i;}});
+  curIdx=best;curId=ss[best].dataset.vslide||"";}
+ setInterval(track,700);
+ function guardRebuild(){
+  var f=feedEl();if(!f||f._nxManualGuard)return;f._nxManualGuard=1;
+  try{new MutationObserver(function(muts){
+   var big=muts.some(function(m){return m.addedNodes.length>=3||
+    m.removedNodes.length>=3;});
+   if(!big||allowed())return;
+   var ss=slides();if(!ss.length)return;
+   var target=null;
+   ss.forEach(function(s){if(curId&&s.dataset.vslide===curId)target=s;});
+   if(!target&&curIdx>0)target=ss[Math.min(curIdx,ss.length-1)];
+   if(target&&Math.abs(f.scrollTop-target.offsetTop)>4)
+    f.scrollTop=target.offsetTop;
+   ss.forEach(function(s){var v=s.querySelector("video");
+    if(v&&s!==target){try{v.pause();v.muted=true;}catch(e){}}});
+  }).observe(f,{childList:true});}catch(e){}}
+ guardRebuild();setInterval(guardRebuild,1000);
+ window.NX_MANUAL_REFRESH={markManual:markManual,allowed:allowed,
+  isManual:isManual};
+})();
