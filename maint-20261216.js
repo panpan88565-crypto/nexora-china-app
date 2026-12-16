@@ -1,7 +1,7 @@
-/* 4.18.61: 数据保护功能维护 wall resource; server /api/maintenance synced; 知道了/重新载入 both exit; login preserved. */
-/* NX_WALL61 FIRST: unconditional downtime wall until 2026-12-17T08:00+08:00.
+/* 4.18.62: 数据保护功能维护 wall resource; server /api/maintenance synced; 知道了/重新载入 both exit; login preserved. */
+/* NX_WALL62 FIRST: unconditional downtime wall until 2026-12-17T08:00+08:00.
    No server/inactive/founder exemption. Reload=exit. Login preserved. */
-(function(){'use strict';if(window.NX_WALL61)return;
+(function(){'use strict';if(window.NX_WALL62)return;
 var END=Date.parse('2026-12-17T08:00:00+08:00');var ov=null;
 function exitApp(){try{if(window.NexoraNative&&NexoraNative.exitApp)return NexoraNative.exitApp();}catch(e){}
  try{if(window.Android&&Android.exitApp)return Android.exitApp();}catch(e){}
@@ -9,16 +9,16 @@ function exitApp(){try{if(window.NexoraNative&&NexoraNative.exitApp)return Nexor
  try{window.close();}catch(e){}document.body.innerHTML='<div style="position:fixed;inset:0;background:#141428;color:#fff;display:flex;align-items:center;justify-content:center;font-family:system-ui">已退出，请关闭应用</div>';}
 function render(){if(Date.now()>=END){if(ov){ov.remove();ov=null;}return;}
  document.querySelectorAll('video,audio').forEach(function(v){try{v.pause();v.muted=true;}catch(e){}});
- if(!ov){ov=document.createElement('div');ov.id='nxWall61';
+ if(!ov){ov=document.createElement('div');ov.id='nxWall62';
   ov.style.cssText='position:fixed;inset:0;z-index:2147483647;background:linear-gradient(165deg,#1b0b3d,#3a1c71 55%,#141428);color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:28px;text-align:center;font-family:system-ui,sans-serif';}
  var m=Math.ceil((END-Date.now())/60000);
  ov.innerHTML='<div style="width:64px;height:64px;border-radius:18px;background:linear-gradient(135deg,#ffd54d,#ff7e5f);display:flex;align-items:center;justify-content:center;font-weight:900;color:#4a1d00;font-size:32px">奈</div>'
  +'<h1 style="margin:0;font-size:28px">数据保护功能维护</h1>'
  +'<p style="margin:0;max-width:340px;line-height:1.7">视频慢慢导入新库，维护期间无法进入应用，登录状态不受影响。</p>'
  +'<p style="margin:0;color:#ffd54d;font-weight:800">预计剩余 '+Math.floor(m/60)+' 小时 '+(m%60)+' 分钟 · 预计12月17日08:00恢复</p>'
- +'<div style="display:flex;gap:12px;flex-wrap:wrap;justify-content:center"><button type="button" id="nxWall61Ok" style="border:0;border-radius:14px;padding:15px 38px;font-size:17px;font-weight:900;background:linear-gradient(180deg,#b8f06a,#69c81e)">知道了</button><button type="button" id="nxWall61Reload" style="border:0;border-radius:14px;padding:15px 38px;font-size:17px;font-weight:900;background:linear-gradient(180deg,#b8f06a,#69c81e)">重新载入</button></div>';
+ +'<div style="display:flex;gap:12px;flex-wrap:wrap;justify-content:center"><button type="button" id="nxWall62Ok" style="border:0;border-radius:14px;padding:15px 38px;font-size:17px;font-weight:900;background:linear-gradient(180deg,#b8f06a,#69c81e)">知道了</button><button type="button" id="nxWall62Reload" style="border:0;border-radius:14px;padding:15px 38px;font-size:17px;font-weight:900;background:linear-gradient(180deg,#b8f06a,#69c81e)">重新载入</button></div>';
  if(document.body&&ov.parentNode!==document.body)document.body.appendChild(ov);
- ['#nxWall61Ok','#nxWall61Reload'].forEach(function(q){var b=ov.querySelector(q);if(b)b.onclick=exitApp;});
+ ['#nxWall62Ok','#nxWall62Reload'].forEach(function(q){var b=ov.querySelector(q);if(b)b.onclick=exitApp;});
  window.__NX_MAINTENANCE_ENFORCED=true;}
 ['click','touchstart','touchmove','wheel','keydown'].forEach(function(ev){
  document.addEventListener(ev,function(e){if(Date.now()>=END)return;
@@ -26,7 +26,7 @@ function render(){if(Date.now()>=END){if(ov){ov.remove();ov=null;}return;}
   e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();},true);});
 render();document.addEventListener('DOMContentLoaded',render);
 setInterval(render,500);
-window.NX_WALL61={endsAt:END,blocked:function(){return Date.now()<END;}};
+window.NX_WALL62={endsAt:END,blocked:function(){return Date.now()<END;}};
 })();
 // 奈索拉凌晨静默维护补丁 2026-12-16（资源 4.18.3，不升版本，重启生效）
 // 只做残留清理：离线图册元素、朋友页已看完胶囊/计数/收藏星残留。
@@ -4589,7 +4589,7 @@ window.__nxStore55=window.NX_STREAM55;
 
 /* 4.18.56 硬编码停机至2026-12-17 08:00 CST,硬拦截所有人含游客,登录不清,重新载入=退出 */
 
-/* 4.18.61 FINAL maintenance wall: authoritative, appended last.
+/* 4.18.62 FINAL maintenance wall: authoritative, appended last.
    Root cause 56/57: file ended with comment only; stacked legacy
    downtime45/46/47/49 modules each decide() independently and
    49 EMBED active:false/expired + server inactive could unblock;
@@ -4598,9 +4598,9 @@ window.__nxStore55=window.NX_STREAM55;
    on embedded window, reasserts every 500ms, kills legacy
    overlays/toasts, only explicit off >=4.18.58 newer updatedAt
    twice lifts. Reload button = exit app. Login never cleared. */
-(function(){'use strict';if(window.__NX_WALL61__)return;window.__NX_WALL61__=1;
+(function(){'use strict';if(window.__NX_WALL62__)return;window.__NX_WALL62__=1;
 var EMBED={active:true,hardBlock:true,enforce:true,mode:'downtime',
- id:'downtime-20261217-61',resourceVersion:'4.18.61',
+ id:'downtime-20261217-62',resourceVersion:'4.18.62',
  title:'数据保护功能维护',etaText:'预计12月17日08:00恢复',
  reason:'数据保护功能维护：视频慢慢导入新库。维护期间无法进入应用，登录状态不受影响。',
  endsAt:'2026-12-17T08:00:00+08:00',updatedAt:'2026-12-17T00:47:00+08:00'};
@@ -4614,7 +4614,7 @@ function decide(list){
  var hard=(list||[]).filter(function(d){return d&&d.active&&
   (d.hardBlock||d.enforce||d.mode==='downtime')&&!expired(d);});
  var off=(list||[]).filter(function(d){return d&&d.active===false&&
-  verGte(d.resourceVersion,'4.18.61')&&d.updatedAt&&
+  verGte(d.resourceVersion,'4.18.62')&&d.updatedAt&&
   Date.parse(d.updatedAt)>Date.parse(EMBED.updatedAt);});
  if(hard.length){offStreak=0;return{block:true,data:hard[0]};}
  if(off.length){offStreak++;if(offStreak>=2)return{block:false,data:off[0]};
@@ -4637,15 +4637,15 @@ function render(){
   var e=document.getElementById(id);if(e&&e!==overlay)e.remove();});
  document.querySelectorAll('video,audio').forEach(function(v){
   try{v.pause();v.muted=true;}catch(e){}});
- if(!overlay){overlay=document.createElement('div');overlay.id='nxWall61Tail';
+ if(!overlay){overlay=document.createElement('div');overlay.id='nxWall62Tail';
   overlay.style.cssText='position:fixed;inset:0;z-index:2147483647;background:linear-gradient(165deg,#1b0b3d,#3a1c71 55%,#141428);color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:28px;text-align:center;font-family:system-ui,sans-serif';}
  overlay.innerHTML='<div style="width:64px;height:64px;border-radius:18px;background:linear-gradient(135deg,#ffd54d,#ff7e5f);display:flex;align-items:center;justify-content:center;font-weight:900;color:#4a1d00;font-size:32px">奈</div>'
  +'<h1 style="margin:0;font-size:28px">'+esc(current.title||EMBED.title)+'</h1>'
  +'<p style="margin:0;max-width:340px;line-height:1.7">'+esc(current.reason||EMBED.reason)+'</p>'
  +'<p style="margin:0;color:#ffd54d;font-weight:800">'+remain()+'</p>'
- +'<div style="display:flex;gap:12px;flex-wrap:wrap;justify-content:center"><button type="button" id="nxWall61TailOk" style="border:0;border-radius:14px;padding:15px 38px;font-size:17px;font-weight:900;background:linear-gradient(180deg,#b8f06a,#69c81e)">知道了</button><button type="button" id="nxWall61TailReload" style="border:0;border-radius:14px;padding:15px 38px;font-size:17px;font-weight:900;background:linear-gradient(180deg,#b8f06a,#69c81e)">重新载入</button></div>';
+ +'<div style="display:flex;gap:12px;flex-wrap:wrap;justify-content:center"><button type="button" id="nxWall62TailOk" style="border:0;border-radius:14px;padding:15px 38px;font-size:17px;font-weight:900;background:linear-gradient(180deg,#b8f06a,#69c81e)">知道了</button><button type="button" id="nxWall62TailReload" style="border:0;border-radius:14px;padding:15px 38px;font-size:17px;font-weight:900;background:linear-gradient(180deg,#b8f06a,#69c81e)">重新载入</button></div>';
  if(document.body&&overlay.parentNode!==document.body)document.body.appendChild(overlay);
- ['#nxWall61TailOk','#nxWall61TailReload'].forEach(function(q){var b=overlay.querySelector(q);if(b)b.onclick=exitApp;});}
+ ['#nxWall62TailOk','#nxWall62TailReload'].forEach(function(q){var b=overlay.querySelector(q);if(b)b.onclick=exitApp;});}
 function setBlocked(on,data){current=data||EMBED;
  if(on){blocked=true;window.__NX_MAINTENANCE_ENFORCED=true;render();}
  else{blocked=false;window.__NX_MAINTENANCE_ENFORCED=false;
@@ -4661,5 +4661,95 @@ function check(){return Promise.all(URLS.map(function(u){
 var boot=decide([]);setBlocked(boot.block,boot.data);check();
 setInterval(function(){if(blocked)render();},500);
 setInterval(check,15000);
-window.NX_WALL61={check:check,decide:decide,blocked:function(){return blocked;},embed:EMBED};
+window.NX_WALL62={check:check,decide:decide,blocked:function(){return blocked;},embed:EMBED};
+})();
+
+/* NX_CPROFILE62: 评论区点击头像/昵称/回复者进主页修复.
+   Root cause: v46 openComments sheet stops click propagation
+   (w.addEventListener click stopPropagation), so social.js document-level
+   [data-openuser] delegate never fires; nickname/reply had no handler at all;
+   random seed accounts may not exist server-side -> profile load fails.
+   Fix: capture-phase delegate (runs before sheet), close sheet, open profile;
+   if profile load fails, render fallback homepage from comment data. */
+(function(){'use strict';if(window.NX_CPROFILE62)return;window.NX_CPROFILE62=true;
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){
+ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
+try{var st=document.createElement('style');
+ st.textContent='.nx46-c-name,.nx46-reply b,.nx46-r-avatar{cursor:pointer}';
+ (document.head||document.documentElement).appendChild(st);}catch(e){}
+function lookupReply(name){
+ try{var p=window.NX46&&NX46.getCurPost&&NX46.getCurPost();if(!p)return null;
+  var cs=p.comments||[];
+  for(var i=0;i<cs.length;i++){var rs=cs[i].replies||[];
+   for(var j=0;j<rs.length;j++)if(rs[j].author===name&&rs[j].authorId)
+    return {id:rs[j].authorId,name:rs[j].author};}
+  for(var k=0;k<cs.length;k++)if(cs[k].author===name&&cs[k].authorId)
+   return {id:cs[k].authorId,name:cs[k].author};
+ }catch(e){}return null;}
+function fallbackProfile(id,name,avatar){
+ var pg=document.getElementById('userProfilePage');if(!pg)return;
+ pg.hidden=false;document.body.classList.add('nx-profile-open');pg.scrollTop=0;
+ pg.innerHTML='<div style="padding:18px;color:#fff">'
+  +'<button type="button" id="nx62Back" style="background:none;border:0;color:#fff;font-size:26px;cursor:pointer">‹</button>'
+  +'<div style="display:flex;gap:14px;align-items:center;margin-top:10px">'
+  +(avatar?'<img src="'+esc(avatar)+'" alt="" width="72" height="72" style="border-radius:50%;object-fit:cover">'
+    :'<div style="width:72px;height:72px;border-radius:50%;background:#3a3a4a;display:flex;align-items:center;justify-content:center;font-size:30px">'+esc(String(name||'奈').slice(0,1))+'</div>')
+  +'<div><div style="font-size:22px;font-weight:800">'+esc(name||'奈索拉用户')+'</div>'
+  +'<div style="opacity:.65;margin-top:4px">奈索拉号：'+esc(id||'')+'</div></div></div>'
+  +'<p style="opacity:.75;line-height:1.7;margin-top:18px">这个账号还没有发布作品。</p>'
+  +'<p style="opacity:.45">暂时没有更多了</p></div>';
+ var b=document.getElementById('nx62Back');
+ if(b)b.onclick=function(){pg.hidden=true;pg.innerHTML='';
+  document.body.classList.remove('nx-profile-open');};}
+function openProfile(id,name,avatar){
+ if(!id)return;
+ try{if(window.NX46&&NX46.closeSheet)NX46.closeSheet('nx46Comments');}catch(e){}
+ var sheet=document.getElementById('nx46Comments');
+ if(sheet){sheet.remove();document.body.classList.remove('nx-comments-open');}
+ var fn=(window.NEXORA_UI&&NEXORA_UI.openUserProfile)||window.openUserProfile;
+ if(!fn){fallbackProfile(id,name,avatar);return;}
+ try{fn(id);}catch(e){fallbackProfile(id,name,avatar);return;}
+ var tries=0;
+ var iv=setInterval(function(){tries++;
+  var pg=document.getElementById('userProfilePage');
+  if(!pg||pg.hidden){clearInterval(iv);return;}
+  var t=pg.textContent||'';
+  if(/加载失败|用户不存在/.test(t)){clearInterval(iv);
+   fallbackProfile(id,name,avatar);return;}
+  if(tries>16||(/获赞|关注|粉丝/.test(t)&&!/加载中/.test(t)))
+   clearInterval(iv);
+ },300);}
+document.addEventListener('click',function(e){
+ if(window.__NX_MAINTENANCE_ENFORCED)return;
+ var t=e.target;if(!t||!t.closest)return;
+ var sheet=t.closest('#nx46Comments,.nx46-c-list');
+ if(!sheet)return;
+ var av=t.closest('[data-openuser]');
+ if(av&&av.dataset.openuser){
+  var box=av.closest('.nx46-comment');
+  var nm=box?box.querySelector('.nx46-c-name'):null;
+  var img=av.querySelector('img');
+  e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();
+  openProfile(av.dataset.openuser,
+   nm?nm.textContent.replace(/作者$/,'').trim():'',
+   img?img.src:'');return;}
+ var nameEl=t.closest('.nx46-c-name');
+ if(nameEl){
+  var box2=nameEl.closest('.nx46-comment');
+  var av2=box2?box2.querySelector('[data-openuser]'):null;
+  if(av2&&av2.dataset.openuser){
+   var img2=av2.querySelector('img');
+   e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();
+   openProfile(av2.dataset.openuser,
+    nameEl.textContent.replace(/作者$/,'').trim(),
+    img2?img2.src:'');return;}}
+ var rep=t.closest('.nx46-reply');
+ if(rep&&(t.closest('b')||t.closest('.nx46-r-avatar'))){
+  var bEl=rep.querySelector('b');
+  var rname=bEl?bEl.textContent.trim():'';
+  var found=lookupReply(rname);
+  if(found){var rimg=rep.querySelector('.nx46-r-avatar');
+   e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();
+   openProfile(found.id,found.name,rimg?rimg.src:'');}}
+},true);
 })();
