@@ -2778,7 +2778,8 @@
  function ahead(v){try{if(v.buffered.length)
   return v.buffered.end(v.buffered.length-1)-v.currentTime;}catch(e){}return 0;}
  function play(v){v.muted=true;var p=v.play();if(p&&p.catch)p.catch(function(){});}
- function setLine(s,v,k){var t=tail(v.dataset.nxSrc||v.src);if(!t)return false;
+ function setLine(s,v,k){return false;/*4.18.55:stream55独占切线,旧镜像轮换停用*/
+  var t=tail(v.dataset.nxSrc||v.src);if(!t)return false;
   var url=urlFor(k,t);if(v.getAttribute("src")===url)return false;
   var ct=v.currentTime||0;v.dataset.nxLineAt=String(Date.now());
   v.src=url;v.preload="auto";v.load();
@@ -2900,7 +2901,8 @@
   v.muted=true;var p=v.play();if(p&&p.catch)p.catch(function(){});
   return true;}
  var frozenSince=0,lastActive=null,lastSkip=0;
- function tick(){if(document.hidden||!native)return;
+ function tick(){return;/*4.18.55:纯流式不存本地,停下载/本地换源/冻条自动滑走*/
+  if(document.hidden||!native)return;
   var s=active();if(!s)return;var all=slides(),i=all.indexOf(s);
   /* 当前+下2条下载优先 */
   [s,all[i+1],all[i+2]].forEach(function(x){if(x)queue(x);});
@@ -2982,11 +2984,11 @@ window.NX_DOWNTIME44={tick:tick,center:center};
    blocks even if every fetch fails, explicit newer active:false lifts. */
 (function(){'use strict';if(window.__NX_DOWNTIME45__)return;window.__NX_DOWNTIME45__=1;
 var EMBED={active:true,mode:'downtime',hardBlock:true,enforce:true,
- id:'downtime-20261216-44',resourceVersion:'4.18.45',
+ id:'downtime-20261216-56',resourceVersion:'4.18.56',
  title:'停机维护中',
- reason:'停机维护：修复启动紫屏、巨型播放键、黑屏冻帧、信息流错位与大陆加载。维护期间无法进入应用，账号与作品不受影响。',
- etaText:'停机维护约2小时，预计17:52恢复',
- endsAt:'2026-12-16T17:52:00+08:00'};
+ reason:'停机维护：视频库全量导入新存储，修复大陆加载与精选更新。维护期间无法进入应用，登录状态与账号作品不受影响。',
+ etaText:'预计12月17日08:00恢复',
+ endsAt:'2026-12-17T08:00:00+08:00'};
 var GH='https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maintenance.json';
 var URLS=[GH,'https://gh-proxy.org/'+GH,'https://gh-proxy.com/'+GH,
  'https://ghfast.top/'+GH,
@@ -3015,7 +3017,7 @@ function decide(results,now){
  for(var i=0;i<list.length;i++){var d=list[i];
   if(d.active&&isHard(d)&&!expired(d,now))return{block:true,why:'any-hard',data:d};}
  for(var j=0;j<list.length;j++){var o=list[j];
-  if(o.active===false&&verGte(o.resourceVersion,'4.18.45'))
+  if(o.active===false&&verGte(o.resourceVersion,'4.18.56'))
    return{block:false,why:'explicit-off',data:o};}
  if(!expired(EMBED,now))return{block:true,why:'embedded',data:EMBED};
  return{block:false,why:'window-over',data:EMBED};}
@@ -3135,7 +3137,7 @@ var EMBED={active:true,mode:'downtime',hardBlock:true,enforce:true,
  id:'downtime-20261216-44',resourceVersion:'4.18.46',
  title:'停机维护中',
  reason:'停机维护：修复启动紫屏、巨型播放键、黑屏冻帧、信息流错位、停机绕过与大陆加载。维护期间无法进入应用，账号与作品不受影响。',
- etaText:'停机维护约2小时，预计17:52恢复',
+ etaText:'预计12月17日08:00恢复',
  endsAt:'2026-12-16T17:52:00+08:00',
  updatedAt:'2026-12-16T16:04:00+08:00'};
 var GH='https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maintenance.json';
@@ -3345,7 +3347,7 @@ var EMBED={active:true,mode:'downtime',hardBlock:true,enforce:true,
  id:'downtime-20261216-44',resourceVersion:'4.18.47',
  title:'停机维护中',
  reason:'停机维护：修复启动紫屏、巨型播放键、黑屏冻帧、信息流错位、停机绕过与大陆加载。维护期间无法进入应用，账号与作品不受影响。',
- etaText:'停机维护约2小时，预计17:52恢复',
+ etaText:'预计12月17日08:00恢复',
  endsAt:'2026-12-16T17:52:00+08:00',
  updatedAt:'2026-12-16T16:10:00+08:00'};
 var GH='https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maintenance.json';
@@ -3618,10 +3620,11 @@ function patrol(){killSplash();
    v.__nx48src=v.currentSrc||v.src;v.removeAttribute('src');
    try{v.load();}catch(e){}}});
  if(cur){if(!cur.src&&cur.__nx48src)cur.src=cur.__nx48src;
-  var frozen=cur.paused||cur.readyState<3;
+  var _sl=cur.closest&&cur.closest('.videoslide');
+  var frozen=(cur.paused||cur.readyState<3)&&!(_sl&&_sl.dataset.nxUserPaused==='1');
   if(frozen&&!cur.__nxUserPaused){cur.__nx48frozen=(cur.__nx48frozen||0)+1;
-   if(cur.__nx48frozen===3)rotate(cur);
-   if(cur.__nx48frozen>=7&&window.NX_CNROOT43&&NX_CNROOT43.kick)
+   if(cur.__nx48frozen===3&&!cur.dataset.nx53orig)rotate(cur);/*55受管不轮换*/
+   if(cur.__nx48frozen>=7&&!cur.dataset.nx53orig&&window.NX_CNROOT43&&NX_CNROOT43.kick)
     try{NX_CNROOT43.kick(cur);}catch(e){}
    var p=cur.play&&cur.play();if(p&&p.catch)p.catch(function(){});}
   else cur.__nx48frozen=0;}}
@@ -3932,7 +3935,7 @@ function tailOf(u){u=String(u||'');
  return m?m[1]+'/'+m[2]:'';}
 function rewriteVideos(){if(!cnMediaOk||document.hidden)return;
  document.querySelectorAll('video').forEach(function(v){
-  try{if(v.srcObject)return;
+  try{if(v.srcObject||v.dataset.nx53orig)return;/*55受管不改杭州*/
    var src=v.getAttribute('src')||'';
    if(!src||src.indexOf('file:')===0||src.indexOf('blob:')===0||
       src.indexOf(CN)===0)return;
@@ -4038,6 +4041,7 @@ try{
 /* 明确失败才紧急回退原镜像(每元素60秒至多1次),防黑屏 */
 function onMediaError(e){var el=e.target;
  try{if(!el||!el.getAttribute)return;
+  if(el.tagName==='VIDEO'&&el.dataset&&el.dataset.nx53orig)return;/*55单调切线*/
   var src=el.getAttribute('src')||el.src||'';
   if(String(src).indexOf(CN)!==0)return;
   var orig=getOrig(el);if(!orig||orig===src)return;
@@ -4091,7 +4095,7 @@ try{
    正常播放中不打断;熔断恢复后回退过的闲置元素自动切回 */
 function sweep(){if(document.hidden)return;
  try{document.querySelectorAll('video,img,source').forEach(function(el){
-  try{if(el.srcObject)return;
+  try{if(el.srcObject||el.tagName==='VIDEO')return;/*55:video src归stream55,poster不变*/
    var src=el.getAttribute('src')||'';
    var poster=el.getAttribute&&el.getAttribute('poster');
    if(poster&&isMediaUrl(poster)&&poster.indexOf(CN)!==0){
@@ -4138,23 +4142,25 @@ window.NX_CNROUTE51={cnServer:CN,tailOf:tailOf,cnUrl:cnUrl,
 (function(){'use strict';if(window.__NX_CNFAST52__)return;window.__NX_CNFAST52__=1;
 var CN='http://118.178.227.224';
 var GH='https://github.com/panpan88565-crypto/nexora-china-app/releases/download/';
-var MIRROR='https://gh-proxy.org/';
+var MIRROR='https://gh-proxy.org/',MIRROR2='https://gh-proxy.com/';
+var R2='https://pub-10124ffe502d48efbfe5c6a143c7a1c3.r2.dev';
 var lowOk=false,lowChecked=0;
 function tailOf(u){u=String(u||'');
  var m=u.match(/\/(media-v\d+|media-low-v1|covers-v\d+)\/([\w.-]+)(?:[?#].*)?$/);
  return m?m[1]+'/'+m[2]:'';}
-function lowTail(t){var m=/^media-v\d+\/(internal-\d+)\.mp4$/.exec(t||'');
+function lowTail(t){var m=/^(?:media-v\d+|media-low-v\d+)\/(internal-\d+)(?:-low)?\.mp4$/.exec(t||'');
  return m?'media-low-v1/'+m[1]+'-low.mp4':'';}
+function origTail(t){var m=/^media-low-v\d+\/(internal-\d+)-low\.mp4$/.exec(t||'');
+ return m?'media-v1/'+m[1]+'.mp4':t;}
+function idOf(t){var m=String(t||'').match(/internal-(\d+)/);return m?+m[1]:0;}
+/* 4.18.55:全量R2低码率首发->杭州低码率->原镜像原画->备用镜像原画->杭州原画 */
 function candidates(u){
  var t=tailOf(u);if(!t)return[];
  if(t.indexOf('covers-')===0)return[MIRROR+GH+t,CN+'/media/'+t];
- var lt=lowTail(t),out=[];
- if(lt&&lowOk)out.push(MIRROR+GH+lt);
- out.push(MIRROR+GH+t);
- if(lt&&lowOk)out.push(CN+'/media/'+lt);
- out.push(CN+'/media/'+t);
- out.push('https://gh-proxy.com/'+GH+t);
- return out;}
+ var lt=lowTail(t),ot=origTail(t);
+ if(!lt)return[MIRROR+GH+ot,CN+'/media/'+ot,MIRROR2+GH+ot];
+ var out=[R2+'/'+lt,CN+'/media/'+lt,MIRROR+GH+ot,MIRROR2+GH+ot,CN+'/media/'+ot];
+ return out.filter(function(x,i){return out.indexOf(x)===i;});}
 function probeLow(){
  if(Date.now()-lowChecked<600000)return;lowChecked=Date.now();
  try{fetch(R2+'/media-low-v1/internal-200-low.mp4',
@@ -4172,8 +4178,9 @@ try{if(typeof NexoraNative!=='undefined'&&NexoraNative.flowDownload&&
  NexoraNative.flowDownload=wrappedFlow;}}catch(e){}
 var state=(typeof WeakMap!=='undefined')?new WeakMap():null;
 function setSrc(el,url){
- try{el.dataset.nx51bypass='1';el.src=url;el.dataset.nx51bypass='';}
- catch(e){try{el.src=url;}catch(e2){}}}
+ try{el.dataset.nx51bypass='1';el.dataset.nx55bypass='1';el.src=url;
+  el.dataset.nx51bypass='';el.dataset.nx55bypass='';}
+ catch(e){try{el.dataset.nx55bypass='1';el.src=url;el.dataset.nx55bypass='';}catch(e2){}}}
 function applyVideo(el,orig){
  var list=candidates(orig);if(!list.length)return false;
  var st={list:list,idx:0,orig:orig,stallSince:0,switches:0};
@@ -4200,7 +4207,10 @@ try{var C=window.HTMLMediaElement;
  if(C&&C.prototype){var d=Object.getOwnPropertyDescriptor(C.prototype,'src');
   if(d&&d.set&&!d.set.__nx52){var prevSet=d.set,prevGet=d.get;
    var wrapped=function(v){var o=String(v||'');
+    if(this.dataset&&this.dataset.nx55bypass==='1')return prevSet.call(this,v);
     if(tailOf(o)&&o.indexOf('file:')!==0&&this.tagName==='VIDEO'){
+     var _cur=idOf(tailOf(this.dataset.nx53orig||'')),_new=idOf(tailOf(o));
+     if(_cur&&_new&&_cur===_new&&this.getAttribute('src'))return;/*55受管同条旧模块重赋源忽略,防打回首发/重载循环*/
      if(applyVideo(this,o))return;}
     return prevSet.call(this,v);};
    wrapped.__nx52=1;
@@ -4221,7 +4231,7 @@ try{var C=window.HTMLMediaElement;
 }catch(e){}
 document.addEventListener('error',function(e){
  var el=e.target;
- if(el&&el.tagName==='VIDEO'&&state&&state.get(el))nextLine(el,'error');
+ /*4.18.55:video出错由stream55单调切线,此处只管封面图*/
  if(el&&el.tagName==='IMG'){var t=tailOf(el.getAttribute('src')||'');
   if(t&&t.indexOf('covers-')===0&&
    (el.getAttribute('src')||'').indexOf(CN)!==0){
@@ -4247,60 +4257,66 @@ function tick(){if(document.hidden)return;probeLow();
     !(state&&state.get(act))){
   var orig=act.dataset.nx52orig||act.dataset.nx51orig||src;
   if(!act.paused||act.readyState<3)applyVideo(act,orig);}
- var st=state&&state.get(act);if(!st)return;
- var buffered=0;
- try{if(act.buffered.length)
-  buffered=act.buffered.end(act.buffered.length-1)-act.currentTime;}catch(e){}
- var playing=!act.paused&&act.readyState>=3&&buffered>0.2;
- if(playing||act.paused||act.dataset.nxUserPaused==='1'){
-  st.stallSince=0;return;}
- if(!st.stallSince)st.stallSince=Date.now();
- else if(Date.now()-st.stallSince>2500)nextLine(act,'stall2.5s');}
+ /*4.18.55:卡顿/冻结由stream55独占(重载一次->单调切线),此处不抢切*/}
 setInterval(tick,700);tick();
 window.NX_CNFAST52={candidates:candidates,tailOf:tailOf,lowTail:lowTail,
  nextLine:nextLine,lowOk:function(){return lowOk;},tick:tick};
 })();
 
 
-/* 4.18.53 纯流式:停本地导入/整文件下载/本地库存推送。
-   用户2026-12-16「不想再存本地,使劲往本地里面导了」。
-   当前条低码率优先Range流式;只预取下一条封面+首分片256KB
-   (fetch Range,不落盘/不进Cache/不写localStorage);
-   非当前preload=none;卡住单调切线 原镜像->杭州->备用镜像;
-   封面先显,首帧前不黑屏。不删点赞收藏,不清登录。 */
+/* 4.18.55 全量R2低码率首发+播放键冻结恢复(纯流式)。
+   全部条目(1-684及以后)一律R2低码率首发,去掉IDS白名单;
+   卡住>2.5s/出错单调切:杭州低码率->原镜像原画->备用镜像
+   原画->杭州原画,不横跳不打回首发。播放键冻结(paused且
+   readyState<3,或waiting/stalled持续,非用户暂停)先自动
+   重载当前源一次(保留进度+play()),仍冻结再切下一线路。
+   纯流式不存本地(停整文件下载/本地库存,只预取下一条封面
+   +首分片256KB Range不落盘);封面poster优先不变;不清登录,
+   不删点赞收藏。 */
 (function(){
 'use strict';
-if(window.__nxStream53)return;window.__nxStream53=1;
+if(window.__nxStream55)return;window.__nxStream55=1;
 var CN='http://118.178.227.224';
-var MIRROR='https://gh-proxy.org/';
-var MIRROR2='https://gh-proxy.com/';
+var MIRROR='https://gh-proxy.org/',MIRROR2='https://gh-proxy.com/';
 var GH='https://github.com/panpan88565-crypto/nexora-china-app/releases/download/';
-var lowOk=false,lowProbed=false;
+var R2='https://pub-10124ffe502d48efbfe5c6a143c7a1c3.r2.dev';
 function tailOf(u){var m=String(u||'').match(/\/(media-v\d+|covers-v\d+|media-low-v\d+)\/([^?#]+)/);
  return m?m[1]+'/'+m[2]:null;}
+function idOf(t){var m=t&&String(t).match(/internal-(\d+)/);return m?+m[1]:0;}
 function lowTail(t){if(!t||t.indexOf('media-')!==0)return null;
  var f=t.split('/')[1];if(/-low\.mp4$/.test(f))return 'media-low-v1/'+f;
+ if(!/\.mp4$/.test(f))return null;
  return 'media-low-v1/'+f.replace(/\.mp4$/,'-low.mp4');}
-var R2='https://pub-10124ffe502d48efbfe5c6a143c7a1c3.r2.dev';
-var R2IDS={200:1,321:1,442:1,563:1,684:1,622:1,623:1,624:1,625:1,626:1,629:1,633:1,641:1,643:1,651:1,653:1,681:1,682:1,683:1};
-for(var _i=655;_i<=679;_i++)R2IDS[_i]=1;
+function origTail(t){var m=t&&t.match(/^media-low-v\d+\/(internal-\d+)-low\.mp4$/);
+ return m?'media-v1/'+m[1]+'.mp4':t;}
 function candidates(orig){
  var t=tailOf(orig);if(!t)return[orig];
- var lt0=lowTail(t),lt=lowOk?lt0:null,base=lt||t,out=[];
- var _m=t.match(/internal-(\d+)/);
- if(lt0&&_m&&R2IDS[+_m[1]])out.push(R2+'/'+lt0); /* 4.18.54 R2低码率首发 */
- out.push(MIRROR+GH+base);
- out.push(CN+'/media/'+base);
- out.push(MIRROR2+GH+base);
- if(lt)out.push(MIRROR+GH+t);
- return out;}
+ if(t.indexOf('covers-')===0)return[MIRROR+GH+t,CN+'/media/'+t];
+ var lt=lowTail(t),ot=origTail(t);
+ if(!lt)return[MIRROR+GH+ot,CN+'/media/'+ot,MIRROR2+GH+ot];
+ var out=[R2+'/'+lt,CN+'/media/'+lt,MIRROR+GH+ot,
+  MIRROR2+GH+ot,CN+'/media/'+ot];
+ return out.filter(function(u,i){return out.indexOf(u)===i;});}
+/* 冻结/卡顿决策(与cnstore55.js decide同逻辑) */
+function decide(s){
+ if(!s||s.userPaused||s.ended)return 'none';
+ if(s.error)return 'next';
+ var playing=!s.paused&&s.readyState>=3&&!(s.waitingMs>0);
+ if(playing)return 'none';
+ var frozen=(s.paused&&s.readyState<3)||s.waitingMs>2500;
+ var stuck=s.stallMs>2500||s.waitingMs>2500;
+ if(frozen||stuck){
+  if(Math.max(s.stallMs||0,s.waitingMs||0)<=2500)return 'none';
+  return s.reloadUsed?'next':'reload';}
+ if(s.paused&&s.readyState>=3)return 'play';
+ return 'none';}
 /* 1) 彻底停本地导入:原生整文件下载变空操作 */
 try{if(typeof NexoraNative!=='undefined'){
  NexoraNative.flowDownload=function(){return false;};
- NexoraNative.flowDownload.__nx53=1;
+ NexoraNative.flowDownload.__nx55=1;
  if(NexoraNative.flowPrefetch)NexoraNative.flowPrefetch=function(){return false;};
 }}catch(e){}
-/* 2) 本地库存键不写(登录/点赞/收藏键放行) */
+/* 2) 本地库存键不写(登录/点赞/收藏键放行,不清登录) */
 try{var ls=window.localStorage,origSet=ls.setItem.bind(ls);
  var BAN=/flow|localVideo|inventory|offline|batchCache|mediaCache/i;
  var KEEP=/token|login|me$|like|collect|fav|follow|session|refresh/i;
@@ -4311,55 +4327,78 @@ try{var ls=window.localStorage,origSet=ls.setItem.bind(ls);
 function streamSrc(v){
  var s=v.getAttribute('src')||'';
  if(s.indexOf('file:')===0){var t=tailOf(s);
-  if(t){v.dataset.nx53orig=GH+t;return candidates(GH+t)[0];}
+  if(t){v.dataset.nx53orig=GH+origTail(t);return candidates(GH+t)[0];}
   return null;}
  return null;}
-/* 4) 封面先显+首帧前不黑屏 */
+/* 4) 封面先显+首帧前不黑屏(poster优先,不变) */
 function coverFirst(v){
  var t=tailOf(v.dataset.nx53orig||v.getAttribute('src')||'');
  if(t&&t.indexOf('media-')===0&&!v.poster){
-  var c='covers-v1/'+t.split('/')[1].replace(/(-low)?\.mp4$/,'.jpg');
+  var c='covers-v1/'+origTail(t).split('/')[1].replace(/\.mp4$/,'.jpg');
   try{v.poster=MIRROR+GH+c;}catch(e){}}
  if(v.readyState<2){v.style.background='#000';}
  var show=function(){v.style.opacity='1';};
  v.addEventListener('loadeddata',show);
  v.addEventListener('playing',show);}
-/* 5) 卡住单调切线,不横跳 */
+/* 5) 单调切线+冻结重载一次 */
 var state=new WeakMap();
-function applyVideo(v,orig){
- var list=candidates(orig);
- state.set(v,{orig:orig,list:list,idx:0,stallSince:0});
- v.dataset.nx53orig=orig;
- coverFirst(v);
- var pos=0;try{pos=v.currentTime||0;}catch(e){}
- v.src=list[0];
+function setSrc(v,url){
+ try{v.dataset.nx51bypass='1';v.dataset.nx55bypass='1';v.src=url;
+  v.dataset.nx51bypass='';v.dataset.nx55bypass='';}
+ catch(e){try{v.src=url;}catch(e2){}}}
+function seekPlay(v,pos){
  if(pos>0.5){var seek=function(){try{v.currentTime=pos;}catch(e){}
    v.removeEventListener('loadedmetadata',seek);};
   v.addEventListener('loadedmetadata',seek);}
- var p=v.play&&v.play();if(p&&p.catch)p.catch(function(){});
+ var p=v.play&&v.play();if(p&&p.catch)p.catch(function(){});}
+function isUserPaused(v){
+ if(v.dataset&&v.dataset.nxUserPaused==='1')return true;
+ if(v.__nxUserPaused)return true;
+ try{var sl=v.closest&&v.closest('.videoslide');
+  if(sl&&sl.dataset&&sl.dataset.nxUserPaused==='1')return true;}catch(e){}
+ return false;}
+function bindWait(v){
+ if(v.__nx55bound)return;v.__nx55bound=1;
+ ['waiting','stalled'].forEach(function(ev){
+  v.addEventListener(ev,function(){var st=state.get(v);
+   if(st&&!st.waitSince)st.waitSince=Date.now();});});
+ ['playing','canplay'].forEach(function(ev){
+  v.addEventListener(ev,function(){var st=state.get(v);
+   if(st){st.waitSince=0;st.frozenSince=0;}});});}
+function applyVideo(v,orig){
+ var list=candidates(orig);
+ state.set(v,{orig:orig,list:list,idx:0,frozenSince:0,
+  waitSince:0,reloadUsed:false,playTryAt:0});
+ v.dataset.nx53orig=orig;v.dataset.nx55orig=orig;
+ bindWait(v);coverFirst(v);
+ var pos=0;try{pos=v.currentTime||0;}catch(e){}
+ if(v.getAttribute('src')!==list[0])setSrc(v,list[0]);
+ seekPlay(v,pos);
+ return true;}
+function reloadCurrent(v,why){
+ var st=state.get(v);if(!st||st.reloadUsed)return false;
+ st.reloadUsed=true;st.frozenSince=0;st.waitSince=0;
+ var pos=0;try{pos=v.currentTime||0;}catch(e){}
+ coverFirst(v);
+ setSrc(v,st.list[st.idx]);           /* 重载当前源(同线路) */
+ try{v.load();}catch(e){}
+ seekPlay(v,pos);                      /* 保留进度+play() */
+ try{localStorage.setItem('nxStream55Line',JSON.stringify(
+  {idx:st.idx,why:'reload:'+why,at:Date.now()}));}catch(e){}
  return true;}
 function nextLine(v,why){
  var st=state.get(v);if(!st)return false;
  if(st.idx>=st.list.length-1)return false;
- st.idx++;st.stallSince=0;
- try{localStorage.setItem('nxStream53Line',JSON.stringify(
+ st.idx++;st.reloadUsed=false;st.frozenSince=0;st.waitSince=0;
+ try{localStorage.setItem('nxStream55Line',JSON.stringify(
   {idx:st.idx,why:why,at:Date.now()}));}catch(e){}
  var pos=0;try{pos=v.currentTime||0;}catch(e){}
- v.src=st.list[st.idx];
- if(pos>0.5){var seek=function(){try{v.currentTime=pos;}catch(e){}
-   v.removeEventListener('loadedmetadata',seek);};
-  v.addEventListener('loadedmetadata',seek);}
- var p=v.play&&v.play();if(p&&p.catch)p.catch(function(){});
+ coverFirst(v);
+ setSrc(v,st.list[st.idx]);
+ try{v.load();}catch(e){}
+ seekPlay(v,pos);
  return true;}
-/* 6) 低码率探活(只探一次,成功才优先) */
-function probeLow(){
- if(lowProbed)return;lowProbed=true;
- try{fetch(R2+'/media-low-v1/internal-200-low.mp4',
-  {headers:{Range:'bytes=0-1023'}}).then(function(r){
-   lowOk=(r.status===206||r.status===200);
-   if(r.body&&r.body.cancel)r.body.cancel();
-  }).catch(function(){lowOk=false;});}catch(e){}}
-/* 7) 只预取下一条封面+首分片,不整文件/不落盘 */
+/* 6) 只预取下一条封面+首分片,不整文件/不落盘 */
 var prefetched={};
 function prefetchNext(videos,act){
  var idx=videos.indexOf(act);if(idx<0||idx+1>=videos.length)return;
@@ -4381,7 +4420,7 @@ function activeVideo(videos){
   var dd=Math.abs((r.top+r.bottom)/2-innerHeight/2);
   if(dd<bd){bd=dd;best=v;}});return best;}
 function tick(){
- if(document.hidden)return;probeLow();
+ if(document.hidden)return;
  var videos=[].slice.call(document.querySelectorAll('video'));
  var act=activeVideo(videos);if(!act)return;
  videos.forEach(function(v){
@@ -4391,26 +4430,131 @@ function tick(){
  var conv=streamSrc(act);
  if(conv){applyVideo(act,act.dataset.nx53orig);}
  else{var src=act.getAttribute('src')||'';
-  if(src&&tailOf(src)&&!state.get(act))
-   applyVideo(act,act.dataset.nx53orig||src);}
+  var st0=state.get(act);
+  if(src&&tailOf(src)&&(!st0||
+     idOf(tailOf(src))!==idOf(tailOf(st0.orig))))
+   applyVideo(act,src);}
  prefetchNext(videos,act);
  var st=state.get(act);if(!st)return;
- var buffered=0;
+ var now=Date.now(),buffered=0;
  try{if(act.buffered.length)
   buffered=act.buffered.end(act.buffered.length-1)-act.currentTime;}catch(e){}
  var playing=!act.paused&&act.readyState>=3&&buffered>0.2;
- if(playing||act.paused||act.dataset.nxUserPaused==='1'){
-  st.stallSince=0;return;}
- if(!st.stallSince)st.stallSince=Date.now();
- else if(Date.now()-st.stallSince>2500)nextLine(act,'stall2.5s');}
+ if(playing){st.frozenSince=0;st.waitSince=0;return;}
+ if(isUserPaused(act)||act.ended){st.frozenSince=0;return;}
+ var frozen=(act.paused&&act.readyState<3)||
+  (st.waitSince&&now-st.waitSince>0);
+ var stuck=!act.paused&&act.readyState<3;
+ if(frozen||stuck){
+  if(!st.frozenSince)st.frozenSince=now;
+ }else st.frozenSince=0;
+ var act2=decide({paused:act.paused,readyState:act.readyState,
+  waitingMs:st.waitSince?now-st.waitSince:0,
+  stallMs:st.frozenSince?now-st.frozenSince:0,
+  userPaused:false,ended:act.ended,reloadUsed:st.reloadUsed});
+ if(act2==='reload')reloadCurrent(act,'frozen2.5s');
+ else if(act2==='next')nextLine(act,'frozen-after-reload');
+ else if(act2==='play'&&now-st.playTryAt>2500){
+  st.playTryAt=now;
+  var p=act.play&&act.play();if(p&&p.catch)p.catch(function(){});}}
 document.addEventListener('error',function(e){
  var el=e.target;
  if(el&&el.tagName==='VIDEO'&&state.get(el))nextLine(el,'error');
 },true);
 setInterval(tick,700);tick();
-window.NX_STREAM53={candidates:candidates,tailOf:tailOf,
- lowTail:lowTail,nextLine:nextLine,applyVideo:applyVideo,
- tick:tick,lowOk:function(){return lowOk;}};
+window.NX_STREAM55={candidates:candidates,decide:decide,
+ tailOf:tailOf,lowTail:lowTail,origTail:origTail,
+ nextLine:nextLine,reloadCurrent:reloadCurrent,
+ applyVideo:applyVideo,tick:tick,version:'4.18.55'};
+window.NX_STREAM53=window.NX_STREAM55;/*兼容旧引用*/
+window.__nxStore55=window.NX_STREAM55;
 })();
 
-/* 4.18.54 R2 low-first, mirror/Hangzhou fallback; login preserved */
+/* 4.18.55 R2 low-first for ALL ids, Hangzhou-low/mirror-orig/
+   mirror2-orig/Hangzhou-orig monotonic fallback, frozen play
+   button reloads current source once then switches; pure
+   streaming, poster-first, login preserved. */
+
+/* 4.18.55 精选板直连R2清单:不依赖manifest入库(587-684未入库),
+   精选39原画优先(最高720p)+样本5,44条R2直接渲染,卡住降540p低码率;推荐流全量R2首发见stream55。 */
+(function(){
+ if(window.__NX_FEAT_R2_55__)return;window.__NX_FEAT_R2_55__=1;
+ var R2='https://pub-10124ffe502d48efbfe5c6a143c7a1c3.r2.dev';
+ var CN='http://118.178.227.224';
+ var IDS=[684,683,682,681,679,678,677,676,675,674,673,672,671,670,669,668,667,666,665,664,663,661,660,659,658,657,656,655,653,651,643,641,633,629,626,625,624,623,622,563,442,321,200];
+ function esc(s){return String(s||'').replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
+ function lowUrl(id){return R2+'/media-low-v1/internal-'+id+'-low.mp4';}
+ function lines(id){return[R2+'/media-v1/internal-'+id+'.mp4',lowUrl(id),
+  CN+'/media/media-low-v1/internal-'+id+'-low.mp4',
+  'https://gh-proxy.org/https://github.com/panpan88565-crypto/nexora-china-app/releases/download/media-v1/internal-'+id+'.mp4',
+  CN+'/media/media-v1/internal-'+id+'.mp4'];}
+ function play(id){
+  var old=document.getElementById('nxFeatPlayer');if(old)old.remove();
+  document.querySelectorAll('#videoFeed video').forEach(function(v){try{v.muted=true;v.pause();}catch(e){}});
+  var box=document.createElement('div');box.id='nxFeatPlayer';
+  box.style.cssText='position:fixed;inset:0;z-index:99999;background:#000;display:flex;flex-direction:column';
+  box.innerHTML="<div style='display:flex;align-items:center;gap:10px;padding:12px;color:#fff'>"+
+   "<button type='button' id='nxFeatClose55' style='background:none;border:0;color:#fff;font-size:26px'>‹</button>"+
+   "<div><div style='font-weight:700'>奈索拉精选 · internal-"+id+"</div>"+
+   "<div style='font-size:12px;opacity:.75'>奈索拉精选 · 视频来源于站外，侵权删除</div></div></div>"+
+   "<video id='nxFeatVideo55' controls autoplay playsinline preload='auto' style='flex:1;width:100%;object-fit:contain;background:#000'></video>";
+  document.body.appendChild(box);
+  var v=box.querySelector('#nxFeatVideo55'),list=lines(id),idx=0,timer=0,dead=false,reloaded=false;
+  function tryLine(){if(dead)return;clearTimeout(timer);
+   var t=v.currentTime||0;v.src=list[idx];v.load();
+   v.addEventListener('loadedmetadata',function h(){v.removeEventListener('loadedmetadata',h);
+    try{if(t>0.5)v.currentTime=t;}catch(e){}});
+   var p=v.play();if(p&&p.catch)p.catch(function(){});
+   timer=setTimeout(function(){if(dead||v.readyState>=3)return;
+    if(!reloaded){reloaded=true;tryLine();} /* 冻结重载当前源一次 */
+    else if(idx<list.length-1){idx++;reloaded=false;tryLine();}},3500);}
+  v.addEventListener('playing',function(){clearTimeout(timer);});
+  v.addEventListener('error',function(){if(dead)return;
+   if(idx<list.length-1){idx++;reloaded=false;tryLine();}},true);
+  box.querySelector('#nxFeatClose55').onclick=function(){dead=true;clearTimeout(timer);
+   try{v.pause();v.removeAttribute('src');v.load();}catch(e){}box.remove();};
+  tryLine();}
+ function render(){
+  var grid=document.getElementById('nxFeatGrid');if(!grid)return;
+  if(grid.__nxFeatR2Done)return;grid.__nxFeatR2Done=1;
+  var sub=document.querySelector('.nx-feat-sub');
+  if(sub)sub.textContent='奈索拉精选 · 视频来源于站外，侵权删除';
+  grid.innerHTML=IDS.map(function(id){
+   return "<button type='button' class='nx-feat-card' data-nx-feat55='"+id+"'>"+
+    "<span class='nx-feat-cover' style='display:flex;align-items:center;justify-content:center;background:linear-gradient(160deg,#2b1055,#7597de);min-height:180px'>"+
+    "<span class='nx-feat-play' style='font-size:34px;color:#fff'>▶</span></span>"+
+    "<span class='nx-feat-title'>精选视频 internal-"+id+"</span>"+
+    "<span class='nx-feat-meta'><span>奈索拉精选</span><span>精选</span></span></button>";}).join('');
+  grid.querySelectorAll('[data-nx-feat55]').forEach(function(b){
+   b.onclick=function(ev){ev.stopPropagation();play(+b.getAttribute('data-nx-feat55'));};});}
+ setInterval(render,800);render();
+ window.NX_FEAT_R2_55={IDS:IDS,lowUrl:lowUrl,lines:lines,render:render,play:play};
+})();
+
+/* 4.18.55 画质策略:540p快速起播,缓冲充足自动升R2原画(源最高画质,
+   含1080p档,源低于1080不放大);升档后卡住降回540p。不降源画质。 */
+(function(){
+ if(window.__NX_QUALITY55__)return;window.__NX_QUALITY55__=1;
+ var R2='https://pub-10124ffe502d48efbfe5c6a143c7a1c3.r2.dev';
+ function idOf(u){var m=String(u||'').match(/internal-(\d+)/);return m?+m[1]:0;}
+ function swap(v,url){var t=v.currentTime||0,wasPaused=v.paused;
+  v.src=url;v.load();
+  v.addEventListener('loadedmetadata',function h(){v.removeEventListener('loadedmetadata',h);
+   try{if(t>0.5)v.currentTime=t;}catch(e){}
+   if(!wasPaused){var p=v.play();if(p&&p.catch)p.catch(function(){});}});}
+ function tick(){
+  if(document.hidden)return;
+  document.querySelectorAll('#videoFeed video').forEach(function(v){
+   var src=v.currentSrc||v.getAttribute('src')||'';
+   var id=idOf(src);if(!id||v.paused||v.readyState<3)return;
+   var buf=0;try{if(v.buffered.length)buf=v.buffered.end(v.buffered.length-1)-v.currentTime;}catch(e){}
+   if(/media-low-v1/.test(src)&&!v.__nxUp55&&v.currentTime>3&&buf>8){
+    v.__nxUp55=1;swap(v,R2+'/media-v1/internal-'+id+'.mp4');}
+   else if(/\/media-v1\//.test(src)&&v.__nxUp55&&buf<1&&v.currentTime>5){
+    v.__nxUp55=0;v.__nxUp55done=1;swap(v,R2+'/media-low-v1/internal-'+id+'-low.mp4');}
+  });}
+ setInterval(tick,1500);
+ window.NX_QUALITY55={tick:tick};
+})();
+
+/* 4.18.56 硬编码停机至2026-12-17 08:00 CST,硬拦截所有人含游客,登录不清,重新载入=退出 */

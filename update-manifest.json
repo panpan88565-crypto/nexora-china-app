@@ -3,16 +3,16 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "6148dd6e88bc8f45a63c636e03cd3d6071cc8fd090d45d9260d5f8a27f01cfcd",
+      "hash": "d36b20f58f33173d691c63a0a054320858a908293f2ad3f93f01743ddeaa7c94",
       "path": "maint-20261216.js",
-      "size": 263493,
+      "size": 272865,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     }
   ],
-  "generatedAt": "2026-12-16T13:40:00Z",
+  "generatedAt": "2026-12-16T14:17:34Z",
   "minShellVersion": 36,
-  "notes": "R2西欧对象存储低码率优先(样本+精选39已迁移集),r2.dev卡住自动切原镜像/杭州/备用镜像回原画;纯流式不存本地,不清登录。重启生效。",
-  "resourceVersion": "4.18.54",
+  "notes": "停机维护：视频库全量导入新存储，修复大陆加载与精选更新。维护期间无法进入应用，登录状态与账号作品不受影响。恢复后精选直连原画、推荐最高画质策略生效。",
+  "resourceVersion": "4.18.56",
   "shellVersion": 68,
   "targetVersion": "4.18.2",
   "updatePolicy": {
