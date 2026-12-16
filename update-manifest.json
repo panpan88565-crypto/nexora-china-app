@@ -3,16 +3,16 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "845b20ea5f80d9f37b718281c40284e8cc99a4b7572575cffdc14f8cc089683d",
+      "hash": "6148dd6e88bc8f45a63c636e03cd3d6071cc8fd090d45d9260d5f8a27f01cfcd",
       "path": "maint-20261216.js",
-      "size": 263214,
+      "size": 263493,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     }
   ],
-  "generatedAt": "2026-12-16T11:54:02Z",
+  "generatedAt": "2026-12-16T13:40:00Z",
   "minShellVersion": 36,
-  "notes": "纯流式播放:停本地导入/整文件下载/本地库存推送,当前条低码率优先Range流式,只预取下一条封面+首分片,非当前preload=none,卡住单调切线原镜像->杭州->备用镜像,封面先显首帧不黑屏;不清登录不删点赞收藏。重启生效。 警告:杭州大陆免费流量约20GiB。",
-  "resourceVersion": "4.18.53",
+  "notes": "R2西欧对象存储低码率优先(样本+精选39已迁移集),r2.dev卡住自动切原镜像/杭州/备用镜像回原画;纯流式不存本地,不清登录。重启生效。",
+  "resourceVersion": "4.18.54",
   "shellVersion": 68,
   "targetVersion": "4.18.2",
   "updatePolicy": {

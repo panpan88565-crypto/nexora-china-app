@@ -4157,7 +4157,7 @@ function candidates(u){
  return out;}
 function probeLow(){
  if(Date.now()-lowChecked<600000)return;lowChecked=Date.now();
- try{fetch(CN+'/media/media-low-v1/internal-586-low.mp4',
+ try{fetch(R2+'/media-low-v1/internal-200-low.mp4',
   {method:'GET',headers:{Range:'bytes=0-1023'},cache:'no-store'})
   .then(function(r){lowOk=(r.status===206||r.status===200);
    window.NX_LOW_OK=lowOk;})
@@ -4281,13 +4281,18 @@ function tailOf(u){var m=String(u||'').match(/\/(media-v\d+|covers-v\d+|media-lo
 function lowTail(t){if(!t||t.indexOf('media-')!==0)return null;
  var f=t.split('/')[1];if(/-low\.mp4$/.test(f))return 'media-low-v1/'+f;
  return 'media-low-v1/'+f.replace(/\.mp4$/,'-low.mp4');}
+var R2='https://pub-10124ffe502d48efbfe5c6a143c7a1c3.r2.dev';
+var R2IDS={200:1,321:1,442:1,563:1,684:1,622:1,623:1,624:1,625:1,626:1,629:1,633:1,641:1,643:1,651:1,653:1,681:1,682:1,683:1};
+for(var _i=655;_i<=679;_i++)R2IDS[_i]=1;
 function candidates(orig){
  var t=tailOf(orig);if(!t)return[orig];
- var lt=lowOk?lowTail(t):null,base=lt||t,out=[];
- out.push(MIRROR+GH+base);            /* 原镜像首发流式 */
- out.push(CN+'/media/'+base);         /* 杭州大陆 */
- out.push(MIRROR2+GH+base);           /* 备用镜像 */
- if(lt)out.push(MIRROR+GH+t);         /* 低码率全挂回原画 */
+ var lt0=lowTail(t),lt=lowOk?lt0:null,base=lt||t,out=[];
+ var _m=t.match(/internal-(\d+)/);
+ if(lt0&&_m&&R2IDS[+_m[1]])out.push(R2+'/'+lt0); /* 4.18.54 R2低码率首发 */
+ out.push(MIRROR+GH+base);
+ out.push(CN+'/media/'+base);
+ out.push(MIRROR2+GH+base);
+ if(lt)out.push(MIRROR+GH+t);
  return out;}
 /* 1) 彻底停本地导入:原生整文件下载变空操作 */
 try{if(typeof NexoraNative!=='undefined'){
@@ -4349,7 +4354,7 @@ function nextLine(v,why){
 /* 6) 低码率探活(只探一次,成功才优先) */
 function probeLow(){
  if(lowProbed)return;lowProbed=true;
- try{fetch(CN+'/media/media-low-v1/internal-586-low.mp4',
+ try{fetch(R2+'/media-low-v1/internal-200-low.mp4',
   {headers:{Range:'bytes=0-1023'}}).then(function(r){
    lowOk=(r.status===206||r.status===200);
    if(r.body&&r.body.cancel)r.body.cancel();
@@ -4407,3 +4412,5 @@ window.NX_STREAM53={candidates:candidates,tailOf:tailOf,
  lowTail:lowTail,nextLine:nextLine,applyVideo:applyVideo,
  tick:tick,lowOk:function(){return lowOk;}};
 })();
+
+/* 4.18.54 R2 low-first, mirror/Hangzhou fallback; login preserved */
