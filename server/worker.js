@@ -437,11 +437,11 @@ async function getMaintenance(env,edition,force=false){
      login/session preserved (forceLogout=false, no revocation). */
   if(edition==="cn"&&Date.now()<Date.parse("2026-12-17T08:00:00+08:00")){
     return normalizeMaintenance({active:true,mode:"downtime",hardBlock:true,enforce:true,
-      id:"downtime-20261217-62",title:"数据保护功能维护",
+      id:"downtime-20261217-63",title:"数据保护功能维护",
       reason:"数据保护功能维护：视频慢慢导入新库。维护期间无法进入应用，登录状态不受影响。",
-      etaText:"预计12月17日08:00恢复",startsAt:"2026-12-17T00:47:00+08:00",
-      endsAt:"2026-12-17T08:00:00+08:00",resourceVersion:"4.18.62",
-      updatedAt:Date.parse("2026-12-17T00:47:00+08:00")},edition);
+      etaText:"预计12月17日08:00恢复",startsAt:"2026-12-17T00:52:00+08:00",
+      endsAt:"2026-12-17T08:00:00+08:00",resourceVersion:"4.18.63",
+      updatedAt:Date.parse("2026-12-17T00:52:00+08:00")},edition);
   }
   return normalizeMaintenance(data,edition);
 }
@@ -950,6 +950,23 @@ export default {
     const fwDeny = fwCheck(req, env, url, p);
     if (fwDeny) return fwResponse(fwDeny);
     if (req.method === "OPTIONS") return json({});
+    /* NX_WALL63 early firewall: cn hardBlock -> every normal API 503,
+       including media/asr/translate/handwriting/feed/video-list routes
+       defined before the main gate. No founder/privileged exemption.
+       Only maintenance poll, health, and secret-guarded media upload
+       (assistant import) pass. Login/session never revoked. */
+    {
+      const _ed=normEdition(url.searchParams.get("edition")||
+        req.headers.get("x-nexora-edition")||
+        ((p.match(/^\/api\/(?:admin|founder\/emergency)\/(cn|global)(?:\/|$)/)||[])[1])||"cn");
+      const _allow=(p==="/api/maintenance"&&req.method==="GET")||
+        (p==="/api/health"&&req.method==="GET")||
+        (p==="/api/media/upload"&&(req.method==="PUT"||req.method==="POST"));
+      if(_ed==="cn"&&!_allow&&p.startsWith("/api/")){
+        const _m=await getMaintenance(env,"cn");
+        if(_m.active&&_m.hardBlock)return maintenanceReject(_m);
+      }
+    }
     /* R2 media migration (2026-12-16): protected upload via Worker binding,
        no R2 API keys. Secret set out-of-band: wrangler secret put MEDIA_UPLOAD_SECRET
        (value never in repo/chat). Keys restricted to media prefixes. */
@@ -1128,12 +1145,12 @@ export default {
       if(other.enforce){requestEdition=other.edition;requestMaintenance=other;}
     }
     if(requestMaintenance.enforce){
-      const credentialPath=["/api/register","/api/login","/api/account/login-sync","/api/auth/refresh"].includes(p);
-      const publicPath=p==="/api/health"||p==="/api/media/health"||p==="/api/media/upload"||(p==="/api/maintenance"&&req.method==="GET")||p==="/api/account/logout"||p==="/api/edition/route"||p==="/api/edition/switch";
+      const credentialPath=false; /* NX_WALL63: login/register/refresh also 503, tokens untouched */
+      const publicPath=p==="/api/health"||p==="/api/media/upload"||(p==="/api/maintenance"&&req.method==="GET");
       if(!publicPath&&!credentialPath){
         const me=await auth();
-        let privileged=await isMaintenancePrivileged(env,me,requestEdition);
-        if(!privileged&&p.startsWith("/api/founder/")){
+        let privileged=requestMaintenance.hardBlock?false:await isMaintenancePrivileged(env,me,requestEdition);
+        if(!privileged&&!requestMaintenance.hardBlock&&p.startsWith("/api/founder/")){
           privileged=!!(me&&isFounder(env,me))||!!(await emergencySession(env,req,requestEdition));
         }
         if(!privileged){
@@ -1154,7 +1171,7 @@ export default {
       const edition=normEdition(row.edition);
       const maint=await getMaintenance(env,edition);
       const user=await env.DB.prepare("SELECT * FROM users WHERE id=?").bind(row.user_id).first();
-      if(maint.enforce&&!(await isMaintenancePrivileged(env,user,edition))){
+      if(maint.enforce&&(maint.hardBlock||!(await isMaintenancePrivileged(env,user,edition)))){
         if(!maint.hardBlock)await env.DB.prepare("UPDATE refresh_tokens SET revoked_at=? WHERE token_hash=?").bind(Date.now(),row.token_hash).run();
         return maintenanceReject(maint);
       }
