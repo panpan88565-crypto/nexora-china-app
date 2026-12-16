@@ -2938,3 +2938,39 @@
  window.NX_CNROOT43={dlUrls:dlUrls,lowTail:lowTail,queue:queue,
   localFile:localFile,tick:tick,prune:prune};
 })();
+/* 4.18.44 downtime: purple/black, layout half-width, giant play, freeze, update loop */
+(function(){'use strict';if(window.__NX_DOWNTIME44__)return;window.__NX_DOWNTIME44__=1;
+var css=document.createElement('style');css.textContent=
+'html,body{background:#000!important}'+
+'.videoslide{width:100vw!important;max-width:100vw!important;height:100dvh!important;min-height:100dvh!important;flex:0 0 100dvh!important;scroll-snap-align:start!important;scroll-snap-stop:always!important;overflow:hidden!important;position:relative!important;background:#000!important;content-visibility:visible!important}'+
+'.videoslide video{position:absolute!important;inset:0!important;width:100%!important;height:100%!important;object-fit:cover!important;background:#000!important}'+
+'.videoslide video::-webkit-media-controls,.videoslide video::-webkit-media-controls-overlay-play-button{display:none!important;-webkit-appearance:none!important}'+
+'.nx-feed,.feed,.video-feed{width:100vw!important;max-width:100vw!important;overflow-x:hidden!important;transform:none!important}';
+document.head.appendChild(css);
+function slides(){return [].slice.call(document.querySelectorAll('.videoslide'));}
+function center(){var b=null,bd=1e9;slides().forEach(function(s){var r=s.getBoundingClientRect();if(r.bottom<=0||r.top>=innerHeight)return;var d=Math.abs((r.top+r.bottom)/2-innerHeight/2);if(d<bd){bd=d;b=s;}});return b;}
+/* kill duplicate update dialog + restart toast when maint already this version */
+function dedupe(){document.querySelectorAll('*').forEach(function(e){
+ if(e.children.length===0&&/维护资源已下发完成|维护已更新，正在恢复/.test(e.textContent||'')){
+  var p=e.closest('[class*=toast],[class*=notice],[class*=banner]')||e.parentElement;
+  if(p&&document.querySelectorAll('[data-nx44toast]').length)p.style.display='none';
+  else if(p)p.setAttribute('data-nx44toast','1');}});}
+/* giant play: video hidden until real frame, poster/cover shows; never clip centered playing */
+function guard(){var c=center();slides().forEach(function(s){var v=s.querySelector('video');if(!v||v.srcObject)return;
+ v.removeAttribute('controls');v.controls=false;
+ if(!v.poster){var img=s.querySelector('img');if(img&&img.src)v.poster=img.src;}
+ var framed=v.readyState>=2&&!v.paused;
+ v.style.visibility=(s===c&&(framed||v.readyState>=2))?'visible':'hidden';
+ if(s!==c&&!v.paused){try{v.pause();}catch(e){}v.muted=true;}
+});}
+/* freeze recovery: centered stalled >2.5s -> muted play retry once per 4s, no smooth auto-skip */
+var lastRetry=0,since=0,lastC=null;
+function tick(){dedupe();guard();var c=center();if(!c)return;var v=c.querySelector('video');if(!v||v.srcObject)return;
+ if(c!==lastC){lastC=c;since=Date.now();}
+ if(!v.paused&&v.readyState>=3){since=Date.now();return;}
+ if(c.dataset.nxUserPaused==='1')return;
+ if(Date.now()-since>2500&&Date.now()-lastRetry>4000){lastRetry=Date.now();
+  v.muted=true;var p=v.play();if(p&&p.catch)p.catch(function(){});}}
+setInterval(tick,400);tick();
+window.NX_DOWNTIME44={tick:tick,center:center};
+})();
