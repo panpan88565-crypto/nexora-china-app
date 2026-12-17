@@ -1,0 +1,23 @@
+name: upload-media-617-626
+on:
+  push:
+    paths: ['.github/workflows/upload-media-617-626.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Assemble and verify 617-626 pack
+        run: |
+          cat media-parts-617-626/part-* > media-617-626.tar
+          echo "7c2f142bb8c3aee6ea4e289c7da035ce72c9d6165ee1cab1c7887dba61e9746c  media-617-626.tar" | sha256sum -c -
+          mkdir media && tar -xf media-617-626.tar -C media && ls -lh media/
+          python3 -c "import json;m=json.load(open('media/rotation-manifest.json'));assert m['count']==626 and len(m['items'])==626 and m['items'][-1]['id']=='internal-626';print('manifest 626 ok')"
+      - name: Upload to media-v1 release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload media-v1 media/internal-*.mp4 media/rotation-manifest.json --clobber --repo ${{ github.repository }}
