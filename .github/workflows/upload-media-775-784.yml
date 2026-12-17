@@ -1,0 +1,23 @@
+name: upload-media-775-784
+on:
+  push:
+    paths: ['.github/workflows/upload-media-775-784.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Assemble and verify 775-784 pack
+        run: |
+          cat media-parts-775-784/part-* > media-775-784.tar
+          echo "7ceed7810105df8911a5e9353e5bc32df5eafe5dbf2d23141552eeb7d0c8614c  media-775-784.tar" | sha256sum -c -
+          mkdir media && tar -xf media-775-784.tar -C media && ls -lh media/
+          python3 -c "import json;m=json.load(open('media/rotation-manifest.json'));assert m['count']==784 and len(m['items'])==784 and m['items'][774]['id']=='internal-775' and m['items'][-1]['id']=='internal-784';print('manifest 784 ok')"
+      - name: Upload to media-v1 release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload media-v1 media/internal-*.mp4 media/rotation-manifest.json --clobber --repo ${{ github.repository }}
