@@ -1,0 +1,32 @@
+name: upload-covers-775-784
+on:
+  push:
+    paths: ['.github/workflows/upload-covers-775-784.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Assemble and verify covers 775-784 pack
+        run: |
+          cat covers-parts-775-784/part-* > covers-775-784.tar
+          echo "300517c8cf7c8c7e6d9dad7aa567225fa115de2247823a87cae4f8fed4bbffbd  covers-775-784.tar" | sha256sum -c -
+          mkdir covers && tar -xf covers-775-784.tar -C covers
+          ls covers/internal-*.jpg | wc -l
+          test "$(ls covers/internal-*.jpg | wc -l)" = "10"
+          test -f covers/internal-775.jpg && test -f covers/internal-784.jpg
+          echo "covers 775-784 ok"
+      - name: Upload to covers-v1 release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release view covers-v1 --repo ${{ github.repository }} >/dev/null 2>&1 || \
+            gh release create covers-v1 --repo ${{ github.repository }} \
+              --title "Nexora covers v1" \
+              --notes "Real video-frame covers internal-001..784 (360x640 jpg). Client derives covers-v1/internal-XXX.jpg from media-v1/internal-XXX.mp4." \
+              --prerelease
+          gh release upload covers-v1 covers/internal-*.jpg --clobber --repo ${{ github.repository }}
+          gh release view covers-v1 --repo ${{ github.repository }} --json assets --jq '.assets | length'
