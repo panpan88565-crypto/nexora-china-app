@@ -1,0 +1,23 @@
+name: upload-media-715-724
+on:
+  push:
+    paths: ['.github/workflows/upload-media-715-724.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Assemble and verify 715-724 pack
+        run: |
+          cat media-parts-715-724/part-* > media-715-724.tar
+          echo "64927d6d4dfdd7ac6ea0e9dda227dc790889e17fe11d0f1ca9982b3ea228e3f9  media-715-724.tar" | sha256sum -c -
+          mkdir media && tar -xf media-715-724.tar -C media && ls -lh media/
+          python3 -c "import json;m=json.load(open('media/rotation-manifest.json'));assert m['count']==724 and len(m['items'])==724 and m['items'][714]['id']=='internal-715' and m['items'][-1]['id']=='internal-724';print('manifest 724 ok')"
+      - name: Upload to media-v1 release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload media-v1 media/internal-*.mp4 media/rotation-manifest.json --clobber --repo ${{ github.repository }}
