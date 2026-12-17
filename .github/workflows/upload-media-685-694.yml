@@ -1,0 +1,23 @@
+name: upload-media-685-694
+on:
+  push:
+    paths: ['.github/workflows/upload-media-685-694.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Assemble and verify 685-694 pack
+        run: |
+          cat media-parts-685-694/part-* > media-685-694.tar
+          echo "c7e8bc8838df1a63ed21e730a7ab0202646dcf1bd6dea421e35f02f9d51f5db0  media-685-694.tar" | sha256sum -c -
+          mkdir media && tar -xf media-685-694.tar -C media && ls -lh media/
+          python3 -c "import json;m=json.load(open('media/rotation-manifest.json'));assert m['count']==694 and len(m['items'])==694 and m['items'][684]['id']=='internal-685' and m['items'][-1]['id']=='internal-694';print('manifest 694 ok')"
+      - name: Upload to media-v1 release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload media-v1 media/internal-*.mp4 media/rotation-manifest.json --clobber --repo ${{ github.repository }}
