@@ -417,7 +417,7 @@ function normalizeMaintenance(raw,edition){
     title:String(d.title||(edition==="global"?"Scheduled maintenance":"官方维护")),
     reason:String(d.reason||""),etaText:String(d.etaText||""),
     startsAt:d.startsAt||"",endsAt:d.endsAt||"",resourceVersion:String(d.resourceVersion||""),
-    enforce,hardBlock,globalMaintenance:enforce,forceLogout:enforce&&!hardBlock,closeRealtime:enforce,
+    enforce,hardBlock,globalMaintenance:enforce,forceLogout:false,/*4.18.65: maintenance NEVER clears login*/closeRealtime:enforce,
     notify:scheduled,realtime:{connected:!enforce,action:enforce?"disconnect":"connect"},
     updatedAt:d.updatedAt||null,effectiveAt:starts||d.updatedAt||null,serverTime:now};
 }
@@ -442,6 +442,15 @@ async function getMaintenance(env,edition,force=false){
       etaText:"预计12月17日08:00恢复",startsAt:"2026-12-17T00:52:00+08:00",
       endsAt:"2026-12-17T08:00:00+08:00",resourceVersion:"4.18.63",
       updatedAt:Date.parse("2026-12-17T00:52:00+08:00")},edition);
+  }
+  /* NX_RECOVERY66 (=65 + seek bar): 08:00-次日08:00 cn forced active:false so stale DB
+     downtime row cannot keep wall up; login preserved. */
+  if(edition==="cn"&&Date.now()>=Date.parse("2026-12-17T08:00:00+08:00")
+     &&Date.now()<Date.parse("2026-12-18T08:00:00+08:00")){
+    return normalizeMaintenance({active:false,mode:"temporary",id:"none",
+      edition:"cn",hardBlock:false,enforce:false,forceLogout:false,
+      resourceVersion:"4.18.66",
+      updatedAt:Date.parse("2026-12-17T08:00:00+08:00")},edition);
   }
   return normalizeMaintenance(data,edition);
 }
@@ -509,7 +518,7 @@ async function setMaintenance(env,actor,edition,input){
   _maintCache.set(edition,{at:Date.now(),data});
   const normalized=normalizeMaintenance(data,edition);
   let revoked={revokedSessions:0,revokedRefreshTokens:0};
-  if(normalized.enforce&&!normalized.hardBlock)revoked=await revokeNormalAuth(env,edition);
+  /* 4.18.65: maintenance NEVER revokes sessions/refresh tokens (was: enforce&&!hardBlock revoked all normal auth) */
   try{await env.DB.prepare("INSERT INTO maintenance_events(id,edition,active,mode,actor_user_id,actor_email,revoked_sessions,revoked_refresh_tokens,created_at,detail_json) VALUES(?,?,?,?,?,?,?,?,?,?)")
     .bind("me-"+hex(crypto.getRandomValues(new Uint8Array(8))),edition,data.active?1:0,mode,
       actor?actor.id:null,actor?actor.email:null,revoked.revokedSessions,revoked.revokedRefreshTokens,
@@ -520,7 +529,7 @@ async function setMaintenance(env,actor,edition,input){
 }
 function maintenanceReject(maint){
   return json({ok:false,error:maint.edition==="global"?"NEXORA is undergoing maintenance":"奈索拉正在官方维护",
-    code:"GLOBAL_MAINTENANCE",maintenance:maint,forceLogout:!maint.hardBlock,closeRealtime:true,
+    code:"GLOBAL_MAINTENANCE",maintenance:maint,forceLogout:false,/*4.18.65*/closeRealtime:true,
     realtime:{connected:false,action:"disconnect"}},503);
 }
 
@@ -996,16 +1005,16 @@ export default {
        vivo models even with mic permission. Client records audio and uploads
        raw bytes here; Workers AI Whisper transcribes. No audio is stored. */
     if (p === "/api/asr" && req.method === "POST") {
-      if (!env.AI) return json({ ok: false, error: "asr_not_configured" }, 503);
+      if (!env.AI) return json({ ok: false, error: "asr_not_configured", code: "ASR_NOT_CONFIGURED" }, 503);
       const buf = await req.arrayBuffer();
-      if (!buf.byteLength) return json({ ok: false, error: "empty_audio" }, 400);
-      if (buf.byteLength > 3 * 1024 * 1024) return json({ ok: false, error: "audio_too_large" }, 413);
+      if (!buf.byteLength) return json({ ok: false, error: "empty_audio", code: "ASR_EMPTY" }, 400);
+      if (buf.byteLength > 3 * 1024 * 1024) return json({ ok: false, error: "audio_too_large", code: "ASR_TOO_LARGE" }, 413);
       try {
         const out = await env.AI.run("@cf/openai/whisper", { audio: [...new Uint8Array(buf)] });
         const text = String((out && out.text) || "").trim();
-        return json({ ok: !!text, text });
+        return json({ ok: !!text, text, code: text ? "ASR_OK" : "ASR_NO_SPEECH" });
       } catch (e) {
-        return json({ ok: false, error: "asr_failed" }, 502);
+        return json({ ok: false, error: "asr_failed", code: "ASR_FAILED" }, 502);
       }
     }
     if (p === "/api/translate" && req.method === "POST") {
@@ -1154,8 +1163,7 @@ export default {
           privileged=!!(me&&isFounder(env,me))||!!(await emergencySession(env,req,requestEdition));
         }
         if(!privileged){
-          if(!requestMaintenance.hardBlock&&me&&(!me.session_edition||normEdition(me.session_edition)===requestEdition))
-            await revokePresentedAuth();
+          /* 4.18.65: reject only, never revoke presented session */
           return maintenanceReject(requestMaintenance);
         }
       }
@@ -1172,7 +1180,7 @@ export default {
       const maint=await getMaintenance(env,edition);
       const user=await env.DB.prepare("SELECT * FROM users WHERE id=?").bind(row.user_id).first();
       if(maint.enforce&&(maint.hardBlock||!(await isMaintenancePrivileged(env,user,edition)))){
-        if(!maint.hardBlock)await env.DB.prepare("UPDATE refresh_tokens SET revoked_at=? WHERE token_hash=?").bind(Date.now(),row.token_hash).run();
+        /* 4.18.65: reject only, refresh token preserved for after maintenance */
         return maintenanceReject(maint);
       }
       if(!user||user.banned)return json({error:"账号已被限制"},403);
