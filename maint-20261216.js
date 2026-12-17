@@ -2173,7 +2173,7 @@ window.NX_WALL63={endsAt:END,blocked:alive,exitApp:exitApp};
    简介标明视频来源于站外/侵权删除;本地库存优先播,刷一条删旧一条留新。 */
 (function(){
  if(window.__NX_MAINT_FEATURED_CACHE__)return;window.__NX_MAINT_FEATURED_CACHE__=1;
- var FEATURED=[622,623,624,625,626,629,633,641,643,651,653,655,656,657,658,659,660,661,663,664,665,666,667,668,669,670,671,672,673,674,675,676,677,678,679,681,682,683,684];
+ var FEATURED=[622,623,624,625,626,629,633,641,643,651,653,655,656,657,658,659,660,661,663,664,665,666,667,668,669,670,671,672,673,674,675,676,677,678,679,681,682,683,684,776,777];
  var FSET={};FEATURED.forEach(function(n){FSET["internal-"+n]=1;});
  var BIO="奈索拉精选官方精选号。精选视频来源于站外，侵权删除；如有版权问题请私信联系处理。每天挑好看的视频，循环轮播给你看。";
  var SRC="视频来源于站外，侵权删除";
@@ -3276,7 +3276,7 @@ try{['AudioContext','webkitAudioContext'].forEach(function(k){
   if(blocked){try{c.suspend();}catch(e){}}return c;};
  Wrapped.prototype=AC.prototype;Wrapped.__nx46=1;window[k]=Wrapped;});}catch(e){}
 /* ---- featured classification re-assert ---- */
-var FEATURED=[622,623,624,625,626,629,633,641,643,651,653,655,656,657,658,659,660,661,663,664,665,666,667,668,669,670,671,672,673,674,675,676,677,678,679,681,682,683,684];
+var FEATURED=[622,623,624,625,626,629,633,641,643,651,653,655,656,657,658,659,660,661,663,664,665,666,667,668,669,670,671,672,673,674,675,676,677,678,679,681,682,683,684,776,777];
 var FSET={};FEATURED.forEach(function(n){FSET['internal-'+n]=1;});
 var SRC='视频来源于站外，侵权删除';
 function classify(){
@@ -4236,7 +4236,7 @@ function candidates(u){
  /* 4.18.65: R2 low exists only for featured39+samples(200/321/442/563);
     other ids 404 on R2-low + Hangzhou-low before mirror = two wasted
     round trips per video. Non-migrated: mirror orig first directly. */
- var MIG65={200:1,321:1,442:1,563:1,622:1,623:1,624:1,625:1,626:1,629:1,633:1,641:1,643:1,651:1,653:1,655:1,656:1,657:1,658:1,659:1,660:1,661:1,663:1,664:1,665:1,666:1,667:1,668:1,669:1,670:1,671:1,672:1,673:1,674:1,675:1,676:1,677:1,678:1,679:1,681:1,682:1,683:1,684:1};
+ var MIG65={200:1,321:1,442:1,563:1,622:1,623:1,624:1,625:1,626:1,629:1,633:1,641:1,643:1,651:1,653:1,655:1,656:1,657:1,658:1,659:1,660:1,661:1,663:1,664:1,665:1,666:1,667:1,668:1,669:1,670:1,671:1,672:1,673:1,674:1,675:1,676:1,677:1,678:1,679:1,681:1,682:1,683:1,684:1,776:1,777:1};
  if(!MIG65[idOf(t)])return[MIRROR+GH+ot,MIRROR2+GH+ot,CN+'/media/'+ot];
  var out=[R2+'/'+lt,CN+'/media/'+lt,MIRROR+GH+ot,MIRROR2+GH+ot,CN+'/media/'+ot];
  return out.filter(function(x,i){return out.indexOf(x)===i;});}
@@ -4375,7 +4375,7 @@ function candidates(orig){
  if(!lt)return[MIRROR+GH+ot,CN+'/media/'+ot,MIRROR2+GH+ot];
  /* 4.18.65: see cnfast52 MIG65 note -- non-migrated ids skip the
     guaranteed-404 R2-low/Hangzhou-low hops, mirror orig first. */
- var MIG65={200:1,321:1,442:1,563:1,622:1,623:1,624:1,625:1,626:1,629:1,633:1,641:1,643:1,651:1,653:1,655:1,656:1,657:1,658:1,659:1,660:1,661:1,663:1,664:1,665:1,666:1,667:1,668:1,669:1,670:1,671:1,672:1,673:1,674:1,675:1,676:1,677:1,678:1,679:1,681:1,682:1,683:1,684:1};
+ var MIG65={200:1,321:1,442:1,563:1,622:1,623:1,624:1,625:1,626:1,629:1,633:1,641:1,643:1,651:1,653:1,655:1,656:1,657:1,658:1,659:1,660:1,661:1,663:1,664:1,665:1,666:1,667:1,668:1,669:1,670:1,671:1,672:1,673:1,674:1,675:1,676:1,677:1,678:1,679:1,681:1,682:1,683:1,684:1,776:1,777:1};
  if(!MIG65[idOf(t)])return[MIRROR+GH+ot,MIRROR2+GH+ot,CN+'/media/'+ot];
  var out=[R2+'/'+lt,CN+'/media/'+lt,MIRROR+GH+ot,
   MIRROR2+GH+ot,CN+'/media/'+ot];
@@ -4564,7 +4564,7 @@ window.__nxStore55=window.NX_STREAM55;
  if(window.__NX_FEAT_R2_55__)return;window.__NX_FEAT_R2_55__=1;
  var R2='https://pub-10124ffe502d48efbfe5c6a143c7a1c3.r2.dev';
  var CN='http://118.178.227.224';
- var IDS=[684,683,682,681,679,678,677,676,675,674,673,672,671,670,669,668,667,666,665,664,663,661,660,659,658,657,656,655,653,651,643,641,633,629,626,625,624,623,622];
+ var IDS=[777,776,684,683,682,681,679,678,677,676,675,674,673,672,671,670,669,668,667,666,665,664,663,661,660,659,658,657,656,655,653,651,643,641,633,629,626,625,624,623,622];
  function esc(s){return String(s||'').replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
  function lowUrl(id){return R2+'/media-low-v1/internal-'+id+'-low.mp4';}
  function lines(id){return[lowUrl(id), /*4.18.65: featured orig not on R2 yet, low first (was 404 hop)*/
@@ -4846,7 +4846,7 @@ try{var st=document.createElement('style');st.id='nxRecovery64Style';
 var FEAT={622:1,623:1,624:1,625:1,626:1,629:1,633:1,641:1,643:1,651:1,653:1,
  655:1,656:1,657:1,658:1,659:1,660:1,661:1,663:1,664:1,665:1,666:1,667:1,
  668:1,669:1,670:1,671:1,672:1,673:1,674:1,675:1,676:1,677:1,678:1,679:1,
- 681:1,682:1,683:1,684:1};
+ 681:1,682:1,683:1,684:1,776:1,777:1};
 function purgeFeatured(){var g=document.getElementById('nxFeatGrid');if(!g)return;
  g.querySelectorAll('[data-nx-feat55]').forEach(function(c){
   if(!FEAT[+c.getAttribute('data-nx-feat55')])c.remove();});}
@@ -4958,7 +4958,7 @@ function maintOn(){return Date.now()<END||!!window.__NX_MAINTENANCE_ENFORCED;}
 var FEAT={622:1,623:1,624:1,625:1,626:1,629:1,633:1,641:1,643:1,651:1,653:1,
  655:1,656:1,657:1,658:1,659:1,660:1,661:1,663:1,664:1,665:1,666:1,667:1,
  668:1,669:1,670:1,671:1,672:1,673:1,674:1,675:1,676:1,677:1,678:1,679:1,
- 681:1,682:1,683:1,684:1};
+ 681:1,682:1,683:1,684:1,776:1,777:1};
 /* --- 1) login preservation, maintenance never clears login ---
    downtime50 guard blocks removeItem/clear on protected keys but
    NOT setItem(key,""/"null") -- and its setItem wrapper deletes
@@ -5315,7 +5315,7 @@ window.NX_SEEK66={scan:scan};
 var FEAT={622:1,623:1,624:1,625:1,626:1,629:1,633:1,641:1,643:1,651:1,653:1,
  655:1,656:1,657:1,658:1,659:1,660:1,661:1,663:1,664:1,665:1,666:1,667:1,
  668:1,669:1,670:1,671:1,672:1,673:1,674:1,675:1,676:1,677:1,678:1,679:1,
- 681:1,682:1,683:1,684:1};
+ 681:1,682:1,683:1,684:1,776:1,777:1};
 var LOGO='assets/logo-nexora-cn.png';
 try{var st=document.createElement('style');st.id='nxFeatBadge66Style';
  st.textContent=
@@ -5689,4 +5689,321 @@ window.NX_PSA66={
  /* local verification only: force next-swipe insertion */
  triggerNow:function(){try{pending=true;return insertPending();}
   catch(e){return false;}}};
+}catch(e){}})();
+/* NX_POOL67 (4.18.67 minimal increment, local pack, NOT deployed):
+   User feedback: recommend loops only a few, others never load;
+   playback stalls; mainland slow / VPN fast; featured black-frame
+   white-text badge + hot-only-on-profile must show; 776-777 new
+   featured. Root causes in 66 (see REPORT-67.md):
+   - 4.18.8 resetSeen only fires on empty feed; 4.18.15 only
+     uniq<=2, clears seen but keeps a small/stale flowBatch.ids,
+     so the same few keep looping. 65 flow-state whitelist now
+     faithfully persists that bad batch. No ids-size / seen-full /
+     sequence-loop validation existed.
+   - Featured hard-coded 39 (622..684, 662 excluded) in 8 places;
+     776-777 absent. Body arrays direct-edited in 67 (2x FEATURED,
+     3x FEAT, feat-R2 IDS, 2x MIG65); this module runtime-patches
+     the exposed refs again (idempotent, covers partial cache),
+     classifies stored localdb posts and injects grid cards.
+   - Stall: stream55 reloads 2.5s then nextLine, 64 reloads same
+     src once per element ever (__nx64retried never reset, paused
+     frozen excluded). 67 adds: current video waiting/stalled/
+     frozen 4s -> switch mirror once, 8s -> click-retry button.
+   Pool reset deletes ONLY nexcn.flowBatch + nexcn.a1round.
+   Login keys, localdb (likes/collects), flowPool/flowDwell are
+   never touched. Manifest target 807 is informational only:
+   a 684 library is healthy and never triggers a reset by itself.
+   Single-audio (65) untouched: retry only play()s the centred
+   video, never unmutes; 65 play-capture silences the rest. */
+(function(){'use strict';try{
+if(window.NX_POOL67)return;window.NX_POOL67=true;
+var FEAT41=[622,623,624,625,626,629,633,641,643,651,653,655,656,657,
+ 658,659,660,661,663,664,665,666,667,668,669,670,671,672,673,674,675,
+ 676,677,678,679,681,682,683,684,776,777];
+var FSET={};FEAT41.forEach(function(n){FSET[n]=1;});
+function isFeaturedId(id){var m=String(id==null?'':id)
+ .match(/(\d+)\s*$/);return !!(m&&FSET[+m[1]]);}
+function isHot(likes,comments){
+ return (likes>=500&&comments>=80)||(likes>=800&&comments>=30);}
+/* Pure pool decision (stub-tested). Guards vs 66 false positives:
+   ids<20 / seen-full only interrupt when the feed already looks
+   small (uniq<=6); uniq<=3 needs corroboration (dup slides /
+   starter fallback / few remote posts / stale hit) because a
+   windowed feed legitimately shows ~3 slides. Sequence loop
+   (last >=8 centred, <=3 distinct) is the direct few-loop sign. */
+function decidePool(s){
+ if(!s||s.maintenance||s.hidden||!s.hasFeed)return null;
+ if(s.seqLen>=8&&s.seqDistinct<=3)return 'few-loop-seq';
+ if(s.idsLen>0&&s.idsLen<20&&(s.uniq<=6||s.unseen<=2))
+  return 'small-batch';
+ if(s.idsLen>=20&&s.seenLen>=s.idsLen-2&&s.uniq<=6)
+  return 'seen-full';
+ if(s.uniq<=3&&s.uniqMs>=6000&&(s.dup||s.starter
+    ||s.remotePosts<=10||(s.idsLen>0&&s.hit<10)))
+  return 'few-loop';
+ return null;}
+function stallAction(s){
+ if(!s||s.userPaused||s.ended||s.playing)return 'none';
+ if(s.ms>=8000&&!s.shown)return 'retry';
+ if(s.ms>=4000&&!s.switched)return 'switch';
+ return 'none';}
+function lsJson(k){try{return JSON.parse(
+ localStorage.getItem(k)||'null');}catch(e){return null;}}
+function maintOn(){return !!window.__NX_MAINTENANCE_ENFORCED;}
+/* --- 1) featured 776-777 runtime patch (belt and braces) --- */
+function patchFeatured(){
+ try{[window.NX_RECOVERY64,window.NX_RECOVERY65,
+   window.NX_FEATBADGE66].forEach(function(o){
+   if(o&&o.featured&&!Array.isArray(o.featured)){
+    o.featured[776]=1;o.featured[777]=1;}});
+  [[window.NX_FEATURED_CACHE,'FEATURED'],
+   [window.NX_DOWNTIME46,'featured']].forEach(function(pair){
+   var o=pair[0],arr=o&&o[pair[1]];
+   if(Array.isArray(arr)){[776,777].forEach(function(id){
+    if(arr.indexOf(id)<0)arr.push(id);});}});
+  var ids=window.NX_FEAT_R2_55&&window.NX_FEAT_R2_55.IDS;
+  if(Array.isArray(ids)){[776,777].forEach(function(id){
+   if(ids.indexOf(id)<0)ids.unshift(id);});}
+ }catch(e){}}
+var lastClassify=0;
+function classifyStored(){
+ if(Date.now()-lastClassify<30000)return;lastClassify=Date.now();
+ try{var db=lsJson('nexcn.localdb');if(!db||!db.posts)return;
+  var ch=false;
+  db.posts.forEach(function(p){if(!p)return;
+   var id=String(p.id||'').replace(/^p-remote-/,'');
+   if(id==='internal-776'||id==='internal-777'){
+    if(!p.featured||!p.featuredBoard
+       ||p.authorId!=='bot-jingxuan'){
+     p.featured=true;p.featuredBoard=true;
+     p.authorId='bot-jingxuan';p.author='奈索拉精选';
+     p.sourceLabel='视频来源于站外，侵权删除';
+     p.sections=p.sections||[];
+     if(p.sections.indexOf('featured')<0)
+      p.sections.push('featured');
+     ch=true;}}});
+  if(ch)localStorage.setItem('nexcn.localdb',JSON.stringify(db));
+ }catch(e){}}
+function injectFeatCards(){
+ try{var grid=document.getElementById('nxFeatGrid');
+  if(!grid||!grid.children||!grid.children.length)return;
+  [776,777].forEach(function(id){
+   if(grid.querySelector('[data-nx-feat55="'+id+'"]')
+      ||grid.querySelector('[data-nx-feat="internal-'+id+'"]'))
+    return;
+   var b=document.createElement('button');
+   b.type='button';b.className='nx-feat-card';
+   b.setAttribute('data-nx-feat55',String(id));
+   b.innerHTML='<span class="nx-feat-cover" style="display:flex;'
+    +'align-items:center;justify-content:center;'
+    +'background:linear-gradient(160deg,#2b1055,#7597de);'
+    +'min-height:180px"><span class="nx-feat-play" '
+    +'style="font-size:34px;color:#fff">▶</span></span>'
+    +'<span class="nx-feat-title">精选视频 internal-'+id+'</span>'
+    +'<span class="nx-feat-meta"><span>奈索拉精选</span>'
+    +'<span>精选</span></span>';
+   b.onclick=function(ev){ev.stopPropagation();
+    try{if(window.NX_FEAT_R2_55&&NX_FEAT_R2_55.play)
+     NX_FEAT_R2_55.play(id);}catch(e){}};
+   grid.insertBefore(b,grid.firstChild);});
+ }catch(e){}}
+/* --- 2) recommend full-library pool reset --- */
+var lastReset=0,lastReason='',resetTimes=[],uniqSince=0,seq=[],
+ lastPool=null;
+function resetPool(reason){
+ var now=Date.now();
+ if(now-lastReset<90000)return false; /* cooldown */
+ resetTimes=resetTimes.filter(function(t){return now-t<600000;});
+ if(resetTimes.length>=3)return false; /* max 3 / 10min */
+ lastReset=now;lastReason=reason;resetTimes.push(now);
+ seq=[];uniqSince=0;
+ /* ONLY these two residual batch keys. Never login keys
+    (nexcn.token/me/serverToken/serverSession/refreshToken/
+    serverRefreshToken), never localdb/flowPool/flowDwell. */
+ try{localStorage.removeItem('nexcn.flowBatch');}catch(e){}
+ try{localStorage.removeItem('nexcn.a1round');}catch(e){}
+ var done=false;
+ function load(){if(done)return;done=true;
+  try{if(window.NEXORA_APP&&NEXORA_APP.loadVideoFeed)
+   NEXORA_APP.loadVideoFeed();}catch(e){}
+  lastClassify=0;classifyStored();}
+ try{var pr=window.NX_REMOTE_ROTATION
+   &&NX_REMOTE_ROTATION.refresh&&NX_REMOTE_ROTATION.refresh();
+  if(pr&&pr.then){pr.then(load,load);setTimeout(load,8000);}
+  else load();
+ }catch(e){load();}
+ try{localStorage.setItem('nxPool67',JSON.stringify(
+  {at:now,reason:reason,target:807,compat:684}));}catch(e){}
+ return true;}
+function slideKey(slide){
+ var v=slide.querySelector&&slide.querySelector('video');
+ var src=((v&&(v.currentSrc||v.getAttribute('src')||''))+' '
+  +(v?v.getAttribute('poster')||'':'')+' '
+  +(slide.getAttribute('data-vslide')||''));
+ var m=src.match(/internal-(\d+)/);
+ if(m)return 'internal-'+m[1];
+ return slide.getAttribute('data-vslide')||'';}
+function centredSlide(slides){
+ var best=null,bd=1e18;
+ slides.forEach(function(s){try{
+  var r=s.getBoundingClientRect();
+  if(!r.height)return;
+  var d=Math.abs((r.top+r.bottom)/2-innerHeight/2);
+  if(d<bd){bd=d;best=s;}}catch(e){}});
+ return best;}
+function poolState(){
+ var feed=document.getElementById('videoFeed');
+ var slides=feed?[].slice.call(
+  feed.querySelectorAll('.videoslide')):[];
+ var seen={},uniq=0,dup=false,starter=false;
+ slides.forEach(function(s){
+  if(s.getAttribute('data-psa'))return;
+  var k=slideKey(s);if(!k)return;
+  if(k.indexOf('starter-')===0||s.getAttribute('data-vslide')
+     &&String(s.getAttribute('data-vslide')).indexOf('starter-')===0)
+   starter=true;
+  if(seen[k])dup=true;else{seen[k]=1;uniq++;}});
+ var fb=lsJson('nexcn.flowBatch');
+ var ids=(fb&&Array.isArray(fb.ids))?fb.ids:[];
+ var seenArr=(fb&&Array.isArray(fb.seen))?fb.seen:[];
+ var db=lsJson('nexcn.localdb');
+ var remote={},remotePosts=0;
+ ((db&&db.posts)||[]).forEach(function(p){
+  if(p&&p.remoteVideo){remote[p.id]=1;remotePosts++;}});
+ var hit=ids.filter(function(id){
+  return remote['p-remote-'+id]||remote[id];}).length;
+ var cur=centredSlide(slides);
+ var curKey=cur&&!cur.getAttribute('data-psa')?slideKey(cur):'';
+ if(curKey&&seq[seq.length-1]!==curKey){
+  seq.push(curKey);if(seq.length>12)seq.shift();}
+ var seqSeen={},seqDistinct=0;
+ seq.forEach(function(k){if(!seqSeen[k]){seqSeen[k]=1;
+  seqDistinct++;}});
+ var now=Date.now();
+ if(uniq<=3&&slides.length){if(!uniqSince)uniqSince=now;}
+ else uniqSince=0;
+ return{maintenance:maintOn(),hidden:!!document.hidden,
+  hasFeed:!!feed&&slides.length>0,idsLen:ids.length,
+  seenLen:seenArr.length,unseen:Math.max(0,ids.length-seenArr.length),
+  uniq:uniq,uniqMs:uniqSince?now-uniqSince:0,dup:dup,
+  starter:starter,remotePosts:remotePosts,hit:hit,
+  seqLen:seq.length,seqDistinct:seqDistinct,
+  target:807,compat:684};}
+/* --- 3) stall: 4s switch mirror once, 8s click-retry --- */
+try{var st67=document.createElement('style');st67.id='nxPool67Style';
+ st67.textContent='.nx67-retry{position:absolute;left:50%;top:62%;'
+  +'transform:translateX(-50%);z-index:41;border:0;'
+  +'border-radius:999px;padding:10px 22px;font-size:15px;'
+  +'font-weight:800;background:rgba(0,0,0,.72);color:#fff;'
+  +'cursor:pointer}';
+ (document.head||document.documentElement).appendChild(st67);
+}catch(e){}
+var stallState=(typeof WeakMap!=='undefined')?new WeakMap():null;
+function userPaused(v){
+ try{if(v.dataset&&v.dataset.nxUserPaused==='1')return true;
+  if(v.__nxUserPaused)return true;
+  var sl=v.closest&&v.closest('.videoslide');
+  if(sl&&sl.dataset&&sl.dataset.nxUserPaused==='1')return true;
+ }catch(e){}return false;}
+function visRatio(v){try{var r=v.getBoundingClientRect();
+ if(!r.width||!r.height)return 0;
+ var w=Math.min(r.right,innerWidth)-Math.max(r.left,0);
+ var h=Math.min(r.bottom,innerHeight)-Math.max(r.top,0);
+ return Math.max(0,w)*Math.max(0,h)/(r.width*r.height);
+}catch(e){return 0;}}
+function reloadOrNext(v,why){
+ var pos=0;try{pos=v.currentTime||0;}catch(e){}
+ try{if(window.NX_STREAM55&&NX_STREAM55.nextLine
+     &&NX_STREAM55.nextLine(v,why))return true;}catch(e){}
+ try{var s=v.currentSrc||v.getAttribute('src');
+  if(s){v.src=s;}v.load();
+  if(pos>0.5)v.addEventListener('loadedmetadata',function h(){
+   v.removeEventListener('loadedmetadata',h);
+   try{v.currentTime=pos;}catch(e){}});
+  var p=v.play&&v.play();if(p&&p.catch)p.catch(function(){});
+  return true;}catch(e){return false;}}
+function showRetry67(v){
+ var slide=(v.closest&&v.closest('.videoslide'))||v.parentElement;
+ if(!slide||slide.querySelector('.nx67-retry,.nx64-retry'))return;
+ var b=document.createElement('button');b.type='button';
+ b.className='nx67-retry';b.textContent='加载较慢，点击重试';
+ b.onclick=function(ev){ev.stopPropagation();b.remove();
+  var s=stallState&&stallState.get(v);
+  if(s){s.since=Date.now();s.switched=false;s.shown=false;}
+  try{v.__nx64retried=0;}catch(e){}
+  if(visRatio(v)>=0.5)reloadOrNext(v,'nx67-click-retry');};
+ slide.appendChild(b);}
+function tickStall(){
+ if(maintOn()||document.hidden||!stallState)return;
+ var feed=document.getElementById('videoFeed');if(!feed)return;
+ var slides=[].slice.call(feed.querySelectorAll('.videoslide'));
+ var cur=centredSlide(slides);if(!cur)return;
+ var v=cur.querySelector('video');
+ if(!v||v.srcObject||visRatio(v)<0.5)return;
+ var src=v.currentSrc||v.getAttribute('src')||'';
+ if(!src)return;
+ var s=stallState.get(v);
+ if(!s||s.src!==src){s={src:src,since:0,switched:false,
+  shown:false,lastTime:-1};stallState.set(v,s);
+  try{v.__nx64retried=0;}catch(e){}}
+ var playing=!v.paused&&v.readyState>=3
+  &&v.currentTime>s.lastTime+0.05;
+ s.lastTime=v.currentTime||0;
+ if(playing||v.ended||userPaused(v)){
+  s.since=0;s.switched=false;s.shown=false;
+  try{v.__nx64retried=0;}catch(e){}
+  var old=cur.querySelector('.nx67-retry');
+  if(old)old.remove();
+  return;}
+ var stuck=v.readyState<3||v.paused;
+ if(!stuck){s.since=0;return;}
+ if(!s.since)s.since=Date.now();
+ var act=stallAction({ms:Date.now()-s.since,
+  switched:s.switched,shown:s.shown,userPaused:false,
+  ended:false,playing:false});
+ if(act==='switch'){s.switched=true;
+  reloadOrNext(v,'nx67-stall4s');
+  try{if(window.NX_RECOVERY65&&NX_RECOVERY65.enforceSingle)
+   NX_RECOVERY65.enforceSingle();}catch(e){}}
+ else if(act==='retry'){s.shown=true;showRetry67(v);}}
+['waiting','stalled'].forEach(function(ev){
+ document.addEventListener(ev,function(e){
+  try{var v=e.target;
+   if(!v||v.tagName!=='VIDEO'||!stallState)return;
+   var s=stallState.get(v);
+   if(s&&!s.since)s.since=Date.now();}catch(err){}},true);});
+/* --- 4) badges: featured 41 show, hot profile-only --- */
+function badgeCleanup(){
+ try{document.querySelectorAll('.nx66-hot').forEach(function(h){
+   if(!h.closest||!h.closest('#userProfilePage,#profileList'))
+    h.remove();});
+  var needDecorate=false;
+  document.querySelectorAll('#videoFeed .videoslide')
+   .forEach(function(slide){
+    var id=slideKey(slide);
+    var badge=slide.querySelector('.nx66-feat');
+    if(slide.getAttribute('data-psa')){
+     if(badge)badge.remove();return;}
+    if(id&&!isFeaturedId(id)&&badge)badge.remove();
+    if(id&&isFeaturedId(id)&&!badge)needDecorate=true;});
+  if(needDecorate&&window.NX_FEATBADGE66
+     &&NX_FEATBADGE66.decorate)NX_FEATBADGE66.decorate();
+ }catch(e){}}
+function scan(){
+ if(maintOn())return;
+ patchFeatured();classifyStored();injectFeatCards();
+ badgeCleanup();tickStall();
+ if(document.hidden)return;
+ lastPool=poolState();
+ var reason=decidePool(lastPool);
+ if(reason)resetPool(reason);}
+patchFeatured();classifyStored();
+setInterval(scan,1000);scan();
+window.NX_POOL67={version:'4.18.67',featured:FEAT41,
+ isFeaturedId:isFeaturedId,isHot:isHot,decidePool:decidePool,
+ stallAction:stallAction,resetPool:resetPool,scan:scan,
+ patchFeatured:patchFeatured,
+ status:function(){return{lastReset:lastReset,
+  lastReason:lastReason,resets:resetTimes.length,
+  target:807,compat:684,pool:lastPool};}};
 }catch(e){}})();
