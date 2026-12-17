@@ -1,0 +1,23 @@
+name: upload-media-657-666
+on:
+  push:
+    paths: ['.github/workflows/upload-media-657-666.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Assemble and verify 657-666 pack
+        run: |
+          cat media-parts-657-666/part-* > media-657-666.tar
+          echo "0e8ef0c41bbd44517a7ce999aeb0ffcb735431f80091102394366b47e1081529  media-657-666.tar" | sha256sum -c -
+          mkdir media && tar -xf media-657-666.tar -C media && ls -lh media/
+          python3 -c "import json;m=json.load(open('media/rotation-manifest.json'));assert m['count']==666 and len(m['items'])==666 and m['items'][-1]['id']=='internal-666';print('manifest 666 ok')"
+      - name: Upload to media-v1 release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload media-v1 media/internal-*.mp4 media/rotation-manifest.json --clobber --repo ${{ github.repository }}

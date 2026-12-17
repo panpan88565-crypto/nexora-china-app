@@ -1,0 +1,26 @@
+name: upload-covers-657-666
+on:
+  push:
+    paths: ['.github/workflows/upload-covers-657-666.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Assemble and verify covers 657-666 pack
+        run: |
+          cat covers-parts-657-666/part-* > covers-657-666.tar
+          echo "0ecc6dff1e21f8cd5ac58df0c7be0fa5f84e5fb5c22085eb800cb52b9f8fe628  covers-657-666.tar" | sha256sum -c -
+          mkdir covers && tar -xf covers-657-666.tar -C covers
+          ls covers/internal-*.jpg | wc -l
+          test "$(ls covers/internal-*.jpg | wc -l)" = "10"
+          echo "covers 657-666 ok"
+      - name: Upload to covers-v1 release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload covers-v1 covers/internal-*.jpg --clobber --repo ${{ github.repository }}
+          gh release view covers-v1 --repo ${{ github.repository }} --json assets --jq '.assets | length'
