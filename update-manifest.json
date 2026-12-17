@@ -3,22 +3,22 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "7eb02bc9bfaba4b83a50e68360b995bda68186a9b34492b553d8e2b2cf6c27d6",
+      "hash": "dd9f691fb7e74833e082c6cf12895a9ee93b1affb87cfa5f3f71531df7a2d43a",
       "path": "maint-20261216.js",
-      "size": 290580,
+      "size": 335570,
       "url": "https://gh-proxy.org/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     },
     {
-      "hash": "c19a5bbf8a96bd200a23184003045ef0d1f2fb26b2fe629caca7f6c220e2393b",
+      "hash": "94c3cd7a86de640e97d51c32a59bbc8c83264333ae9c1b596da57110f3167a4b",
       "path": "maintenance.json",
-      "size": 445,
+      "size": 316,
       "url": "https://gh-proxy.org/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maintenance.json"
     }
   ],
-  "generatedAt": "2026-12-16T16:52:00Z",
+  "generatedAt": "2026-12-17T00:00:00Z",
   "minShellVersion": 36,
-  "notes": "数据保护功能维护：防火墙级拦截，维护期间无法刷视频，登录不受影响，明早8点恢复。含评论区点击账号进主页修复。",
-  "resourceVersion": "4.18.63",
+  "notes": "恢复版66:维护结束+65第二批(登录永不清/单活动音频含audio/精选只39源头分离/推荐批次状态修复/非迁移条目跳过404低码率首发/语音状态看门狗/手写缓存)+视频页可拖动进度条(用户名/文案下方贴视频底部、底部导航上方,细线+白圆点,拖动显示时长,松手seek,不与上下滑/点击暂停冲突)。紫屏需客户端补丁。未部署,08:00后下发。 精选黑框白字小号贴紧LOGO同字体高带›跳精选板块(推荐页);热点只主页作品列表不对推荐页显示,账面赞>=500评论>=80或赞>=800评论>=30。 公益广告插播(NX_PSA66):9条中国本土公益(psa-01..09独立编号不占778+),前台活动每轮随机30-60分钟触发、下一次上滑插入、9条轮播循环、奈索拉公益官方号+休息提示,禁下载/保存/复制链接;URL清单psa-manifest.json占位为空时不插播,明早传R2填URL后随包下发清单。",
+  "resourceVersion": "4.18.66",
   "shellVersion": 68,
   "targetVersion": "4.18.2",
   "updatePolicy": {

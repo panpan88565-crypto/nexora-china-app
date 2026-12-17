@@ -1,13 +1,13 @@
 {
-  "active": true,
+  "active": false,
   "endsAt": "2026-12-17T08:00:00+08:00",
-  "enforce": true,
-  "etaText": "预计12月17日08:00恢复",
-  "hardBlock": true,
-  "id": "downtime-20261217-63",
-  "mode": "downtime",
-  "reason": "数据保护功能维护：视频慢慢导入新库。维护期间无法进入应用，登录状态不受影响。",
-  "resourceVersion": "4.18.63",
-  "title": "数据保护功能维护",
-  "updatedAt": "2026-12-17T00:52:00+08:00"
+  "enforce": false,
+  "etaText": "",
+  "hardBlock": false,
+  "id": "none",
+  "mode": "temporary",
+  "reason": "数据保护功能维护已结束",
+  "resourceVersion": "4.18.66",
+  "title": "维护已结束",
+  "updatedAt": "2026-12-17T08:00:00+08:00"
 }

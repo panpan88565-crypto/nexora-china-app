@@ -1,4 +1,4 @@
-/* 4.18.63: 数据保护功能维护 firewall wall; server hardBlock all API 503; exit buttons; login preserved; comment-profile fix retained. */
+/* 4.18.65 recovery (deploy after 08:00): active:false, wall63 retained+expired, second-batch fixes (NX_RECOVERY65 tail). Based on 4.18.64. Based on 4.18.63: 数据保护功能维护 firewall wall; server hardBlock all API 503; exit buttons; login preserved; comment-profile fix retained. */
 /* NX_WALL63 FIRST+FORTIFIED: unconditional until 2026-12-17T08:00+08:00.
    Captures every input, kills media streams, blocks fetch/XHR except
    maintenance+resource update, overlay topmost re-mounted. No exemption. */
@@ -4233,6 +4233,11 @@ function candidates(u){
  if(t.indexOf('covers-')===0)return[MIRROR+GH+t,CN+'/media/'+t];
  var lt=lowTail(t),ot=origTail(t);
  if(!lt)return[MIRROR+GH+ot,CN+'/media/'+ot,MIRROR2+GH+ot];
+ /* 4.18.65: R2 low exists only for featured39+samples(200/321/442/563);
+    other ids 404 on R2-low + Hangzhou-low before mirror = two wasted
+    round trips per video. Non-migrated: mirror orig first directly. */
+ var MIG65={200:1,321:1,442:1,563:1,622:1,623:1,624:1,625:1,626:1,629:1,633:1,641:1,643:1,651:1,653:1,655:1,656:1,657:1,658:1,659:1,660:1,661:1,663:1,664:1,665:1,666:1,667:1,668:1,669:1,670:1,671:1,672:1,673:1,674:1,675:1,676:1,677:1,678:1,679:1,681:1,682:1,683:1,684:1};
+ if(!MIG65[idOf(t)])return[MIRROR+GH+ot,MIRROR2+GH+ot,CN+'/media/'+ot];
  var out=[R2+'/'+lt,CN+'/media/'+lt,MIRROR+GH+ot,MIRROR2+GH+ot,CN+'/media/'+ot];
  return out.filter(function(x,i){return out.indexOf(x)===i;});}
 function probeLow(){
@@ -4368,6 +4373,10 @@ function candidates(orig){
  if(t.indexOf('covers-')===0)return[MIRROR+GH+t,CN+'/media/'+t];
  var lt=lowTail(t),ot=origTail(t);
  if(!lt)return[MIRROR+GH+ot,CN+'/media/'+ot,MIRROR2+GH+ot];
+ /* 4.18.65: see cnfast52 MIG65 note -- non-migrated ids skip the
+    guaranteed-404 R2-low/Hangzhou-low hops, mirror orig first. */
+ var MIG65={200:1,321:1,442:1,563:1,622:1,623:1,624:1,625:1,626:1,629:1,633:1,641:1,643:1,651:1,653:1,655:1,656:1,657:1,658:1,659:1,660:1,661:1,663:1,664:1,665:1,666:1,667:1,668:1,669:1,670:1,671:1,672:1,673:1,674:1,675:1,676:1,677:1,678:1,679:1,681:1,682:1,683:1,684:1};
+ if(!MIG65[idOf(t)])return[MIRROR+GH+ot,MIRROR2+GH+ot,CN+'/media/'+ot];
  var out=[R2+'/'+lt,CN+'/media/'+lt,MIRROR+GH+ot,
   MIRROR2+GH+ot,CN+'/media/'+ot];
  return out.filter(function(u,i){return out.indexOf(u)===i;});}
@@ -4482,7 +4491,7 @@ function prefetchNext(videos,act){
  coverFirst(nxt);
  var url=candidates(orig)[0];
  try{var ctl=('AbortController' in window)?new AbortController():null;
-  fetch(url,{headers:{Range:'bytes=0-262143'},
+  fetch(url,{headers:{Range:'bytes=0-65535'},/*4.18.65: prefetch restraint, was 256KB*/
    signal:ctl?ctl.signal:undefined}).then(function(r){
     if(r.body&&r.body.cancel)r.body.cancel();
    }).catch(function(){});}catch(e){}}
@@ -4555,10 +4564,10 @@ window.__nxStore55=window.NX_STREAM55;
  if(window.__NX_FEAT_R2_55__)return;window.__NX_FEAT_R2_55__=1;
  var R2='https://pub-10124ffe502d48efbfe5c6a143c7a1c3.r2.dev';
  var CN='http://118.178.227.224';
- var IDS=[684,683,682,681,679,678,677,676,675,674,673,672,671,670,669,668,667,666,665,664,663,661,660,659,658,657,656,655,653,651,643,641,633,629,626,625,624,623,622,563,442,321,200];
+ var IDS=[684,683,682,681,679,678,677,676,675,674,673,672,671,670,669,668,667,666,665,664,663,661,660,659,658,657,656,655,653,651,643,641,633,629,626,625,624,623,622];
  function esc(s){return String(s||'').replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
  function lowUrl(id){return R2+'/media-low-v1/internal-'+id+'-low.mp4';}
- function lines(id){return[R2+'/media-v1/internal-'+id+'.mp4',lowUrl(id),
+ function lines(id){return[lowUrl(id), /*4.18.65: featured orig not on R2 yet, low first (was 404 hop)*/
   CN+'/media/media-low-v1/internal-'+id+'-low.mp4',
   'https://gh-proxy.org/https://github.com/panpan88565-crypto/nexora-china-app/releases/download/media-v1/internal-'+id+'.mp4',
   CN+'/media/media-v1/internal-'+id+'.mp4'];}
@@ -4622,7 +4631,7 @@ window.__nxStore55=window.NX_STREAM55;
    var src=v.currentSrc||v.getAttribute('src')||'';
    var id=idOf(src);if(!id||v.paused||v.readyState<3)return;
    var buf=0;try{if(v.buffered.length)buf=v.buffered.end(v.buffered.length-1)-v.currentTime;}catch(e){}
-   if(/media-low-v1/.test(src)&&!v.__nxUp55&&v.currentTime>3&&buf>8){
+   if(false&&/media-low-v1/.test(src)&&!v.__nxUp55&&v.currentTime>3&&buf>8){/*4.18.65: R2 orig not uploaded, upgrade swap would 404/stall; re-enable after orig migration*/
     v.__nxUp55=1;swap(v,R2+'/media-v1/internal-'+id+'.mp4');}
    else if(/\/media-v1\//.test(src)&&v.__nxUp55&&buf<1&&v.currentTime>5){
     v.__nxUp55=0;v.__nxUp55done=1;swap(v,R2+'/media-low-v1/internal-'+id+'-low.mp4');}
@@ -4797,3 +4806,887 @@ document.addEventListener('click',function(e){
    openProfile(found.id,found.name,rimg?rimg.src:'');}}
 },true);
 })();
+
+/* NX_RECOVERY64 (4.18.64, deploy AFTER 2026-12-17T08:00+08:00):
+   GPT prescription recovery: holiday pill no-obscure, top no-overlap,
+   featured/recommend separation, unread badge truth, play-fail retry
+   (no frozen button), single-active audio, comment-profile retained
+   (NX_CPROFILE62 above), richer search keywords/themes.
+   Wall63 retained: header+tail auto-expire 08:00; maintenance.json
+   active:false v64 lifts tail wall (>=63, newer updatedAt, twice).
+   Purple startup flash: CLIENT PATCH REQUIRED (native shell window
+   background hardcoded purple; v4.18.3 black-shell APK prepared,
+   not published) - resource patch can only shorten, not remove. */
+(function(){'use strict';if(window.NX_RECOVERY64)return;window.NX_RECOVERY64=true;
+var END=Date.parse('2026-12-17T08:00:00+08:00');
+function maintOn(){return Date.now()<END||!!window.__NX_MAINTENANCE_ENFORCED;}
+/* --- 1) top layout + holiday pill: pill sits BELOW channel bar,
+   compact, low z, never over title/play/comments/bottom nav --- */
+try{var st=document.createElement('style');st.id='nxRecovery64Style';
+ st.textContent=
+ '#nxTopbar{padding-top:env(safe-area-inset-top,0px)!important;box-sizing:border-box!important}'
+ +'#nxTopbar .nx-channels{margin-top:0!important}'
+ +'.nx-holiday-pill{top:calc(env(safe-area-inset-top,0px) + 56px)!important;z-index:60!important;'
+ +'max-width:86vw!important;padding:5px 10px!important;font-size:12px!important;gap:6px!important;'
+ +'max-height:32px!important;overflow:hidden!important;box-shadow:0 4px 14px rgba(0,0,0,.22)!important}'
+ +'.nx-holiday-pill small{display:none!important}'
+ +'body.nx-comments-open .nx-holiday-pill,body.nx-camera-open .nx-holiday-pill,'
+ +'body.nx-profile-open .nx-holiday-pill,body.nx-dm-open .nx-holiday-pill{display:none!important}'
+ +'.videoslide .nx-danmaku-layer{top:calc(env(safe-area-inset-top,0px) + 96px)!important}'
+ +'.nx64-retry{position:absolute;left:50%;top:58%;transform:translateX(-50%);z-index:40;'
+ +'border:0;border-radius:999px;padding:10px 22px;font-size:15px;font-weight:800;'
+ +'background:rgba(0,0,0,.72);color:#fff;cursor:pointer}'
+ +'.nx64-kw{display:flex;flex-wrap:wrap;gap:8px;padding:10px 14px}'
+ +'.nx64-kw button{border:0;border-radius:999px;padding:7px 13px;font-size:13px;'
+ +'background:rgba(127,127,160,.18);color:inherit;cursor:pointer}';
+ (document.head||document.documentElement).appendChild(st);}catch(e){}
+/* --- 2) featured/recommend separation: featured grid only the 39
+   designated ids; sample/recommend ids (200/321/442/563) removed.
+   Recommend pool untouched (featured may also carousel per rule). --- */
+var FEAT={622:1,623:1,624:1,625:1,626:1,629:1,633:1,641:1,643:1,651:1,653:1,
+ 655:1,656:1,657:1,658:1,659:1,660:1,661:1,663:1,664:1,665:1,666:1,667:1,
+ 668:1,669:1,670:1,671:1,672:1,673:1,674:1,675:1,676:1,677:1,678:1,679:1,
+ 681:1,682:1,683:1,684:1};
+function purgeFeatured(){var g=document.getElementById('nxFeatGrid');if(!g)return;
+ g.querySelectorAll('[data-nx-feat55]').forEach(function(c){
+  if(!FEAT[+c.getAttribute('data-nx-feat55')])c.remove();});}
+/* --- 3) unread badge truth: badge only with real unread count;
+   opening messages marks read locally + clears badge; no residual. --- */
+function badgeEls(){return document.querySelectorAll(
+ '[data-nx-badge],.nx-badge,.nx-unread-dot,.nx-msg-dot,#nxMsgBadge');}
+function fixBadge(){try{
+ var raw=localStorage.getItem('nx.unread.count');
+ var n=raw==null?null:parseInt(raw,10);
+ badgeEls().forEach(function(b){
+  var t=(b.textContent||'').trim();
+  var num=t===''?null:parseInt(t,10);
+  if(n!==null&&!isNaN(n)){ /* server-synced count is authority */
+   if(n<=0){b.style.display='none';b.textContent='';}
+   else{b.style.display='';b.textContent=n>99?'99+':String(n);}}
+  else if(num!==null&&!isNaN(num)&&num<=0){b.style.display='none';}});}catch(e){}}
+document.addEventListener('click',function(e){
+ if(maintOn())return;var t=e.target;if(!t||!t.closest)return;
+ if(t.closest('[data-tab="messages"],[data-tab="msg"],[data-nx="messages"]')){
+  try{localStorage.setItem('nx.unread.count','0');}catch(x){}
+  setTimeout(fixBadge,300);}},true);
+/* --- 4) single-active audio + play-fail retry, no frozen button:
+   only the most-visible playing video may be unmuted; others pause.
+   error/stalled>4s on current: reload src once, then show retry btn. --- */
+function videos(){return Array.prototype.slice.call(
+ document.querySelectorAll('#videoFeed video,.videoslide video,#nxFeatVideo55'));}
+function visibleRatio(v){try{var r=v.getBoundingClientRect();
+ var h=Math.min(r.bottom,innerHeight)-Math.max(r.top,0);
+ return r.height>0?Math.max(0,h)/r.height:0;}catch(e){return 0;}}
+function singleActive(){if(maintOn()||document.hidden)return;
+ var vs=videos().filter(function(v){return !v.paused&&!v.ended;});
+ if(vs.length<2)return;
+ vs.sort(function(a,b){return visibleRatio(b)-visibleRatio(a);});
+ vs.slice(1).forEach(function(v){try{v.muted=true;v.pause();}catch(e){}});}
+document.addEventListener('play',function(e){if(maintOn())return;
+ videos().forEach(function(v){if(v!==e.target){
+  try{v.muted=true;if(!v.paused)v.pause();}catch(x){}}});},true);
+document.addEventListener('visibilitychange',function(){
+ if(document.hidden)videos().forEach(function(v){
+  try{v.pause();}catch(e){}});},true);
+function showRetry(v){var slide=v.closest('.videoslide')||v.parentElement;
+ if(!slide||slide.querySelector('.nx64-retry'))return;
+ var b=document.createElement('button');b.type='button';
+ b.className='nx64-retry';b.textContent='加载失败，点击重试';
+ b.onclick=function(ev){ev.stopPropagation();b.remove();
+  try{var s=v.currentSrc||v.getAttribute('src');
+   v.__nx64retried=0;if(s){v.src=s;}v.load();
+   var p=v.play();if(p&&p.catch)p.catch(function(){});}catch(x){}};
+ slide.appendChild(b);
+ var badge=slide.querySelector('.nx-play-badge');
+ if(badge)badge.classList.remove('show');}
+function watchStall(){if(maintOn()||document.hidden)return;
+ videos().forEach(function(v){
+  if(v.paused||v.ended||v.readyState>=3){v.__nx64stall=0;return;}
+  if(visibleRatio(v)<0.5)return;
+  v.__nx64stall=(v.__nx64stall||0)+1;
+  if(v.__nx64stall>=4){v.__nx64stall=0;
+   if(!v.__nx64retried){v.__nx64retried=1;
+    try{var s=v.currentSrc||v.getAttribute('src');
+     if(s)v.src=s;v.load();var p=v.play();
+     if(p&&p.catch)p.catch(function(){});}catch(e){}}
+   else showRetry(v);}});}
+document.addEventListener('error',function(e){
+ var v=e.target;if(!v||v.tagName!=='VIDEO'||maintOn())return;
+ if(!v.__nx64retried){v.__nx64retried=1;
+  try{v.load();var p=v.play();if(p&&p.catch)p.catch(function(){});}catch(x){}}
+ else showRetry(v);},true);
+/* --- 5) richer keywords/themes for search discovery --- */
+var THEMES=['冬至饺子','雪景','城市夜景','海边日落','山水风光','古镇老街',
+ '美食探店','家常菜','萌宠日常','猫咪','狗狗','旅行打卡','自驾游','露营',
+ '健身日常','穿搭分享','美妆教程','手工DIY','书法绘画','音乐现场','舞蹈',
+ '搞笑日常','治愈系','情感故事','职场日常','校园生活','亲子时光','乡村生活',
+ '非遗文化','汉服','科技数码','汽车','体育赛事','足球','篮球','游戏实况',
+ '影视剪辑','读书分享','摄影技巧','夜市小吃','咖啡日常','花艺绿植'];
+function injectKeywords(){
+ var page=document.querySelector('#searchPage,.nx-search-page,[data-page="search"]');
+ if(!page||page.querySelector('.nx64-kw'))return;
+ var box=document.createElement('div');box.className='nx64-kw';
+ box.innerHTML='<div style="width:100%;font-weight:800;font-size:14px">热门主题</div>'
+  +THEMES.map(function(k){return '<button type="button" data-nx64kw="'+k+'">'+k+'</button>';}).join('');
+ box.addEventListener('click',function(e){
+  var b=e.target.closest&&e.target.closest('[data-nx64kw]');if(!b)return;
+  var kw=b.getAttribute('data-nx64kw');
+  var inp=page.querySelector('input[type="search"],input[type="text"],.nx-search-input input,#searchInput');
+  if(inp){inp.value=kw;
+   inp.dispatchEvent(new Event('input',{bubbles:true}));
+   inp.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));}});
+ var anchor=page.querySelector('.nx-search-hot,.nx-hot-list')||page.firstChild;
+ if(anchor&&anchor.parentNode)anchor.parentNode.insertBefore(box,anchor);
+ else page.appendChild(box);}
+setInterval(function(){purgeFeatured();fixBadge();singleActive();
+ watchStall();injectKeywords();},1000);
+window.NX_RECOVERY64={themes:THEMES,featured:FEAT,purgeFeatured:purgeFeatured,
+ fixBadge:fixBadge,singleActive:singleActive};
+})();
+
+/* NX_RECOVERY65 (4.18.65, local recovery pack, deploy AFTER
+   2026-12-17T08:00+08:00; NOT deployed by this pack):
+   second batch on top of 64: login never cleared by maintenance
+   (setItem-emptying hole closed), single-active audio incl.
+   <audio>, featured-only-39 at toPost source, flowBatch state
+   writes unblocked (stream55 BAN regex matched "flow"), voice
+   status watchdog, handwriting result cache/dedupe.
+   Purple startup flash: CLIENT PATCH REQUIRED (see 64). */
+(function(){'use strict';if(window.NX_RECOVERY65)return;window.NX_RECOVERY65=true;
+var END=Date.parse('2026-12-17T08:00:00+08:00');
+function maintOn(){return Date.now()<END||!!window.__NX_MAINTENANCE_ENFORCED;}
+var FEAT={622:1,623:1,624:1,625:1,626:1,629:1,633:1,641:1,643:1,651:1,653:1,
+ 655:1,656:1,657:1,658:1,659:1,660:1,661:1,663:1,664:1,665:1,666:1,667:1,
+ 668:1,669:1,670:1,671:1,672:1,673:1,674:1,675:1,676:1,677:1,678:1,679:1,
+ 681:1,682:1,683:1,684:1};
+/* --- 1) login preservation, maintenance never clears login ---
+   downtime50 guard blocks removeItem/clear on protected keys but
+   NOT setItem(key,""/"null") -- and its setItem wrapper deletes
+   the backup on emptying, so a maintenance force-logout via
+   store.set(token="") would stick. 65: while maintenance is on,
+   emptying a protected key is refused; manual logout (user taps
+   退出登录/注销, or maintenance off) is untouched. Backup snapshot
+   + restore if keys vanish by another path. */
+var PROTECTED=['nexcn.token','nexcn.me','nexcn.serverToken','nexcn.serverSession',
+ 'nexcn.refreshToken','nexcn.serverRefreshToken'];
+var BACKUP='nxLoginBackup65';
+function lsGet(k){try{return localStorage.getItem(k);}catch(e){return null;}}
+function rawSet(k,v){try{Storage.prototype.setItem.call(localStorage,k,v);}catch(e){}}
+function isEmpty(v){return v==null||v===''||v==='""'||v==='null';}
+function snapshot(){var o={},has=false;
+ PROTECTED.forEach(function(k){var v=lsGet(k);
+  if(!isEmpty(v)){o[k]=v;has=true;}});
+ if(has)rawSet(BACKUP,JSON.stringify(o));return has;}
+function restore(){var b=null;try{b=JSON.parse(lsGet(BACKUP)||'null');}catch(e){}
+ if(!b)return false;var restored=false;
+ PROTECTED.forEach(function(k){if(isEmpty(lsGet(k))&&b[k]){
+  rawSet(k,b[k]);restored=true;}});
+ return restored;}
+var manualLogout=false;
+document.addEventListener('click',function(e){
+ var t=e.target;if(!t||!t.closest)return;
+ var el=t.closest('button,a,[role="button"]');
+ if(el&&/退出登录|注销账号|退出账号/.test(el.textContent||''))manualLogout=true;
+},true);
+try{
+ var prevSet=Storage.prototype.setItem;
+ Storage.prototype.setItem=function(k,v){
+  if(this===localStorage&&PROTECTED.indexOf(String(k))>=0&&isEmpty(v)
+     &&maintOn()&&!manualLogout){
+   return; /* maintenance must not clear login */
+  }
+  var r=prevSet.apply(this,arguments);
+  if(this===localStorage&&PROTECTED.indexOf(String(k))>=0&&!isEmpty(v))
+   snapshot();
+  return r;};
+ var prevRemove=Storage.prototype.removeItem;
+ Storage.prototype.removeItem=function(k){
+  if(this===localStorage&&PROTECTED.indexOf(String(k))>=0&&!manualLogout)
+   return;
+  return prevRemove.apply(this,arguments);};
+}catch(e){}
+if(restore()&&maintOn()){try{
+ if(!sessionStorage.getItem('nx65restored')){
+  sessionStorage.setItem('nx65restored','1');
+  setTimeout(function(){location.reload();},50);}}catch(e){}}
+snapshot();
+/* --- 2) flow state writes unblocked ---
+   stream55 local-inventory ban regex /flow|.../ also matches
+   nexcn.flowBatch/flowPool/flowDwell (batch/seen state, not
+   video inventory), so recommend batch state never persisted:
+   seen/batch reset every refresh -> few/repeated recommends.
+   Whitelist exact state keys via prototype setItem; inventory/
+   offline/mediaCache ban stays. */
+try{
+ var lsPrev=localStorage.setItem;
+ var FLOW_STATE={'nexcn.flowBatch':1,'nexcn.flowPool':1,'nexcn.flowDwell':1};
+ localStorage.setItem=function(k,v){
+  if(FLOW_STATE[String(k)]){
+   return Storage.prototype.setItem.call(localStorage,k,v);}
+  return lsPrev.call(localStorage,k,v);};
+}catch(e){}
+/* --- 3) featured only the designated 39, at the source ---
+   remote-rotation toPost sets featured=!isAgeGated (every item)
+   and sections incl. "featured" for all; authorFor also assigns
+   bot-jingxuan to 1/3 of official items. 64 only purged grid
+   cards. 65 wraps toPost: non-39 lose featured flags/section
+   and the 精选号 authorship. Recommend pool untouched. */
+function patchToPost(){
+ var R=window.NX_REMOTE_ROTATION;
+ if(!R||!R.toPost||R.__nxFeat65)return !!R;
+ var orig=R.toPost;
+ R.toPost=function(it){
+  var p=orig.apply(this,arguments);
+  if(!p)return p;
+  var m=String((it&&it.id)||p.id||'').match(/internal-(\d+)/);
+  var id=m?+m[1]:0;
+  if(FEAT[id]){p.featured=true;p.featuredBoard=true;
+   p.authorId='bot-jingxuan';p.author='奈索拉精选';
+   p.sections=p.sections||[];
+   if(p.sections.indexOf('featured')<0)p.sections.push('featured');}
+  else{p.featured=false;p.featuredBoard=false;
+   if(p.sections)p.sections=p.sections.filter(function(s){
+    return s!=='featured';});
+   if(p.authorId==='bot-jingxuan'){p.authorId='nexora-official';
+    p.author='奈索拉';}}
+  return p;};
+ R.__nxFeat65=1;return true;}
+function purgeFeatured65(){
+ var g=document.getElementById('nxFeatGrid');if(!g)return;
+ g.querySelectorAll('[data-nx-feat55],[data-nx-feat],[data-feat-post]')
+  .forEach(function(c){
+   var raw=c.getAttribute('data-nx-feat55')||c.getAttribute('data-nx-feat')
+    ||c.getAttribute('data-feat-post')||'';
+   var m=String(raw).match(/(\d+)\s*$/);
+   if(!m||!FEAT[+m[1]])c.remove();});}
+/* --- 4) single-active audio, incl. <audio> elements ---
+   On any play: every other media (video+audio, feed/detail/
+   featured) is muted+paused synchronously before the new one
+   sounds. Non-visible video cannot unmute. Background/pagehide
+   pauses everything. Owner is never force-muted by 65 and
+   volume is never touched. */
+function allMedia(){return Array.prototype.slice.call(
+ document.querySelectorAll('video,audio'));}
+function visRatio(v){try{var r=v.getBoundingClientRect();
+ if(!r.width||!r.height)return 0;
+ var w=Math.min(r.right,innerWidth)-Math.max(r.left,0);
+ var h=Math.min(r.bottom,innerHeight)-Math.max(r.top,0);
+ return Math.max(0,w)*Math.max(0,h)/(r.width*r.height);}catch(e){return 0;}}
+function silenceOthers(keep){
+ allMedia().forEach(function(v){
+  if(v!==keep&&!v.srcObject){
+   try{v.muted=true;if(!v.paused)v.pause();}catch(e){}}});}
+document.addEventListener('play',function(e){
+ var v=e.target;if(!v||!/^(VIDEO|AUDIO)$/.test(v.tagName||''))return;
+ if(maintOn()){try{v.muted=true;v.pause();}catch(x){}return;}
+ silenceOthers(v);},true);
+document.addEventListener('volumechange',function(e){
+ var v=e.target;if(!v||v.tagName!=='VIDEO'||v.srcObject)return;
+ if(!v.muted&&!v.paused&&visRatio(v)<0.5){
+  try{v.muted=true;v.pause();}catch(x){}}},true);
+function silenceAll(){allMedia().forEach(function(v){
+ if(!v.srcObject){try{v.pause();}catch(e){}}});}
+document.addEventListener('visibilitychange',function(){
+ if(document.hidden)silenceAll();},true);
+window.addEventListener('pagehide',silenceAll);
+function enforceSingle(){
+ if(maintOn()||document.hidden)return;
+ var sounding=allMedia().filter(function(v){
+  return !v.srcObject&&!v.paused&&!v.ended&&!v.muted;});
+ if(sounding.length<2)return;
+ sounding.sort(function(a,b){return visRatio(b)-visRatio(a);});
+ silenceOthers(sounding[0]);}
+/* --- 5) voice status watchdog ---
+   ASR upload already aborts at 25s x2 attempts and inserts the
+   result into the input; if the status sits on 正在识别/正在听
+   with no change, surface elapsed + retry hint instead of an
+   indefinite silent wait. Internal finish overwrites status. */
+var voiceSince=0,voiceText='';
+function voiceWatch(){
+ var s=document.querySelector('.nx-kb-voice-status');if(!s)return;
+ var t=(s.textContent||'').trim();
+ if(/正在识别|正在听|正在打开麦克风|正在重试|网络慢|服务器忙/.test(t)){
+  if(t!==voiceText){voiceText=t;voiceSince=Date.now();}
+  else if(Date.now()-voiceSince>15000&&t.indexOf('较慢')<0){
+   s.textContent=t.replace(/…?$/,'')+'…网络较慢，再等一下或再点一次重试';
+   voiceText=s.textContent;voiceSince=Date.now();}
+ }else{voiceText='';voiceSince=0;}}
+/* --- 6) handwriting result cache + in-flight dedupe ---
+   handrace already dedupes identical in-flight bodies and races
+   server/Google lanes; 65 adds a small result cache so the same
+   stroke never re-requests. Pinyin is a local dictionary in
+   safekb (no network request to debounce/cache). */
+try{
+ var prevFetch=window.fetch;
+ if(typeof prevFetch==='function'&&!prevFetch.__nx65){
+  var handCache={},handOrder=[],handInflight={};
+  var wrappedFetch=function(input,init){
+   var url=(typeof input==='string')?input:
+    (input&&typeof input.url==='string')?input.url:'';
+   var body=init&&typeof init.body==='string'?init.body:null;
+   var isHand=body&&(url.indexOf('inputtools.google.com')>=0
+    ||url.indexOf('/api/handwriting')>=0);
+   if(!isHand)return prevFetch.apply(this,arguments);
+   if(handCache[body])return Promise.resolve(new Response(
+    handCache[body],{status:200,headers:{
+     'Content-Type':'application/json','x-nx-hand-cache':'1'}}));
+   if(handInflight[body])return handInflight[body].then(function(text){
+    return new Response(text,{status:200,headers:{
+     'Content-Type':'application/json','x-nx-hand-dedupe':'1'}});});
+   var p=prevFetch.apply(this,arguments).then(function(r){
+    return r.clone().text().then(function(text){
+     try{var d=JSON.parse(text);
+      var c=d&&d[1]&&d[1][0]&&d[1][0][1];
+      if(c&&c.length){handCache[body]=text;handOrder.push(body);
+       if(handOrder.length>50)delete handCache[handOrder.shift()];}
+     }catch(e){}
+     return text;});});
+   handInflight[body]=p;
+   var clear=function(){if(handInflight[body]===p)delete handInflight[body];};
+   p.then(clear,clear);
+   return p.then(function(text){
+    return new Response(text,{status:200,headers:{
+     'Content-Type':'application/json'}});});};
+  wrappedFetch.__nx65=1;window.fetch=wrappedFetch;}
+}catch(e){}
+setInterval(function(){patchToPost();purgeFeatured65();
+ enforceSingle();voiceWatch();},500);
+patchToPost();
+window.NX_RECOVERY65={featured:FEAT,patchToPost:patchToPost,
+ purgeFeatured:purgeFeatured65,enforceSingle:enforceSingle,
+ snapshot:snapshot,restore:restore};
+})();
+
+/* NX_SEEK66 (4.18.66, local recovery pack, deploy AFTER
+   2026-12-17T08:00+08:00; NOT deployed by this pack):
+   draggable seek bar on the video feed, per user 2026-12-17
+   01:23-01:24 + reference screenshot (thin line + white round
+   knob, played=white, unplayed=translucent grey), placed below
+   the author/caption block at the very bottom of the video,
+   just above the bottom nav (~52px, cf. #nxExpReader bottom).
+   65 had no equivalent: only an empty .videoprogress marker in
+   the starter template and a static .nx-vd9-progress in detail.
+   Single-active principle untouched: seeking never plays a
+   non-active video; resume only if it was playing AND is still
+   the active one at release. */
+(function(){'use strict';if(window.NX_SEEK66)return;window.NX_SEEK66=true;
+var st=document.createElement('style');st.id='nx-seek66-style';
+st.textContent=
+ '.nx-seek66{position:absolute;left:0;right:0;'+
+ 'bottom:calc(env(safe-area-inset-bottom,0px) + 52px);height:26px;'+
+ 'z-index:40;touch-action:none;cursor:pointer;'+
+ '-webkit-tap-highlight-color:transparent}'+
+ '.nx-seek66-track{position:absolute;left:12px;right:12px;bottom:5px;'+
+ 'height:2px;border-radius:1px;background:rgba(255,255,255,.35)}'+
+ '.nx-seek66-fill{position:absolute;left:0;top:0;bottom:0;width:0;'+
+ 'border-radius:1px;background:#fff}'+
+ '.nx-seek66-knob{position:absolute;top:50%;left:0;width:12px;height:12px;'+
+ 'border-radius:50%;background:#fff;transform:translate(-50%,-50%);'+
+ 'box-shadow:0 1px 4px rgba(0,0,0,.45);pointer-events:none}'+
+ '.nx-seek66.dragging .nx-seek66-knob{width:16px;height:16px}'+
+ '.nx-seek66.dragging .nx-seek66-track{height:3px}'+
+ '.nx-seek66-time{position:absolute;bottom:20px;left:50%;'+
+ 'transform:translateX(-50%);padding:3px 10px;border-radius:999px;'+
+ 'background:rgba(0,0,0,.72);color:#fff;font-size:13px;line-height:1.4;'+
+ 'white-space:nowrap;pointer-events:none;display:none}'+
+ '.nx-seek66.dragging .nx-seek66-time{display:block}'+
+ /* detail page: reuse its existing static progress slot in-flow */
+ '#nxVideoDetail .nx-seek66{position:relative;bottom:auto;height:26px;'+
+ 'margin:2px -12px 0}';
+(document.head||document.documentElement).appendChild(st);
+function fmt(s){s=Math.max(0,Math.floor(s||0));
+ var m=Math.floor(s/60),r=s%60;
+ return m+':'+(r<10?'0':'')+r;}
+function isActive(v,slide){
+ try{var c=window.NX_SINGLE_PLAYER&&NX_SINGLE_PLAYER.current();
+  if(c)return c===v;}catch(e){}
+ if(slide&&slide.dataset&&slide.dataset.nxActive==='1')return true;
+ if(!v.isConnected)return false;
+ var r=v.getBoundingClientRect();
+ if(!r.width||!r.height)return false;
+ var h=Math.max(0,Math.min(r.bottom,innerHeight)-Math.max(r.top,0));
+ return h/r.height>=0.5;}
+function bind(slide,host){
+ if(!slide||slide.__nxSeek66)return;
+ var v=slide.querySelector('video');if(!v)return;
+ slide.__nxSeek66=1;
+ var bar=document.createElement('div');bar.className='nx-seek66';
+ bar.setAttribute('role','slider');
+ bar.setAttribute('aria-label','视频进度');
+ bar.innerHTML='<div class="nx-seek66-track">'+
+  '<div class="nx-seek66-fill"></div>'+
+  '<div class="nx-seek66-knob"></div></div>'+
+  '<div class="nx-seek66-time"></div>';
+ if(host){host.innerHTML='';host.appendChild(bar);}
+ else slide.appendChild(bar);
+ var fill=bar.querySelector('.nx-seek66-fill');
+ var knob=bar.querySelector('.nx-seek66-knob');
+ var label=bar.querySelector('.nx-seek66-time');
+ var dragging=false,dragRatio=0,wasPlaying=false,srcKey='';
+ function dur(){var d=v.duration;
+  return (isFinite(d)&&d>0)?d:0;}
+ function render(ratio){
+  ratio=Math.max(0,Math.min(1,ratio||0));
+  fill.style.width=(ratio*100)+'%';
+  knob.style.left=(ratio*100)+'%';
+  label.textContent=fmt(ratio*dur())+' / '+fmt(dur());}
+ function renderNow(){
+  if(dragging)return;
+  var d=dur();render(d?(v.currentTime||0)/d:0);}
+ function ratioAt(clientX){
+  var track=bar.querySelector('.nx-seek66-track');
+  var r=track.getBoundingClientRect();
+  if(!r.width)return 0;
+  return Math.max(0,Math.min(1,(clientX-r.left)/r.width));}
+ function stop(e){if(e){e.stopPropagation();
+  if(e.cancelable)e.preventDefault();}}
+ function down(clientX,e){
+  stop(e);
+  if(!isActive(v,slide))return;/* never seek/play a non-active video */
+  dragging=true;dragRatio=ratioAt(clientX);
+  wasPlaying=!v.paused&&!v.ended;
+  bar.classList.add('dragging');
+  try{v.pause();}catch(err){}
+  render(dragRatio);}
+ function move(clientX,e){
+  if(!dragging)return;stop(e);
+  dragRatio=ratioAt(clientX);render(dragRatio);}
+ function up(e){
+  if(!dragging)return;stop(e);
+  dragging=false;bar.classList.remove('dragging');
+  var d=dur();
+  if(d&&isActive(v,slide)){
+   try{v.currentTime=dragRatio*d;}catch(err){}
+   if(wasPlaying&&v.isConnected){
+    var p=v.play();if(p&&p.catch)p.catch(function(){});}}
+  wasPlaying=false;renderNow();}
+ /* capture phase + stopPropagation: drag must not trigger the
+    feed swipe (up/down switch) or tap-to-pause handlers */
+ bar.addEventListener('pointerdown',function(e){
+  down(e.clientX,e);
+  if(dragging&&bar.setPointerCapture){
+   try{bar.setPointerCapture(e.pointerId);}catch(err){}}},true);
+ bar.addEventListener('pointermove',function(e){
+  move(e.clientX,e);},true);
+ bar.addEventListener('pointerup',up,true);
+ bar.addEventListener('pointercancel',up,true);
+ bar.addEventListener('touchstart',function(e){
+  if(e.touches&&e.touches[0])down(e.touches[0].clientX,e);},
+  {capture:true,passive:false});
+ bar.addEventListener('touchmove',function(e){
+  if(e.touches&&e.touches[0])move(e.touches[0].clientX,e);},
+  {capture:true,passive:false});
+ bar.addEventListener('touchend',up,{capture:true,passive:false});
+ bar.addEventListener('touchcancel',up,{capture:true,passive:false});
+ bar.addEventListener('click',stop,true);
+ bar.addEventListener('dblclick',stop,true);
+ ['timeupdate','loadedmetadata','durationchange','play','pause',
+  'ended','seeked'].forEach(function(ev){
+  v.addEventListener(ev,renderNow);});
+ v.addEventListener('emptied',function(){render(0);});
+ v.addEventListener('loadstart',function(){render(0);});
+ /* slide element reused for another video: reset */
+ bar.__nxCheckSrc=function(){
+  var k=v.currentSrc||v.src||'';
+  if(k!==srcKey){srcKey=k;if(!dragging)render(0);renderNow();}};
+ renderNow();}
+function scan(){
+ document.querySelectorAll(
+  '#videoFeed .videoslide,.nx-friend-slide').forEach(function(s){
+   bind(s,null);
+   var b=s.querySelector('.nx-seek66');
+   if(b&&b.__nxCheckSrc)b.__nxCheckSrc();});
+ var det=document.getElementById('nxVideoDetail');
+ if(det&&!det.__nxSeek66){
+  var slot=det.querySelector('.nx-vd9-progress');
+  if(slot)bind(det,slot);}
+ if(det){var db=det.querySelector('.nx-seek66');
+  if(db&&db.__nxCheckSrc)db.__nxCheckSrc();}}
+scan();setInterval(scan,500);
+window.NX_SEEK66={scan:scan};
+})();
+/* NX_FEATBADGE66 (recovery add-on, user 2026-12-17):
+   1) 进度条由seek66负责,本模块不重复加
+   2) 热点标识:只在用户主页作品列表(他人主页格+自己主页格),推荐页不显示;
+      条件(账面显示数):点赞>=500且评论>=80,或点赞>=800且评论>=30
+   3) 精选视频在推荐流:黑框白字小号贴紧胶囊,奈索拉小LOGO(与字体同高)
+      +「奈索拉平台优秀作品精选 ›」,点›跳精选板块(抖音精选内容同款) */
+(function(){'use strict';if(window.NX_FEATBADGE66)return;window.NX_FEATBADGE66=true;
+var FEAT={622:1,623:1,624:1,625:1,626:1,629:1,633:1,641:1,643:1,651:1,653:1,
+ 655:1,656:1,657:1,658:1,659:1,660:1,661:1,663:1,664:1,665:1,666:1,667:1,
+ 668:1,669:1,670:1,671:1,672:1,673:1,674:1,675:1,676:1,677:1,678:1,679:1,
+ 681:1,682:1,683:1,684:1};
+var LOGO='assets/logo-nexora-cn.png';
+try{var st=document.createElement('style');st.id='nxFeatBadge66Style';
+ st.textContent=
+ /* 热点:只主页作品格左上角,小号贴紧 */
+ +'.nx66-hot{position:absolute;left:4px;top:4px;z-index:6;'
+ +'background:linear-gradient(90deg,#ff5a3c,#ff2e63);color:#fff;'
+ +'font-size:10px;line-height:1;font-weight:800;padding:2px 5px;'
+ +'border-radius:4px;pointer-events:none}'
+ /* 精选:黑框白字小号贴紧,LOGO与字体同高 */
+ +'.nx66-feat{position:absolute;left:12px;bottom:118px;z-index:44;'
+ +'display:inline-flex;align-items:center;gap:4px;'
+ +'background:rgba(0,0,0,.82);color:#fff;font-size:11px;line-height:1;'
+ +'font-weight:600;padding:3px 6px 3px 3px;border-radius:5px;'
+ +'cursor:pointer;max-width:78vw;white-space:nowrap;overflow:hidden;'
+ +'-webkit-tap-highlight-color:transparent}'
+ +'.nx66-feat img{width:11px;height:11px;border-radius:3px;'
+ +'object-fit:cover;flex:none;display:block}'
+ +'.nx66-feat .nx66-arrow{opacity:.85;font-weight:400}';
+ (document.head||document.documentElement).appendChild(st);}catch(e){}
+function slideId(slide,v){
+ var src=(v&&(v.currentSrc||v.getAttribute('src')||''))+' '
+  +(v?v.getAttribute('poster')||'':'')+' '
+  +(slide.getAttribute('data-video-id')||slide.getAttribute('data-id')||'');
+ var m=src.match(/internal-(\d{1,4})/);return m?+m[1]:0;}
+function isFeatured(slide,v){
+ if(FEAT[slideId(slide,v)])return true;
+ var a=slide.getAttribute('data-author-id')||'';
+ if(a==='bot-jingxuan')return true;
+ return /奈索拉精选/.test(slide.textContent||'');}
+function openFeaturedBoard(){
+ try{if(window.NX411&&window.NX411.openFeatured){
+  window.NX411.openFeatured();return;}}catch(e){}
+ var b=document.querySelector('#nxTopbar [data-nx="featured"]');
+ if(b)b.click();}
+/* 主页热点:赞>=500且评论>=80,或赞>=800且评论>=30(账面显示数) */
+function parseCount(t){
+ if(!t)return 0;
+ var m=String(t).match(/([\d.]+)\s*万/);
+ if(m)return Math.round(parseFloat(m[1])*10000);
+ m=String(t).match(/(\d[\d,]*)/);
+ return m?parseInt(m[1].replace(/,/g,''),10):0;}
+function tileLikes(tile){
+ var el=tile.querySelector('.nx-up-tile-meta');
+ if(el)return parseCount(el.textContent);
+ var subs=tile.querySelectorAll('.nx-tile-sub span');
+ for(var i=0;i<subs.length;i++){
+  if(/♥|❤/.test(subs[i].textContent))
+   return parseCount(subs[i].textContent);}
+ return 0;}
+function tileComments(tile,id){
+ var n=parseInt(tile.getAttribute('data-comment-count')||'',10);
+ if(!isNaN(n))return n;
+ /* 种子/远程作品评论数与详情页同源:确定性展示计数 */
+ if(id&&/internal-|seed|bot-/.test(id)&&window.NX_HONESTY
+    &&window.NX_HONESTY.displayCounts){
+  try{return window.NX_HONESTY.displayCounts(
+   {id:id,remoteVideo:true}).comment||0;}catch(e){}}
+ return 0;}
+function decorateProfile(){
+ document.querySelectorAll(
+  '#userProfilePage .nx-up-tile,#profileList .nx-worktile')
+ .forEach(function(tile){
+  var host=tile.querySelector('.nx-tile-cover')||tile;
+  var id=tile.getAttribute('data-upwork')
+   ||tile.getAttribute('data-worktile')||'';
+  var _lk=tileLikes(tile),_cm=tileComments(tile,id);var hot=(_lk>=500&&_cm>=80)||(_lk>=800&&_cm>=30);
+  var badge=host.querySelector(':scope > .nx66-hot');
+  if(hot&&!badge){
+   if(getComputedStyle(host).position==='static')
+    host.style.position='relative';
+   var h=document.createElement('span');h.className='nx66-hot';
+   h.textContent='热点';host.appendChild(h);}
+  else if(!hot&&badge)badge.remove();});}
+function decorate(){
+ /* 推荐页不显示热点:清掉旧版残留 */
+ document.querySelectorAll('#videoFeed .nx66-hot,.videoslide .nx66-hot')
+  .forEach(function(h){h.remove();});
+ document.querySelectorAll('#videoFeed .videoslide,.videoslide')
+  .forEach(function(slide){
+   var v=slide.querySelector('video');if(!v)return;
+   if(isFeatured(slide,v)&&!slide.querySelector('.nx66-feat')){
+    var f=document.createElement('div');f.className='nx66-feat';
+    f.setAttribute('role','button');
+    f.setAttribute('aria-label','奈索拉平台优秀作品精选,进入精选板块');
+    f.innerHTML='<img src="'+LOGO+'" alt="">'
+     +'<span>奈索拉平台优秀作品精选</span>'
+     +'<span class="nx66-arrow">›</span>';
+    ['pointerdown','touchstart','click'].forEach(function(ev){
+     f.addEventListener(ev,function(e){
+      e.stopPropagation();e.preventDefault();
+      if(ev==='click')openFeaturedBoard();},true);});
+    slide.appendChild(f);}});
+ decorateProfile();}
+setInterval(decorate,1000);decorate();
+window.NX_FEATBADGE66={featured:FEAT,decorate:decorate,
+ openFeaturedBoard:openFeaturedBoard};
+})();
+
+
+/* NX_PSA66 (4.18.66 recovery add-on, user 2026-12-17 03:54-03:57 CST):
+   中国本土公益广告 x9, 由奈索拉公益官方号发布, 兼作休息提示.
+   - 前台活动累计计时(visibility切后台/维护墙期间暂停), 每轮随机
+     30-60分钟触发一次, 无限轮次; 触发后预插入当前条之后,
+     用户下一次上滑即看到公益条(9条顺序轮播循环, 不连播同一条).
+   - 公益条不允许下载/保存, 关闭复制链接入口: 本条不自带分享栏;
+     data-psa标记 + capture拦截含下载/保存/复制链接字样的点击
+     (含从本条打开的全局菜单, 以本条居中为上下文), 长按菜单禁用,
+     controlsList=nodownload. 保守实现, 全程try/catch, 绝不影响
+     正常刷视频/登录/维护恢复; 菜单项隐藏会在离开本条后恢复.
+   - URL清单: 内嵌占位为空; 可被 psa-manifest.json 覆盖
+     (window.NX_PSA_MANIFEST / NX_PSA_MANIFEST_URL / 同目录
+     psa-manifest.json / 仓库根目录 psa-manifest.json).
+     无可用URL时绝不插播(不插黑屏), 计时保留, 清单到达后下一次
+     上滑补插. 明早上传R2后填清单URL并随maint一同下发清单文件.
+   - 公益池独立编号 psa-01..09, 不占用推荐轮播编号778+.
+   - 横屏公益片在本条内 object-fit:contain 完整显示不裁切.
+   - 真机验证辅助: localStorage nexcn.psaTest=1 时阈值缩至45秒
+     (仅本机手动设置才生效, 默认关). */
+(function(){'use strict';try{
+if(window.NX_PSA66)return;window.NX_PSA66=true;
+var DEFAULT_ITEMS=[
+ {id:'psa-01',title:'学习雷锋好榜样',url:'',cover:''},
+ {id:'psa-02',title:'和为贵·共圆中国梦',url:'',cover:''},
+ {id:'psa-03',title:'留一盏灯温暖他人',url:'',cover:''},
+ {id:'psa-04',title:'感谢不平凡的自己',url:'',cover:''},
+ {id:'psa-05',title:'幸福中国味',url:'',cover:''},
+ {id:'psa-06',title:'FAMILY·爸爸妈妈我爱你们',url:'',cover:''},
+ {id:'psa-07',title:'公德比赛今天起正式开赛',url:'',cover:''},
+ {id:'psa-08',title:'诚于心，信于行',url:'',cover:''},
+ {id:'psa-09',title:'别让你的父母感到孤独',url:'',cover:''}];
+var AUTHOR='奈索拉公益官方号';
+var REST='刷了好一会儿啦，眼睛和肩颈都休息一下，喝口水再继续 💚';
+var LS='nexcn.psa66';
+var items=DEFAULT_ITEMS.slice();
+var st={acc:0,threshold:0,next:0,lastId:'',round:0};
+try{var saved=JSON.parse(localStorage.getItem(LS)||'null');
+ if(saved&&typeof saved==='object')st=Object.assign(st,saved);}catch(e){}
+function testMode(){try{return localStorage.getItem('nexcn.psaTest')==='1';}
+ catch(e){return false;}}
+function newThreshold(){
+ return testMode()?45000:(30+Math.random()*30)*60000;}
+if(!st.threshold||st.threshold<1000)st.threshold=newThreshold();
+function save(){try{localStorage.setItem(LS,JSON.stringify(st));}catch(e){}}
+function usable(){return items.filter(function(x){
+ return x&&x.url&&/^https?:\/\//.test(x.url);});}
+function applyManifest(m){
+ try{var list=(m&&(m.items||m.psa||m))||null;
+  if(!Array.isArray(list)||!list.length)return false;
+  var byId={};items.forEach(function(x){byId[x.id]=x;});
+  var changed=false;
+  list.forEach(function(x){if(!x)return;
+   var id=x.id||'';var base=byId[id];
+   if(base){if(x.url){base.url=x.url;changed=true;}
+    if(x.cover)base.cover=x.cover;
+    if(x.title)base.title=x.title;}
+   else if(id&&x.url){items.push({id:id,title:x.title||'公益广告',
+    url:x.url,cover:x.cover||''});changed=true;}});
+  return changed;}catch(e){return false;}}
+try{if(window.NX_PSA_MANIFEST)applyManifest(window.NX_PSA_MANIFEST);}catch(e){}
+var manifestTries=0,manifestDone=false;
+function fetchManifest(){
+ try{if(manifestDone||usable().length>=items.length)return;
+  if(typeof fetch!=='function')return;
+  manifestTries++;
+  var urls=[];
+  try{if(window.NX_PSA_MANIFEST_URL)urls.push(window.NX_PSA_MANIFEST_URL);}catch(e){}
+  urls.push('psa-manifest.json');
+  urls.push('https://gh-proxy.org/https://raw.githubusercontent.com/'
+   +'panpan88565-crypto/nexora-china-app/main/psa-manifest.json');
+  var i=0;
+  (function next(){
+   if(i>=urls.length)return;
+   var u=urls[i++];
+   try{fetch(u,{cache:'no-store'}).then(function(r){
+     if(!r||!r.ok)throw new Error('bad');
+     return r.json();}).then(function(m){
+     if(applyManifest(m)&&usable().length)manifestDone=true;
+     else next();
+    }).catch(function(){next();});
+   }catch(e){next();}
+  })();
+ }catch(e){}}
+fetchManifest();
+setInterval(function(){try{
+ if(!manifestDone&&manifestTries<40)fetchManifest();}catch(e){}},300000);
+/* ---- styles: badge + contain + hide download-ish entries in-slide ---- */
+try{var style=document.createElement('style');style.id='nxPsa66Style';
+ style.textContent=
+  '.nx-psa-slide{background:#000!important}'
+  +'.nx-psa-slide video{object-fit:contain!important;background:#000!important}'
+  +'.nx-psa-badge{position:absolute;left:12px;top:calc(env(safe-area-inset-top,0px) + 64px);'
+  +'z-index:44;background:rgba(0,0,0,.72);color:#fff;font-size:12px;'
+  +'font-weight:700;line-height:1;padding:6px 9px;border-radius:999px;'
+  +'pointer-events:none}'
+  +'.nx-psa-slide [data-psa-blocked="1"]{display:none!important}';
+ (document.head||document.documentElement).appendChild(style);}catch(e){}
+function feed(){try{return document.getElementById('videoFeed');}
+ catch(e){return null;}}
+function slides(){var f=feed();return f?
+ [].slice.call(f.querySelectorAll('.videoslide')):[];}
+function currentSlide(){
+ try{var f=feed();if(!f)return null;
+  var ss=slides();if(!ss.length)return null;
+  var mid=f.scrollTop+f.clientHeight/2,best=null,bd=1e18;
+  ss.forEach(function(s){var d=Math.abs((s.offsetTop+s.offsetHeight/2)-mid);
+   if(d<bd){bd=d;best=s;}});
+  return best;}catch(e){return null;}}
+function isPsaSlide(s){return !!(s&&s.getAttribute&&s.getAttribute('data-psa'));}
+function psaActive(){try{return isPsaSlide(currentSlide());}catch(e){return false;}}
+function esc(s){return String(s||'').replace(/[&<>"']/g,function(c){
+ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
+var pending=false,insertedEl=null,insertedId='';
+function pickItem(){
+ var u=usable();if(!u.length)return null;
+ for(var k=0;k<u.length;k++){
+  var cand=u[(st.next+k)%u.length];
+  if(u.length===1||cand.id!==st.lastId){
+   st.next=(st.next+k+1)%u.length;return cand;}}
+ return u[0];}
+function cleanupOldPsa(keep){
+ try{var f=feed();if(!f)return;
+  slides().forEach(function(s){
+   if(isPsaSlide(s)&&s!==keep){
+    var h=s.offsetHeight||f.clientHeight||0;
+    var above=s.offsetTop<f.scrollTop-4;
+    try{var v=s.querySelector('video');if(v){v.pause();
+     v.removeAttribute('src');v.load();}}catch(e){}
+    s.remove();
+    if(above&&h)f.scrollTop=Math.max(0,f.scrollTop-h);
+   }});}catch(e){}}
+function buildSlide(item){
+ var slide=document.createElement('div');
+ slide.className='videoslide nx-psa-slide';
+ st.round=(st.round||0)+1;
+ slide.setAttribute('data-vslide',item.id+'-r'+st.round);
+ slide.setAttribute('data-psa',item.id);
+ slide.setAttribute('data-author-id','bot-psa-gongyi');
+ slide.setAttribute('data-psa-nodownload','1');
+ slide.innerHTML=
+  '<video loop playsinline preload="metadata" '
+  +'controlslist="nodownload noplaybackrate" disablepictureinpicture '
+  +(item.cover?'poster="'+esc(item.cover)+'" ':'')
+  +'src="'+esc(item.url)+'"></video>'
+  +'<div class="nx-psa-badge">公益广告 · 休息提示</div>'
+  +'<div class="videometa"><span class="nx-author-row">'
+  +'<span class="nx-author">@'+esc(AUTHOR)+'</span></span>'
+  +'<div class="nx-caption">'+esc(item.title||'公益广告')
+  +'｜'+esc(REST)+' #公益广告 #休息一下</div></div>'
+  +'<div class="videoprogress"><i></i></div>';
+ try{var v=slide.querySelector('video');
+  v.controls=false;v.disablePictureInPicture=true;
+  v.setAttribute('controlsList','nodownload');
+  v.addEventListener('contextmenu',function(e){
+   e.preventDefault();e.stopPropagation();},true);
+ }catch(e){}
+ slide.addEventListener('contextmenu',function(e){
+  e.preventDefault();e.stopPropagation();},true);
+ slide.addEventListener('dragstart',function(e){
+  e.preventDefault();},true);
+ return slide;}
+function insertPending(){
+ try{if(!pending)return false;
+  if(insertedEl&&insertedEl.isConnected)return true;
+  var f=feed();if(!f)return false;
+  var cur=currentSlide();if(!cur||isPsaSlide(cur))return false;
+  var item=null;
+  if(insertedId){usable().forEach(function(x){
+   if(x.id===insertedId)item=x;});}
+  if(!item)item=pickItem();
+  if(!item)return false;
+  cleanupOldPsa(null);
+  cur=currentSlide();if(!cur||isPsaSlide(cur))return false;
+  var slide=buildSlide(item);
+  if(cur.nextSibling)f.insertBefore(slide,cur.nextSibling);
+  else f.appendChild(slide);
+  insertedEl=slide;insertedId=item.id;save();
+  return true;}catch(e){return false;}}
+function markViewed(){
+ try{pending=false;st.acc=0;st.threshold=newThreshold();
+  st.lastId=insertedId||st.lastId;save();}catch(e){}}
+/* ---- foreground activity timer ---- */
+var lastTick=Date.now();
+setInterval(function(){try{
+ var now=Date.now(),delta=now-lastTick;lastTick=now;
+ if(delta<0||delta>60000)delta=0;
+ if(document.visibilityState&&document.visibilityState!=='visible')return;
+ if(window.__NX_MAINTENANCE_ENFORCED)return;
+ if(pending){insertPending();}
+ else{
+  st.acc=(st.acc||0)+delta;
+  if(st.acc>=st.threshold&&usable().length){
+   pending=true;insertPending();}
+ }
+ /* viewed check: inserted PSA became the centred slide */
+ if(pending&&insertedEl&&insertedEl.isConnected
+    &&currentSlide()===insertedEl){
+  markViewed();
+  /* keep slide for swipe-back; removed on next insertion */
+  insertedEl=null;insertedId='';
+ }
+ if((st.acc|0)%30000<5000)save();
+}catch(e){}},1000);
+document.addEventListener('visibilitychange',function(){
+ try{lastTick=Date.now();save();
+  if(document.visibilityState==='visible'&&!manifestDone)fetchManifest();
+ }catch(e){}});
+/* ---- download / save / copy-link blocking ---- */
+var BLOCK_RE=/下载|保存到相册|保存视频|保存图片|复制链接|复制分享链接/;
+function toastBlocked(){
+ try{if(window.NX_TOAST)NX_TOAST('公益广告不支持下载、保存或复制链接');}
+ catch(e){}}
+function blockTarget(t){
+ try{if(!t||!t.closest)return null;
+  var el=t.closest('button,a,[role="button"],[role="menuitem"],li,div,span');
+  var node=t;
+  for(var depth=0;node&&depth<5;depth++,node=node.parentElement){
+   var txt=((node.getAttribute&&(node.getAttribute('aria-label')
+     ||node.getAttribute('title')||''))+' '
+     +(node.textContent||'')).trim();
+   if(txt.length<=24&&BLOCK_RE.test(txt))return node;
+   if(node===document.body)break;
+  }
+  return null;}catch(e){return null;}}
+['click','pointerdown','touchstart'].forEach(function(ev){
+ document.addEventListener(ev,function(e){try{
+  var t=e.target;
+  var inPsa=!!(t&&t.closest&&t.closest('[data-psa]'));
+  if(!inPsa&&!psaActive())return;
+  var hit=blockTarget(t);
+  if(hit){e.preventDefault();e.stopPropagation();
+   if(e.stopImmediatePropagation)e.stopImmediatePropagation();
+   if(ev==='click')toastBlocked();}
+ }catch(err){}},true);});
+document.addEventListener('contextmenu',function(e){try{
+ var t=e.target;
+ if((t&&t.closest&&t.closest('[data-psa]'))||psaActive()){
+  e.preventDefault();e.stopPropagation();}
+}catch(err){}},true);
+/* proactively hide matching menu entries while PSA centred; restore after */
+var hiddenEls=[];
+function scanMenus(){try{
+ var active=psaActive();
+ if(!active){
+  hiddenEls.forEach(function(el){try{
+   el.removeAttribute('data-psa-blocked');
+   if(el.style&&el.dataset.psaPrevDisplay!==undefined){
+    el.style.display=el.dataset.psaPrevDisplay;
+    delete el.dataset.psaPrevDisplay;}
+  }catch(e){}});
+  hiddenEls=[];return;}
+ var nodes=document.querySelectorAll(
+  'button,a,[role="button"],[role="menuitem"],li');
+ nodes.forEach(function(el){
+  try{var txt=((el.getAttribute('aria-label')||'')+' '
+    +(el.textContent||'')).trim();
+   if(txt.length<=24&&BLOCK_RE.test(txt)
+      &&el.getAttribute('data-psa-blocked')!=='1'){
+    el.setAttribute('data-psa-blocked','1');
+    if(el.style){el.dataset.psaPrevDisplay=el.style.display||'';
+     el.style.display='none';}
+    hiddenEls.push(el);}
+  }catch(e){}});
+}catch(e){}}
+setInterval(scanMenus,800);
+window.NX_PSA66={
+ items:function(){return items.slice();},
+ applyManifest:applyManifest,
+ status:function(){return{accMs:st.acc,thresholdMs:st.threshold,
+  pending:pending,usable:usable().length,lastId:st.lastId,
+  next:st.next,round:st.round};},
+ /* local verification only: force next-swipe insertion */
+ triggerNow:function(){try{pending=true;return insertPending();}
+  catch(e){return false;}}};
+}catch(e){}})();
