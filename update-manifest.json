@@ -3,22 +3,22 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "dd9f691fb7e74833e082c6cf12895a9ee93b1affb87cfa5f3f71531df7a2d43a",
+      "hash": "a7eecc80bd397bca07559af97dc96a3ae14d4eefc82c6861cac37fa0b4a10fe4",
       "path": "maint-20261216.js",
-      "size": 335570,
+      "size": 350065,
       "url": "https://gh-proxy.org/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     },
     {
-      "hash": "94c3cd7a86de640e97d51c32a59bbc8c83264333ae9c1b596da57110f3167a4b",
+      "hash": "33ef7a0d6be1dbe2fca3a21ddccf6523b816df48e01c57081a1aabc358e448ef",
       "path": "maintenance.json",
       "size": 316,
       "url": "https://gh-proxy.org/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maintenance.json"
     }
   ],
-  "generatedAt": "2026-12-17T00:00:00Z",
+  "generatedAt": "2026-12-17T16:34:00Z",
   "minShellVersion": 36,
-  "notes": "恢复版66:维护结束+65第二批(登录永不清/单活动音频含audio/精选只39源头分离/推荐批次状态修复/非迁移条目跳过404低码率首发/语音状态看门狗/手写缓存)+视频页可拖动进度条(用户名/文案下方贴视频底部、底部导航上方,细线+白圆点,拖动显示时长,松手seek,不与上下滑/点击暂停冲突)。紫屏需客户端补丁。未部署,08:00后下发。 精选黑框白字小号贴紧LOGO同字体高带›跳精选板块(推荐页);热点只主页作品列表不对推荐页显示,账面赞>=500评论>=80或赞>=800评论>=30。 公益广告插播(NX_PSA66):9条中国本土公益(psa-01..09独立编号不占778+),前台活动每轮随机30-60分钟触发、下一次上滑插入、9条轮播循环、奈索拉公益官方号+休息提示,禁下载/保存/复制链接;URL清单psa-manifest.json占位为空时不插播,明早传R2填URL后随包下发清单。",
-  "resourceVersion": "4.18.66",
+  "notes": "67最小修复(本地备好,未部署):推荐池小循环修复(NX_POOL67:flowBatch ids<20/seen>=ids-2/feed uniq<=3持续有佐证/序列8条<=3种时,只删残留flowBatch+a1round不清登录不删localdb,触发NX_REMOTE_ROTATION.refresh+loadVideoFeed,90秒冷却+10分钟最多3次;manifest目标807兼容684,684不触发重置)+精选扩776-777共41条(8处硬编码直改:2xFEATURED/3xFEAT/精选IDS/2xMIG65,运行时补丁兜底+localdb归类+精选格注入;662仍不进精选)+卡住重试(当前视频waiting/stalled/冻结4秒换镜像一次,8秒显点击重试,不无限)+标识核补(精选黑框白字对41条显示,slide复用清残留badge;热点仅主页作品列表赞>=500评论>=80或赞>=800评论>=30,推荐/非主页移除热点)+单音频65不变不回归。66全部内容保留(进度条/公益插播占位/登录永不清)。psa-manifest.json保持66占位,公益URL清单另包下发。server/worker.js与66相同未改。紫屏仍需客户端正式补丁。未部署,不得称已修复/已上线。",
+  "resourceVersion": "4.18.67",
   "shellVersion": 68,
   "targetVersion": "4.18.2",
   "updatePolicy": {
