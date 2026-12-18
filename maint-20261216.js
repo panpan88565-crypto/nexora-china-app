@@ -9394,3 +9394,235 @@ window.NX88={ver:VER,channels:CHANNELS,place:place,plaza:panel,
   expPlazaBtn:!!document.getElementById('nx88plazaExpBtn'),
   old87Btn:!!document.getElementById('nx87chatbtn')};}};
 })();
+
+/* NX89 4.18.89 广场多语言内容安全(全球统一规则)
+ 定位:早期部落冲突式全球公共聊天室 + NEXORA多语言内容安全系统
+ 原则:只管广场(#nx88plaza)公聊,绝不拦截/处罚私聊与群聊;拦截显示具体原因;
+ 违规与处罚留记录可申诉;管理员可查违规记录与处罚历史;服务器未接通如实显示 */
+(function(){'use strict';
+if(window.__NX41889)return;window.__NX41889=1;
+var VER='4.18.89',RULES_VER='plaza-rules-1';
+var API='https://nexora-api.panpan88565.workers.dev/api/chat/global';
+
+/* 一、全球统一规则(同一套规则,多语言词表;类别即拦截原因) */
+var RULES=[
+ {id:'scam',cat:'scam',re:/(刷单|兼职赚钱|日赚|稳赚|投资返利|带你赚钱|加.{0,4}(微信|vx|qq).{0,6}(赚钱|兼职|刷单)|free money|double your (bitcoin|crypto|money)|crypto giveaway|cash ?app flip|make money fast|dinero f[aá]cil|ganhar dinheiro f[aá]cil|argent facile|leicht geld verdienen|簡単に稼|簡単に儲|돈 쉽게 벌|лёгкие деньги|ربح سريع)/i},
+ {id:'ad-spam',cat:'ad',re:/(加群|扫码进群|广告推广|涨粉|刷粉|买粉|代刷|buy followers|follow4follow|f4f|promote your|comprar seguidores|acheter des abonnés|follower kaufen|フォロワー購入|팔로워 구매|купить подписчиков)/i},
+ {id:'gambling-drugs',cat:'illegal',re:/(博彩|网赌|赌场代理|棋牌代理|online casino bonus|betting tips guaranteed|apuestas seguras|apostas garantidas|paris sportifs garantis|drogas a la venta|comprar drogas|buy drugs|sell drugs|毒品|冰毒|大麻出售|麻薬販売|마약 판매|продам наркотики)/i},
+ {id:'sexual-solicit',cat:'sexual',re:/(约炮|援交|裸聊|上门服务.{0,4}(妹|女)|sex chat for money|hot singles near|escort service|servicio de escorts|acompanhante sexual|escorte sexuelle|begleitservice|デリヘル|조건만남|интим услуги)/i},
+ {id:'harassment',cat:'harassment',re:/(去死|杀了你|弄死你|人肉你|开盒你|kill yourself|kys\b|i will kill you|te voy a matar|vou te matar|je vais te tuer|ich bring dich um|死ね|죽어라|убью тебя|سأقتلك)/i},
+ {id:'hate',cat:'hate',re:/(种族歧视|劣等民族|white power|heil hitler|gas the|muerte a los|morte aos|mort aux|tod den|民族浄化|인종 청소|смерть всем)/i},
+ {id:'malicious-link',cat:'link',re:/(https?:\/\/[^\s]*(bit\.ly|tinyurl|t\.co|cutt\.ly|rb\.gy|shorturl|\.top\/|\.xyz\/|\.click\/|\.zip\/)|www\.[^\s]*(免费领取|free-?gift|claim-?prize|login-?verify))/i},
+ {id:'personal-info',cat:'privacy',re:/(\b1[3-9]\d{9}\b|\b\d{17}[\dXx]\b|\b(?:\d[ -]?){15,18}\d\b|身份证号|银行卡号|passport number|número de pasaporte|numéro de passeport|reisepassnummer|パスポート番号|여권 번호|номер паспорта)/i}
+];
+var CAT_MSG={
+ scam:{zh:'涉嫌诈骗/虚假赚钱信息',en:'Suspected scam or fake money-making claim',es:'Posible estafa o ganancia falsa',pt:'Suspeita de golpe ou lucro falso',fr:'Escroquerie ou gain frauduleux suspecté',de:'Verdacht auf Betrug / falsches Geldversprechen',ja:'詐欺・虚偽の金儲けの疑い',ko:'사기·허위 수익 주장 의심',ru:'Подозрение на мошенничество',ar:'اشتباه في احتيال أو ربح وهمي'},
+ ad:{zh:'广告/刷粉引流',en:'Advertising or follower-selling spam',es:'Publicidad o venta de seguidores',pt:'Publicidade ou venda de seguidores',fr:'Publicité ou vente d’abonnés',de:'Werbung / Follower-Verkauf',ja:'広告・フォロワー販売',ko:'광고·팔로워 판매',ru:'Реклама / продажа подписчиков',ar:'إعلان أو بيع متابعين'},
+ illegal:{zh:'赌博/毒品等违法交易信息',en:'Gambling, drugs or other illegal trade',es:'Juego, drogas u otro comercio ilegal',pt:'Jogos de azar, drogas ou comércio ilegal',fr:'Jeux d’argent, drogue ou commerce illégal',de:'Glücksspiel, Drogen oder illegaler Handel',ja:'賭博・薬物など違法取引',ko:'도박·마약 등 불법 거래',ru:'Азартные игры, наркотики или незаконная торговля',ar:'قمار أو مخدرات أو تجارة غير قانونية'},
+ sexual:{zh:'色情招揽信息',en:'Sexual solicitation',es:'Solicitación sexual',pt:'Solicitação sexual',fr:'Sollicitation sexuelle',de:'Sexuelle Anwerbung',ja:'性的勧誘',ko:'성적 유인',ru:'Сексуальное предложение',ar:'استدراج جنسي'},
+ harassment:{zh:'威胁/骚扰他人',en:'Threats or harassment',es:'Amenazas o acoso',pt:'Ameaças ou assédio',fr:'Menaces ou harcèlement',de:'Drohung oder Belästigung',ja:'脅迫・嫌がらせ',ko:'협박·괴롭힘',ru:'Угрозы или травля',ar:'تهديد أو مضايقة'},
+ hate:{zh:'仇恨言论',en:'Hate speech',es:'Discurso de odio',pt:'Discurso de ódio',fr:'Discours haineux',de:'Hassrede',ja:'ヘイトスピーチ',ko:'혐오 발언',ru:'Язык вражды',ar:'خطاب كراهية'},
+ link:{zh:'可疑/恶意链接',en:'Suspicious or malicious link',es:'Enlace sospechoso o malicioso',pt:'Link suspeito ou malicioso',fr:'Lien suspect ou malveillant',de:'Verdächtiger / schädlicher Link',ja:'不審・悪意のあるリンク',ko:'의심스러운·악성 링크',ru:'Подозрительная / вредоносная ссылка',ar:'رابط مشبوه أو ضار'},
+ privacy:{zh:'含个人敏感信息(电话/证件/银行卡等)',en:'Contains sensitive personal information',es:'Contiene información personal sensible',pt:'Contém informação pessoal sensível',fr:'Contient des informations personnelles sensibles',de:'Enthält sensible persönliche Daten',ja:'個人の機密情報を含む',ko:'민감한 개인정보 포함',ru:'Содержит чувствительные личные данные',ar:'يحتوي على معلومات شخصية حساسة'},
+ flood:{zh:'刷屏/重复发送',en:'Flooding or repeated messages',es:'Spam repetitivo',pt:'Spam repetitivo',fr:'Flood / messages répétés',de:'Flooding / Wiederholungen',ja:'連投・繰り返し',ko:'도배·반복 전송',ru:'Флуд / повторные сообщения',ar:'إغراق أو رسائل متكررة'},
+ muted:{zh:'广场禁言处罚中(不影响私聊)',en:'Muted in Plaza by penalty (private chat unaffected)',es:'Silenciado en la Plaza (chat privado no afectado)',pt:'Silenciado na Praça (chat privado não afetado)',fr:'Muet dans la Plaza (chat privé non affecté)',de:'In der Plaza stumm (Privatchat unberührt)',ja:'広場でミュート中(私聊に影響なし)',ko:'광장 음소거 중(개인 채팅 영향 없음)',ru:'Мьют в Плазе (личные чаты не затронуты)',ar:'كتم في الساحة (المحادثات الخاصة غير متأثرة)'}
+};
+function uiLang(){try{var l=(navigator.language||'zh').slice(0,2).toLowerCase();
+ return CAT_MSG.scam[l]?l:'en';}catch(e){return 'zh';}}
+function reasonText(cat){var m=CAT_MSG[cat]||CAT_MSG.ad;
+ return m[uiLang()]||m.en||m.zh;}
+function detectLang(t){t=String(t||'');
+ if(/[\u4e00-\u9fff]/.test(t))return 'zh';
+ if(/[\u3040-\u30ff]/.test(t))return 'ja';
+ if(/[\uac00-\ud7a3]/.test(t))return 'ko';
+ if(/[\u0400-\u04ff]/.test(t))return 'ru';
+ if(/[\u0600-\u06ff]/.test(t))return 'ar';
+ if(/[áéíóúñ¡¿]/i.test(t))return 'es/pt';
+ if(/[àâçéèêëîïôùû]/i.test(t))return 'fr';
+ if(/[äöüß]/i.test(t))return 'de';
+ return 'en';}
+var recent=[];
+function check(text){var t=String(text||'').trim();
+ if(!t)return{ok:false,cat:'flood',rule:'empty',lang:detectLang(t),
+  reason:reasonText('flood')};
+ for(var i=0;i<RULES.length;i++){if(RULES[i].re.test(t))
+  return{ok:false,cat:RULES[i].cat,rule:RULES[i].id,lang:detectLang(t),
+   reason:reasonText(RULES[i].cat)};}
+ var now=Date.now();
+ recent=recent.filter(function(r){return now-r.ts<60000;});
+ var same=recent.filter(function(r){return r.text===t;}).length;
+ if(same>=2||/(.)\1{19,}/.test(t)||(t.match(/https?:\/\//g)||[]).length>=3)
+  return{ok:false,cat:'flood',rule:'flood',lang:detectLang(t),
+   reason:reasonText('flood')};
+ return{ok:true,lang:detectLang(t)};}
+
+/* 二、违规记录/处罚历史/申诉(本地留痕,服务器接通后同步;处罚仅限广场) */
+function load(k){try{return JSON.parse(localStorage.getItem(k)||'[]');}
+ catch(e){return[];}}
+function save(k,v){try{localStorage.setItem(k,JSON.stringify(v.slice(-100)));}
+ catch(e){}}
+function penaltyFor(count){ /* 7天内累计:警告→5分→30分→24时→7天(仅广场) */
+ if(count<=1)return{type:'warning',minutes:0};
+ if(count===2)return{type:'mute',minutes:5};
+ if(count===3)return{type:'mute',minutes:30};
+ if(count===4)return{type:'mute',minutes:1440};
+ return{type:'mute',minutes:10080};}
+function recordViolation(channel,text,res,source){
+ var v=load('nx89violations'),now=Date.now();
+ var week=v.filter(function(x){return now-x.ts<7*864e5;}).length+1;
+ var pen=penaltyFor(week);
+ var rec={id:'v'+now.toString(36)+Math.random().toString(36).slice(2,6),
+  ts:now,channel:channel||'',cat:res.cat,rule:res.rule,lang:res.lang,
+  reason:res.reason,rulesVer:RULES_VER,source:source||'client',
+  excerpt:String(text||'').slice(0,80),scope:'plaza-only',
+  penalty:pen,appeal:null};
+ v.push(rec);save('nx89violations',v);
+ var p=load('nx89penalties');
+ p.push({id:rec.id,ts:now,type:pen.type,minutes:pen.minutes,
+  until:pen.minutes?now+pen.minutes*60000:0,cat:res.cat,scope:'plaza-only'});
+ save('nx89penalties',p);return rec;}
+function muteUntil(){var p=load('nx89penalties'),now=Date.now(),u=0;
+ p.forEach(function(x){if(x.until>now&&x.until>u)u=x.until;});return u;}
+function appeal(id,text){var v=load('nx89violations'),found=null;
+ v.forEach(function(x){if(x.id===id){x.appeal={ts:Date.now(),
+  text:String(text||'').slice(0,300),status:'pending'};found=x;}});
+ if(found)save('nx89violations',v);
+ try{fetch(API+'/appeal',{method:'POST',
+  headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({violationId:id,text:String(text||'').slice(0,300)})})
+  .catch(function(){});}catch(e){}
+ return found;}
+function isAdmin(){try{if(localStorage.getItem('nx89admin')==='1')return true;
+ var me=JSON.parse(localStorage.getItem('me')||'null');
+ return !!(me&&(me.role==='admin'||me.isAdmin));}catch(e){return false;}}
+
+/* 三、广场面板装饰:规则/我的记录/管理员记录入口 + 拦截提示条 */
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){
+ return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
+function notice(html){var box=document.getElementById('nx89notice');
+ if(!box)return;box.innerHTML=html;box.style.display='block';}
+function blockedNotice(rec){
+ notice('<b>消息被拦截</b>：'+esc(rec.reason)+'（规则 '+esc(rec.rule)+
+  ' · '+esc(rec.rulesVer)+'）<br>处罚：'+
+  (rec.penalty.minutes?('广场禁言 '+rec.penalty.minutes+' 分钟'):'警告一次')+
+  '，仅限广场，不影响私聊。 '+
+  '<button data-nx89-appeal="'+esc(rec.id)+'" style="background:#6d4bd8;'+
+  'color:#fff;border:0;border-radius:10px;padding:4px 10px">申诉</button>');}
+function decorate(){var p=document.getElementById('nx88plaza');if(!p)return;
+ if(document.getElementById('nx89bar'))return;
+ var inp=document.getElementById('nx88in');if(!inp||!inp.parentNode)return;
+ var bar=document.createElement('div');bar.id='nx89bar';
+ bar.style.cssText='padding:6px 12px;background:#1c0d38;display:flex;gap:8px;flex-wrap:wrap';
+ bar.innerHTML='<button data-nx89="rules" style="background:none;border:1px solid #6d4bd8;color:#cbbfff;border-radius:12px;padding:4px 10px">广场规则</button>'+
+  '<button data-nx89="records" style="background:none;border:1px solid #6d4bd8;color:#cbbfff;border-radius:12px;padding:4px 10px">我的违规/处罚记录</button>'+
+  (isAdmin()?'<button data-nx89="admin" style="background:none;border:1px solid #e0a800;color:#ffd76d;border-radius:12px;padding:4px 10px">管理员：违规与处罚历史</button>':'')+
+  '<div id="nx89notice" style="display:none;flex-basis:100%;color:#ffd76d;font-size:13px;line-height:1.5"></div>';
+ inp.parentNode.parentNode.insertBefore(bar,inp.parentNode);}
+function fmtTs(ts){try{return new Date(ts).toLocaleString();}catch(e){return ''+ts;}}
+function showRecords(admin){var box=document.getElementById('nx88msgs');
+ if(!box)return;var v=load('nx89violations').slice().reverse();
+ var p=load('nx89penalties').slice().reverse();
+ box.innerHTML='<b>'+(admin?'管理员视图 · ':'')+'违规记录（'+v.length+'）</b>'+
+  (v.length?v.map(function(x){return '<div style="margin:10px 0;padding:10px;'+
+   'background:#1c0d38;border-radius:10px">'+esc(fmtTs(x.ts))+' · '+esc(x.channel)+
+   '<br>原因：'+esc(x.reason)+'（'+esc(x.rule)+'）<br>内容摘要：'+esc(x.excerpt)+
+   '<br>处罚：'+(x.penalty.minutes?('广场禁言'+x.penalty.minutes+'分钟'):'警告')+
+   '<br>申诉：'+(x.appeal?esc(x.appeal.status)+' · '+esc(x.appeal.text):'未申诉')+
+   ' <button data-nx89-appeal="'+esc(x.id)+'" style="background:#6d4bd8;color:#fff;'+
+   'border:0;border-radius:10px;padding:3px 9px">申诉</button>'+
+   (admin&&x.appeal?' <button data-nx89-decide="'+esc(x.id)+':overturned" style="background:#2e7d32;color:#fff;border:0;border-radius:10px;padding:3px 9px">撤销处罚</button>'+
+    ' <button data-nx89-decide="'+esc(x.id)+':upheld" style="background:#555;color:#fff;border:0;border-radius:10px;padding:3px 9px">维持</button>':'')+
+   '</div>';}).join(''):'<div style="margin:10px 0">暂无违规记录。</div>')+
+  '<b>处罚历史（'+p.length+'）</b>'+
+  (p.length?p.map(function(x){return '<div style="margin:6px 0">'+esc(fmtTs(x.ts))+
+   ' · '+esc(x.type)+(x.minutes?' '+x.minutes+'分钟':'')+' · '+esc(x.cat)+
+   ' · 仅广场</div>';}).join(''):'<div>暂无处罚。</div>');}
+function showRules(){var box=document.getElementById('nx88msgs');if(!box)return;
+ box.innerHTML='<b>广场规则（全球统一 · 多语言审核 · '+RULES_VER+'）</b>'+
+  Object.keys(CAT_MSG).filter(function(c){return c!=='muted';})
+  .map(function(c){return '<div style="margin:8px 0">· '+esc(reasonText(c))+
+   '</div>';}).join('')+
+  '<div style="margin-top:10px;color:#cbbfff">拦截会显示具体原因；处罚仅限广场，'+
+  '不影响私聊；违规与处罚均留记录，可申诉。</div>';}
+
+/* 四、只拦截广场发送(捕获阶段),私聊/群聊输入框一律不碰 */
+function curChannel(){try{return (window.NX88&&NX88.state().curChannel)||'全球大厅';}
+ catch(e){return '全球大厅';}}
+function plazaSend(){var inp=document.getElementById('nx88in');
+ var box=document.getElementById('nx88msgs');
+ if(!inp||!inp.value.trim())return;
+ var text=inp.value.trim(),ch=curChannel(),until=muteUntil();
+ if(until>Date.now()){notice('<b>'+esc(reasonText('muted'))+'</b>，至 '+
+  esc(fmtTs(until))+'。可在「我的违规/处罚记录」中申诉。');return;}
+ var res=check(text);
+ if(!res.ok){blockedNotice(recordViolation(ch,text,res,'client'));return;}
+ recent.push({text:text,ts:Date.now()});
+ fetch(API,{method:'POST',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({channel:ch,text:text})})
+ .then(function(r){return r.json().catch(function(){return{};})
+  .then(function(d){return{r:r,d:d};});})
+ .then(function(o){
+  if(o.r.ok){inp.value='';notice('');var n=document.getElementById('nx89notice');
+   if(n)n.style.display='none';
+   if(window.NX88&&NX88.plaza){/* 刷新由88层connect在重开时完成 */}
+   if(box)box.textContent='已发送到「'+ch+'」。';return;}
+  if((o.r.status===403||o.r.status===422)&&o.d&&(o.d.reason||o.d.cat)){
+   var rr={cat:o.d.cat||'ad',rule:o.d.rule||'server',lang:detectLang(text),
+    reason:o.d.reason||reasonText(o.d.cat||'ad')};
+   blockedNotice(recordViolation(ch,text,rr,'server'));return;}
+  throw new Error(o.r.status);})
+ .catch(function(){if(box)box.textContent=
+  '发送失败:广场聊天服务器尚未接通,你的输入已保留。';});}
+document.addEventListener('click',function(e){try{
+ var t=e.target;if(!t||!t.closest)return;
+ var sendBtn=t.closest('#nx88send');
+ if(sendBtn&&document.getElementById('nx88plaza')){
+  e.preventDefault();e.stopPropagation();decorate();plazaSend();return;}
+ var ap=t.closest('[data-nx89-appeal]');
+ if(ap){e.preventDefault();e.stopPropagation();
+  var txt=(window.prompt?prompt('申诉理由:',''):'')||'';
+  if(txt){appeal(ap.getAttribute('data-nx89-appeal'),txt);
+   notice('申诉已提交（本地留痕，服务器接通后同步），状态：pending。');}
+  return;}
+ var dc=t.closest('[data-nx89-decide]');
+ if(dc&&isAdmin()){e.preventDefault();e.stopPropagation();
+  var parts=dc.getAttribute('data-nx89-decide').split(':');
+  var v=load('nx89violations');
+  v.forEach(function(x){if(x.id===parts[0]&&x.appeal)x.appeal.status=parts[1];});
+  save('nx89violations',v);
+  if(parts[1]==='overturned'){var p=load('nx89penalties')
+   .filter(function(x){return x.id!==parts[0];});save('nx89penalties',p);}
+  showRecords(true);return;}
+ var b=t.closest('[data-nx89]');
+ if(b){e.preventDefault();e.stopPropagation();
+  var k=b.getAttribute('data-nx89');
+  if(k==='rules')showRules();
+  else if(k==='records')showRecords(false);
+  else if(k==='admin'&&isAdmin())showRecords(true);}
+}catch(err){}},true);
+document.addEventListener('keydown',function(e){try{
+ if(e.key==='Enter'&&e.target&&e.target.id==='nx88in'&&
+  document.getElementById('nx88plaza')){
+  e.preventDefault();e.stopPropagation();decorate();plazaSend();}
+}catch(err){}},true);
+
+/* 版本标记89 */
+function badge(){try{['nx88badge','nx87badge','nx86badge'].forEach(function(id){
+  var o=document.getElementById(id);if(o)o.remove();});
+ if(!document.body||document.getElementById('nx89badge'))return;
+ var d=document.createElement('div');d.id='nx89badge';d.textContent=VER;
+ d.style.cssText='position:fixed;left:8px;bottom:calc(env(safe-area-inset-bottom,0px) + 64px);z-index:2147483646;color:#fff;background:rgba(0,0,0,.55);padding:2px 7px;border-radius:8px;font-size:11px;pointer-events:none';
+ document.body.appendChild(d);setTimeout(function(){d.remove();},8000);}catch(e){}}
+function boot(){badge();decorate();}
+if(document.body)boot();else document.addEventListener('DOMContentLoaded',boot);
+setInterval(decorate,800);
+window.NX89={ver:VER,rulesVer:RULES_VER,check:check,appeal:appeal,
+ records:function(){return load('nx89violations');},
+ penalties:function(){return load('nx89penalties');},
+ adminRecords:function(){return isAdmin()?{violations:load('nx89violations'),
+  penalties:load('nx89penalties')}:null;},
+ state:function(){return{ver:VER,rulesVer:RULES_VER,uiLang:uiLang(),
+  violations:load('nx89violations').length,
+  penalties:load('nx89penalties').length,muteUntil:muteUntil(),
+  scope:'plaza-only',privateChatTouched:false,isAdmin:isAdmin()};}};
+})();
