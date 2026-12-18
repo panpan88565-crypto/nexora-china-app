@@ -3,18 +3,18 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "d9afc0b80e1e48e0ddbccf2f67a857ec36d97334980668a1637234d835c2c702",
+      "hash": "8df253054d0cf3d806105946c7822cd5845ec56e9b60e15758624e93f50fa010",
       "mirrors": [
         "https://gh-proxy.org/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
       ],
       "path": "maint-20261216.js",
-      "size": 625282,
+      "size": 631613,
       "url": "https://gh-proxy.org/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     },
     {
-      "hash": "1d2d6f0b179b021bbe66a15370495ec347e539bd07f8d21b7f6e55f3f87d4f59",
+      "hash": "b249fed0b0cb851ab5f0cbcaeb81dd18b15d9eb2929a0efdee8623bb971bc7d7",
       "mirrors": [
         "https://gh-proxy.org/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maintenance.json",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maintenance.json",
@@ -25,10 +25,10 @@
       "url": "https://gh-proxy.org/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maintenance.json"
     }
   ],
-  "generatedAt": "2026-12-18T17:05:40Z",
+  "generatedAt": "2026-12-18T17:12:41Z",
   "minShellVersion": 36,
-  "notes": "94 广场UI照截图(浅灰底蓝灰气泡头像完整字色黑治理条收紧)+去掉全部版本号显示+500种子纯外语用户名(欧盟东亚西亚南亚北亚各100原生文字,标识种子账号);93气泡+92广场胶囊+91治理V1.1+90+89+88+87+86账号持久化保留",
-  "resourceVersion": "4.18.94",
+  "notes": "95 顶栏Group buy中间加两个空格+Messages红圈挪到单词结尾右上方+广场纯白底(盖88深紫内联底/输入框,气泡灰蓝保留);94广场气泡+500种子外语名+93+92广场胶囊+91治理V1.1+90+89+88+87+86账号持久化保留,版本号不显示",
+  "resourceVersion": "4.18.95",
   "shellVersion": 72,
   "targetVersion": "4.18.6",
   "updatePolicy": {

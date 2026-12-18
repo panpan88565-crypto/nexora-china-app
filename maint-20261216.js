@@ -10833,3 +10833,128 @@ window.NX94={ver:VER,users:USERS,rewriteRow:rewriteRow,scan:scan,
    sample:USERS.slice(0,3),scope:'plaza-only',
    privateChatTouched:false};}};
 })();
+/* NX95 4.18.95 顶栏Group buy空格+Messages红圈右上+广场白底。
+ 用户看英文截屏后要求:Group与buy中间加1~2个空格;消息红圈挪到
+ 英文单词结尾的上方;广场第二张图太黑暗,换成白的。
+ 只改呈现:不碰账号/推荐/广场审核治理/私聊,版本号继续不显示。 */
+(function(){'use strict';
+if(window.__NX41895)return;window.__NX41895=1;
+var VER='4.18.95';
+var gbFixed=0,badgeFixed=0;
+
+/* 一、样式:广场纯白底(覆盖88深紫内联底/93-94浅灰底)+红圈定位 */
+var CSS=
+/* 广场白底:面板/消息区/头栏/频道条/治理条/输入条一律白 */
+'#nx88plaza{background:#fff!important;color:#111!important}'+
+'#nx88msgs{background:#fff!important;color:#111!important}'+
+'#nx88plaza .nx93head{background:#fff!important;color:#111!important;'+
+ 'border-bottom:1px solid #eee!important}'+
+'#nx88plaza .nx93head button{color:#333!important}'+
+'#nx88plaza .nx93tabs{background:#fff!important;'+
+ 'border-bottom:1px solid #f0f0f0!important}'+
+'#nx88plaza .nx88ch{background:#f2f2f2!important;color:#333!important;'+
+ 'border-color:#e5e5e5!important}'+
+'#nx88plaza .nx88ch.nx93sel{background:#6d4bd8!important;color:#fff!important;'+
+ 'border-color:#6d4bd8!important}'+
+'#nx89bar{background:#fff!important;border-top:1px solid #f0f0f0!important}'+
+'#nx89bar button{background:#f6f2ff!important;color:#4b2ea6!important}'+
+/* 输入条:88内联深紫底(#1c0d38)+深色输入框(#12081f)一并盖白 */
+'#nx88plaza>div:last-child{background:#fff!important;'+
+ 'border-top:1px solid #eee!important}'+
+'#nx88in{background:#f5f5f5!important;color:#111!important;'+
+ 'border:1px solid #e5e5e5!important}'+
+'#nx88in::placeholder{color:#999!important}'+
+/* 气泡保留灰/蓝,在白底上仍分得清;正文黑字 */
+'#nx88msgs>.nx93msg{background:#ebebeb!important;color:#111!important}'+
+'#nx88msgs>.nx93own{background:#a9d6f7!important;color:#111!important}'+
+'#nx88msgs>.nx93card{background:#fff!important;color:#111!important;'+
+ 'border:1px solid #eee!important}'+
+/* Group buy:两个空格不被HTML折叠,整词不换行 */
+'.nx95-groupbuy{white-space:nowrap!important}'+
+/* Messages红圈:贴在单词结尾右上方(中文「消息」同样贴字尾) */
+'#tabs button[data-tab="chat"]{position:relative!important;'+
+ 'overflow:visible!important}'+
+'#tabs button[data-tab="chat"] .nx95-msglab{position:relative!important;'+
+ 'display:inline-block!important}'+
+'#tabs button[data-tab="chat"] .nx95-msglab .msgbadge{'+
+ 'position:absolute!important;left:calc(100% - 3px)!important;'+
+ 'right:auto!important;top:-10px!important;transform:none!important;'+
+ 'margin:0!important;z-index:2;display:grid!important;place-items:center;'+
+ 'box-sizing:border-box;min-width:17px;height:17px;padding:0 5px;'+
+ 'border-radius:999px;background:#fe2c55!important;color:#fff!important;'+
+ 'font-size:11px!important;font-weight:700!important;line-height:1!important;'+
+ 'letter-spacing:0;text-align:center;pointer-events:none}'+
+'#tabs button[data-tab="chat"] .nx95-msglab .msgbadge[hidden]{'+
+ 'display:none!important}'+
+/* 版本号一律不显示(延续94) */
+'[id^="nx"][id$="badge"]{display:none!important}';
+function ensureStyle(){try{
+ if(document.getElementById('nx95style'))return;
+ var st=document.createElement('style');st.id='nx95style';st.textContent=CSS;
+ (document.head||document.body).appendChild(st);}catch(e){}}
+function killBadges(){try{
+ for(var n=77;n<=95;n++){var o=document.getElementById('nx'+n+'badge');
+  if(o&&o.remove)o.remove();}
+ if(document.querySelectorAll){
+  var all=document.querySelectorAll('[id^="nx"][id$="badge"]');
+  for(var i=0;i<all.length;i++)if(all[i].remove)all[i].remove();}
+}catch(e){}}
+
+/* 二、顶栏 Group buy:英文标签中间加两个空格
+ (中文「团购」不改;英文由i18n/翻译层出现时实时规范) */
+function fixGroupBuy(){try{
+ var sels='#nxTopbar [data-nx="groupbuy"],[data-exp-nav="groupbuy"],'+
+  '[data-mall-nav="groupbuy"],[data-guesstab="groupbuy"],'+
+  '[data-stype="groupbuy"]';
+ var list=document.querySelectorAll?document.querySelectorAll(sels):[];
+ for(var i=0;i<list.length;i++){var b=list[i];
+  var t=(b.textContent||'').replace(/\s+/g,' ').trim();
+  if(/^Group\s*buy$/i.test(t)&&b.getAttribute('data-nx95gb')!=='1'){
+   b.innerHTML='Group&nbsp;&nbsp;buy';
+   if(b.classList&&b.classList.add)b.classList.add('nx95-groupbuy');
+   b.setAttribute('data-nx95gb','1');gbFixed++;}
+  else if(/^Group\s*buy$/i.test(t)&&
+   b.classList&&b.classList.add)b.classList.add('nx95-groupbuy');}
+}catch(e){}}
+
+/* 三、Messages红圈:把角标移进标签span,绝对定位到单词结尾右上方
+ (原CSS left:calc(50% + 9px)按中文两字设计,英文Messages时落在词中间) */
+function fixMsgBadge(){try{
+ var btn=document.querySelector?
+  document.querySelector('#tabs button[data-tab="chat"]'):null;
+ if(!btn)return false;
+ var badge=document.getElementById('msgBadge')||
+  (btn.querySelector?btn.querySelector('.msgbadge'):null);
+ if(!badge)return false;
+ var lab=btn.querySelector?btn.querySelector('.nx95-msglab'):null;
+ if(!lab&&btn.querySelector){
+  var spans=btn.querySelectorAll('span');
+  for(var i=0;i<spans.length;i++){
+   if(spans[i]!==badge&&spans[i].id!=='msgBadge'&&
+    (spans[i].textContent||'').trim()){lab=spans[i];break;}}}
+ if(!lab){
+  lab=document.createElement('span');
+  var nodes=btn.childNodes||[],moved=[];
+  for(var j=0;j<nodes.length;j++)
+   if(nodes[j].nodeType===3&&(nodes[j].textContent||'').trim())
+    moved.push(nodes[j]);
+  if(!moved.length)return false;
+  btn.insertBefore(lab,moved[0]);
+  for(var k=0;k<moved.length;k++)lab.appendChild(moved[k]);}
+ if(lab.classList&&lab.classList.add)lab.classList.add('nx95-msglab');
+ if(badge.parentNode!==lab){lab.appendChild(badge);badgeFixed++;}
+ return true;
+}catch(e){return false;}}
+
+function scan(){ensureStyle();killBadges();fixGroupBuy();fixMsgBadge();}
+function boot(){scan();}
+if(document.body)boot();else document.addEventListener('DOMContentLoaded',boot);
+setInterval(scan,400);
+window.NX95={ver:VER,scan:scan,fixGroupBuy:fixGroupBuy,
+ fixMsgBadge:fixMsgBadge,
+ state:function(){return{ver:VER,groupBuy:'Group  buy',
+  groupBuyFixed:gbFixed,msgBadge:'word-end-top-right',
+  msgBadgeMoved:badgeFixed,plazaBg:'#ffffff',badgeShown:false,
+  scope:'topbar+bottomnav+plaza-style',
+  privateChatTouched:false};}};
+})();
