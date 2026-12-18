@@ -2473,11 +2473,14 @@ window.NX_WALL63={endsAt:END,blocked:alive,exitApp:exitApp};
     if(!dead&&v.readyState<3&&idx<list.length-1){idx++;tryLine();}
     else if(!dead&&v.readyState<3)fail();
    },6000);}
-  function fail(){
-   tip.style.pointerEvents="auto";
-   tip.innerHTML="<button type='button' id='nxFeatRetry' style='background:#fe2c55;color:#fff;border:0;border-radius:999px;padding:10px 22px;font-size:15px;font-weight:700'>加载失败，点我重试</button>";
-   var b=box.querySelector("#nxFeatRetry");
-   if(b)b.onclick=function(){idx=0;tip.style.pointerEvents="none";tryLine();};}
+  function fail(){ /* NX103:不显示加载失败,退避自动重试 */
+   if(dead)return;
+   var fr=(box.__nx103fr||0)+1;box.__nx103fr=fr;
+   tip.style.pointerEvents="none";tip.style.display="flex";
+   tip.textContent="正在加载…";
+   clearTimeout(timer);
+   timer=setTimeout(function(){if(!dead){idx=0;tryLine();}},
+    Math.min(2000*Math.pow(2,fr-1),15000));}
   v.addEventListener("playing",function(){tip.style.display="none";clearTimeout(timer);});
   v.addEventListener("canplay",function(){if(!v.paused)tip.style.display="none";});
   v.addEventListener("waiting",function(){
@@ -4969,7 +4972,8 @@ document.addEventListener('play',function(e){if(maintOn())return;
 document.addEventListener('visibilitychange',function(){
  if(document.hidden)videos().forEach(function(v){
   try{v.pause();}catch(e){}});},true);
-function showRetry(v){var slide=v.closest('.videoslide')||v.parentElement;
+function showRetry(v){return; /* NX103:不显示加载失败,自动重试归NX75 */
+ var slide=v.closest('.videoslide')||v.parentElement;
  if(!slide||slide.querySelector('.nx64-retry'))return;
  var b=document.createElement('button');b.type='button';
  b.className='nx64-retry';b.textContent='加载失败，点击重试';
@@ -6020,7 +6024,7 @@ function reloadOrNext(v,why){
    try{v.currentTime=pos;}catch(e){}});
   var p=v.play&&v.play();if(p&&p.catch)p.catch(function(){});
   return true;}catch(e){return false;}}
-function showRetry67(v){
+function showRetry67(v){return; /* NX103:不显示加载较慢,自动重试归NX75 */
  var slide=(v.closest&&v.closest('.videoslide'))||v.parentElement;
  if(!slide||slide.querySelector('.nx67-retry,.nx64-retry'))return;
  var b=document.createElement('button');b.type='button';
@@ -7138,6 +7142,7 @@ function adopt(v,origUrl,why){var s=st(v);if(!s)return false;
  if(s.id===id&&candidates(id).indexOf(v.getAttribute&&v.getAttribute('src'))>=0)
   return true; /* NX81:已在任一候选线上不重置切线进度 */
  s.id=id;s.switches=0;s.framed=false;s.retryShown=false;s.pending='';
+ s.autoRounds=0;if(s.autoTimer){clearTimeout(s.autoTimer);s.autoTimer=0;} /* NX103 */
  return applyLine(v,s,0,why||'adopt');}
 /* --- 收权1:src赋值 --- */
 if(proto&&rawSrcSet&&!proto.__nx75src){try{
@@ -7205,7 +7210,7 @@ try{var EP=(typeof Element!=='undefined')?Element.prototype:null;
 try{var style=document.createElement('style');style.id='nx75Style';
  style.textContent=
   '.videoslide video.nx75-live{visibility:visible!important;clip-path:none!important;opacity:1!important}'
- +'.nx64-retry,.nx67-retry{display:none!important}'
+ +'.nx64-retry,.nx67-retry,.nx75-retry{display:none!important}' /* NX103 */
  +'.nx75-retry{position:absolute;left:50%;top:62%;transform:translateX(-50%);z-index:41;border:0;border-radius:999px;padding:10px 22px;font-size:15px;font-weight:800;background:rgba(0,0,0,.72);color:#fff;cursor:pointer}';
  (document.head||document.documentElement).appendChild(style);}catch(e){}
 function coverTick(slide,v,s){
@@ -7214,15 +7219,21 @@ function coverTick(slide,v,s){
    if(cover&&!v.getAttribute('poster'))v.setAttribute('poster',cover);
    img.style.display=s.framed?'none':'block';}
   if(s.framed)v.classList.add('nx75-live');}catch(e){}}
-function showRetry(slide,v,s){
- if(s.retryShown||slide.querySelector('.nx75-retry'))return;
- s.retryShown=true;
- var b=document.createElement('button');b.type='button';
- b.className='nx75-retry';b.textContent='加载失败，点击重试';
- b.onclick=function(ev){ev.stopPropagation();b.remove();
-  s.retryShown=false;s.switches=0;s.stallSince=0;
-  applyLine(v,s,0,'user-retry');};
- slide.appendChild(b);log('retry-shown',s.id);}
+function autoRetry103(slide,v,s){
+ /* NX103:不显示加载失败,只转圈+封面,退避自动重试一轮 */
+ var old=slide.querySelector('.nx75-retry');if(old)old.remove();
+ if(s.autoTimer)return;
+ s.autoRounds=(s.autoRounds||0)+1;
+ var delay=Math.min(2000*Math.pow(2,s.autoRounds-1),15000);
+ log('auto-retry',s.id+' round'+s.autoRounds+' in'+delay);
+ s.autoTimer=setTimeout(function(){s.autoTimer=0;
+  try{
+   if(document.hidden||detailPlaying()||userPaused(v)||v.ended)return;
+   if(slideOf(v)!==currentSlide()){s.autoRounds=0;return;}
+   if(!v.paused&&v.readyState>=2){s.autoRounds=0;return;}
+   s.switches=0;s.stallSince=0;s.idx=0;
+   applyLine(v,s,0,'auto-retry103');
+  }catch(e){}},delay);}
 /* 下一条预取:当前播稳+缓冲充足才动,并发1,每条一次 */
 var warmed={},warming=false;
 function warmNext(ss,ci,curV){/*NX84停用:预取归NX84队列*/return;
@@ -7283,7 +7294,9 @@ function tick(){
    s.lastTime=v.currentTime||0;
    if(playing){s.stallSince=0;
     var old=slide.querySelector('.nx75-retry');if(old)old.remove();
-    s.retryShown=false;warmNext(ss,ci,v);return;}
+    s.retryShown=false;
+    if(s.autoTimer){clearTimeout(s.autoTimer);s.autoTimer=0;}
+    s.autoRounds=0;warmNext(ss,ci,v);return;} /* NX103出帧清自动重试 */
    if(userPaused(v)||v.ended){s.stallSince=0;return;}
    if(!s.stallSince)s.stallSince=now;
    var act=decide({userPaused:false,ended:v.ended,hidden:false,
@@ -7295,8 +7308,8 @@ function tick(){
    if(act==='play'){playRaw(v);}
    else if(act==='switch'){
     if(applyLine(v,s,s.idx+1,'stall12s'))s.switches++;
-    else showRetry(slide,v,s);}
-   else if(act==='retry'){showRetry(slide,v,s);}
+    else autoRetry103(slide,v,s);}
+   else if(act==='retry'){autoRetry103(slide,v,s);}
    else if(act==='wait'&&v.paused){playRaw(v);}
   });
  }catch(e){}}
@@ -7307,7 +7320,7 @@ try{document.addEventListener('error',function(e){
   var s=st(v);if(!s||!s.id)return;
   if(s.switches<MAX_SWITCH){
    if(applyLine(v,s,s.idx+1,'error'))s.switches++;}
-  else{var sl=slideOf(v);if(sl)showRetry(sl,v,s);}
+  else{var sl=slideOf(v);if(sl)autoRetry103(sl,v,s);}
  }catch(x){}},true);}catch(e){}
 try{document.addEventListener('playing',function(e){
  try{var v=e.target;if(!isFeed(v))return;
@@ -8042,13 +8055,22 @@ function enter(u){
 
 /* --- 服务器异步同步(不阻塞、不踢人) --- */
 var syncPw={};
-function syncAsync(email,password){
+function syncAsync(email,password,attempt){
+ attempt=attempt||0; /* NX103 */
  if(!email||!password)return;
  syncPw[email]=password;
  function done(ok){log('sync',ok?'ok':'fail');
   if(ok){toast('账号已同步到服务器');
-   try{localStorage.removeItem('nx79bannerOff');}catch(e){}}
-  else toast('已本地登录，服务器同步稍后自动重试');}
+   try{localStorage.removeItem('nx79bannerOff');
+    localStorage.removeItem('nx103syncPending');}catch(e){}}
+  else{try{localStorage.setItem('nx103syncPending',
+    JSON.stringify({email:email,at:Date.now()}));}catch(e){}
+   toast('已本地登录，服务器同步稍后自动重试');}}
+ function retryOrDone(){ /* NX103:直连兜底重试2次(NX70在时走其3次重试) */
+  if(attempt<2){log('sync','retry'+(attempt+1));
+   setTimeout(function(){syncAsync(email,password,attempt+1);},
+    attempt===0?2000:5000);}
+  else done(false);}
  if(window.NX70&&window.NX70.loginSync){
   try{var p=window.NX70.loginSync(email,password);
    if(p&&p.then){p.then(done,function(){done(false);});return;}
@@ -8063,8 +8085,8 @@ function syncAsync(email,password){
  .then(function(r){if(to)clearTimeout(to);return r.json().catch(function(){return{};})
   .then(function(j){if(r.ok&&j.token){
    set('nexcn.serverSession',{email:email,token:j.token,at:Date.now()});
-   done(true);}else done(false);});})
- .catch(function(){if(to)clearTimeout(to);done(false);});}
+   done(true);}else retryOrDone();});})
+ .catch(function(){if(to)clearTimeout(to);retryOrDone();});}
 window.addEventListener('online',function(){
  for(var em in syncPw)syncAsync(em,syncPw[em]);});
 
@@ -8090,8 +8112,10 @@ function createLocal(d,email,password,name){
    verify:d.users.length===0?{type:'red',label:'官方管理员'}:null,
    agreementVersion:'cn-2026-12-13',agreedAt:Date.now(),simCountry:''};
   d.users.push(u);saveDb(d);return u;});}
-function serverVerifyThenEnter(email,password,name){
- authMsg('本地没有这个账号，正在向服务器验证（服务器较慢，约10秒，请别重复点）…');
+function serverVerifyThenEnter(email,password,name,attempt){
+ attempt=attempt||0; /* NX103:5xx/网络自动重试2次(2s/5s) */
+ authMsg(attempt?('服务器忙，正在自动重试（第'+attempt+'次），不用重复点…')
+  :'本地没有这个账号，正在向服务器验证（服务器较慢，约10秒，请别重复点）…');
  var ctl=(typeof AbortController!=='undefined')?new AbortController():null;
  var to=ctl?setTimeout(function(){ctl.abort();},45000):0;
  return fetch(SERVER+'/api/account/login-sync',{method:'POST',
@@ -8115,10 +8139,20 @@ function serverVerifyThenEnter(email,password,name){
     authMsg('邮箱或密码不对（本地和服务器都没有这个账号，或密码错误）。没注册过请先点「注册」。');
    else if(r.status===403)
     authMsg('服务器拒绝了这次登录（地区校验）。请关掉VPN用大陆网络再试，或先注册本地账号。');
-   else authMsg('服务器暂时不可用（HTTP '+r.status+'）。可先注册本地账号，联网后自动同步。');
+   else if(r.status>=500&&attempt<2){ /* NX103:首次建号500第二次成功,自动再发 */
+    log('server-enter','http'+r.status+'-retry'+(attempt+1));
+    return new Promise(function(res){setTimeout(function(){
+     res(serverVerifyThenEnter(email,password,name,attempt+1));},
+     attempt===0?2000:5000);});}
+   else authMsg('服务器暂时不可用（HTTP '+r.status+'），已自动重试2次。账号可能已建在服务器，请再点一次登录；或先注册本地账号，联网后自动同步。');
    log('server-enter','http'+r.status);});})
  .catch(function(){if(to)clearTimeout(to);
-  authMsg('连不上服务器（超时）。本地没有这个账号；可先点「注册」建本地账号，联网后自动同步到服务器。');
+  if(attempt<2){ /* NX103:网络/超时自动重试,401/403不在此路 */
+   log('server-enter','net-retry'+(attempt+1));
+   return new Promise(function(res){setTimeout(function(){
+    res(serverVerifyThenEnter(email,password,name,attempt+1));},
+    attempt===0?2000:5000);});}
+  authMsg('连不上服务器（已自动重试2次）。本地没有这个账号；可先点「注册」建本地账号，联网后自动同步到服务器。');
   log('server-enter','timeout');});}
 var busy=false;
 function handleAuth(mode){
@@ -8712,6 +8746,7 @@ function prio(dist,kind){
  if(dist===1&&kind==='cover')return 0;
  if(dist===2&&kind==='head')return 1;
  if(dist===1&&kind==='whole')return 2;
+ if(dist===2&&kind==='whole')return 3; /* NX103下下条整条入仓 */
  if(dist>=2&&dist<=4&&kind==='head')return 3;
  if(kind==='whole')return 4;
  return 5;}
@@ -8720,11 +8755,12 @@ function decideGate(s){
  if(!s||s.hidden||s.detail)return 'pause';
  if(s.userPaused)return 'run';
  if(!s.framed)return 'pause';
- if(s.ahead<2&&!s.paused)return 'pause';
+ if(s.ahead<1&&!s.paused)return 'pause'; /* NX103:缓冲>=1s即预取下一条 */
  return 'run';}
-function decideConc(s){
+function decideConc(s){ /* NX103:并发提前 */
  if(s.saveData||s.slow)return 1;
- return (s.ahead>=10&&s.framed)?2:1;}
+ if(!s.framed)return 1;
+ return s.ahead>=15?3:(s.ahead>=5?2:1);}
 /* 淘汰:最旧优先,精选/保护集不淘汰 */
 function evictList(idx,protect,capN,capB){
  var ids=Object.keys(idx).map(Number);
@@ -8807,7 +8843,7 @@ function enqueue(id,dist,kind){
  if(kind==='head'&&doneHead[id])return;
  if(kind==='cover'&&doneCover[id])return;
  if(kind==='whole'&&idx()[id])return;
- if(failAt[key]&&Date.now()-failAt[key]<60000)return; /* 失败冷却防锤404 */
+ if(failAt[key]&&Date.now()-failAt[key]<(kind==='head'?20000:60000))return; /* NX103 head冷却20s */
  for(var i=0;i<queue.length;i++)
   if(queue[i].key===key){queue[i].dist=dist;
    queue[i].p=prio(dist,kind);return;}
@@ -8848,11 +8884,11 @@ function scan(){
  for(var d=0;d<=4;d++){
   var sl=c.ss[c.idx+d];if(!sl)continue;
   var id=slideId(sl);if(!id)continue;
-  if(d<=2){protectIds[id]=1;prepareBlob(id);}
+  if(d<=3){protectIds[id]=1;prepareBlob(id);} /* NX103 blob预备下3条 */
   if(d===0)continue;
   enqueue(id,d,'cover');
   enqueue(id,d,'head');
-  if(d===1&&!cn.saveData&&!cn.slow)enqueue(id,d,'whole');}
+  if(d<=2&&!cn.saveData&&!cn.slow)enqueue(id,d,'whole');} /* NX103 */
  /* P4补仓:DOM顺序后续条低整条,慢网/省流不补 */
  if(!cn.saveData&&!cn.slow){
   var o=idx(),have=Object.keys(o).length;
@@ -8873,7 +8909,7 @@ function runTask(t){
  var finished=false;
  var done=function(){if(finished)return;finished=true;
   delete inflight[key];running--;
-  setTimeout(function(){pump();},150);};
+  setTimeout(function(){pump();},30);}; /* NX103续跑加速 */
  if(t.kind==='cover'){
   var img=new Image();img.decoding='async';
   img.onload=img.onerror=function(){doneCover[t.id]=1;done();};
@@ -8925,9 +8961,9 @@ function tick(){try{
   lastIdx=c.idx;}
  scan();
 }catch(e){}}
-tick();setInterval(tick,700);
+tick();setInterval(tick,400); /* NX103扫描加速 */
 try{document.addEventListener('scroll',function(){
- setTimeout(tick,200);},true);
+ setTimeout(tick,100);},true);
  document.addEventListener('visibilitychange',function(){
   if(!document.hidden)setTimeout(tick,100);});}catch(e){}
 window.NX84.decideGate=decideGate;
@@ -11686,5 +11722,65 @@ window.NX102={ver:VER,cnMaxId:CN_MAX_ID,maxSwitch:MAX_SWITCH,
     (String(c587[0]||'').indexOf('blob:')===0&&isLow(c587[1])),
    hangzhouIn587:c587.some(isHangzhou),
    candidates586:c586,candidates587:c587,current:cur,
+   badgeShown:false,privateChatTouched:false};}};
+})();
+/* NX103 4.18.103 注册重试+加载失败自动重试+预加载加速(用户要求)
+ 背景:①本地无号登录走NX82 serverVerifyThenEnter单发login-sync,
+ 服务端首次建号入库后500(实测首次必500第二次必200),客户端
+ 卡在HTTP500要用户手动再点;②开局视频候选线error快速耗尽切线
+ 次数,NX75弹「加载失败，点击重试」黑pill,用户要求不要这个
+ 提示;③视频加载要更快。
+ 103原地修(build103.py定点替换,非新巡检层):
+ 1) serverVerifyThenEnter:5xx/网络/超时自动重试2次(2s/5s,
+    共3发),401密码错/403不重试;重试中明确文案不用重复点。
+    syncAsync直连兜底(NX70不在时)同样重试2次;同步失败写
+    nx103syncPending标记(只存邮箱+时间,不存密码),成功清除。
+    NX70 loginSync本身已有3次重试,保留不动。
+ 2) NX75 showRetry改autoRetry103:不建按钮,只转圈+封面,
+    退避2/4/8/15s封顶自动从首线重试一轮;滑走/手动暂停/
+    后台/详情播放时不硬拉,滑回由tick再触发;出帧清计时。
+    精选播放器fail()同样改自动重试不弹按钮。CSS兜底隐藏
+    .nx75-retry/.nx64-retry/.nx67-retry/#nxFeatRetry。
+ 3) NX84预取加速:门槛ahead<2s停-><1s停;并发ahead>=5s给2、
+    >=15s给3(省流/慢网仍1);扫描700->400ms、滚动200->100ms;
+    blob预备下2条->下3条;下下条也入整条仓队列;head失败
+    冷却60->20s;任务完成续跑150->30ms。当前未出帧仍让路
+    首播,不抢开局带宽;102低码率优先/杭州后备不变。
+ 本模块只暴露NX103.state()取证+隐藏旧重试钮CSS,不装巡检、
+ 不碰src/play/账号逻辑/广场/私聊,界面不显示版本号。
+ 如实边界:服务端500根因(每请求DDL)未修,103靠重试绕过
+ 「首次500第二次成功」;服务端真修仍需控制台改Worker。
+ 自动重试退避封顶15s持续到出帧/滑走,弱网会周期性重试
+ 首线,耗流量有限(每轮候选有限切线);真机verdict待验。 */
+(function(){'use strict';
+if(window.__NX418103)return;window.__NX418103=1;
+var VER='4.18.103';
+try{var style=document.createElement('style');style.id='nx103Style';
+ style.textContent=
+  '.nx75-retry,.nx64-retry,.nx67-retry,#nxFeatRetry'
+  +'{display:none!important}';
+ (document.head||document.documentElement).appendChild(style);}catch(e){}
+function authShouldRetry(status,attempt){
+ if(attempt>=2)return false;
+ if(status===401||status===403)return false;
+ return status===0||status>=500;}
+function authDelay(attempt){return attempt===0?2000:5000;}
+function autoRetryDelay(round){
+ var d=2000*Math.pow(2,Math.max(0,(round||1)-1));
+ return Math.min(d,15000);}
+window.NX103={ver:VER,authShouldRetry:authShouldRetry,
+ authDelay:authDelay,autoRetryDelay:autoRetryDelay,
+ state:function(){
+  var pend=null,retryBtns=0;
+  try{pend=JSON.parse(localStorage.getItem(
+   'nx103syncPending')||'null');}catch(e){}
+  try{retryBtns=document.querySelectorAll(
+   '.nx75-retry,.nx64-retry,.nx67-retry,#nxFeatRetry').length;
+  }catch(e){}
+  return{ver:VER,authMaxAttempts:3,authDelays:[2000,5000],
+   autoRetryDelays:[2000,4000,8000,15000],
+   retryButtonsInDom:retryBtns,syncPending:pend,
+   nx75:window.NX75&&NX75.state?NX75.state():null,
+   nx84:window.NX84&&NX84.state?NX84.state():null,
    badgeShown:false,privateChatTouched:false};}};
 })();
