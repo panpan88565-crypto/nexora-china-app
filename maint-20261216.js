@@ -9040,3 +9040,131 @@ try{var pf=window.fetch;
  }catch(e){}
   return pf.apply(this,arguments);};}catch(e){}
 })();
+
+/* NX86 (4.18.86) 账号持久化与安全更新专项（资源层）。
+ 目标:正常资源更新/维护/重启/断网/服务器暂不可用绝不退登、不闪退。
+ 边界:Android Keystore/原生加密存储与真Refresh Token轮换需壳(APK)+服务器
+ 新接口,资源补丁无法替代;本层做三备份校验恢复、受保护键最终拦截、
+ 续期状态机(区分网络/服务器/过期/注销,失败不清凭证)、更新隔离与回滚标记。
+ 只有用户主动退出才清会话。日志不写Token明文。 */
+(function(){'use strict';if(window.NX86)return;
+var VER='4.18.86';
+var PROTECT=['nexcn.token','nexcn.me','nexcn.db','nexcn.serverSession',
+ 'nexcn.serverToken','nexcn.refreshToken','nexcn.serverRefreshToken',
+ 'nx82session','nx85session','nx86vault','nx86log'];
+function ls(k){try{return localStorage.getItem(k);}catch(e){return null;}}
+function rawSet(k,v){try{Storage.prototype.setItem.call(localStorage,k,v);}catch(e){}}
+function rawDel(k){try{Storage.prototype.removeItem.call(localStorage,k);}catch(e){}}
+function loggedOut(){return !!ls('nx82loggedOut');}
+/* 启动/更新日志环形缓冲(无凭证) */
+function log(ev,detail){try{
+ var a=[];try{a=JSON.parse(ls('nx86log')||'[]');}catch(e){}
+ a.push({t:Date.now(),v:VER,ev:ev,d:String(detail||'').slice(0,80)});
+ if(a.length>60)a=a.slice(-60);rawSet('nx86log',JSON.stringify(a));}catch(e){}}
+/* 完整性校验(FNV-1a,防损坏/截断,非安全签名) */
+function cks(s){var h=0x811c9dc5;for(var i=0;i<s.length;i++){
+ h^=s.charCodeAt(i);h=(h*0x01000193)>>>0;}return h.toString(16);}
+/* 三备份镜像:主凭证+nx86vault(带校验)+nx85session+nx82session */
+function snapshot(){try{
+ var t=ls('nexcn.token'),me=ls('nexcn.me');if(!t||!me)return null;
+ var meObj=null;try{meObj=JSON.parse(me);}catch(e){}
+ if(!meObj||!meObj.email)return null;
+ var ss=null;try{ss=JSON.parse(ls('nexcn.serverSession')||'null');}catch(e){}
+ var body=JSON.stringify({token:t,me:meObj,serverSession:ss,at:Date.now()});
+ return JSON.stringify({body:body,ck:cks(body)});}catch(e){return null;}}
+function mirror(){try{if(loggedOut())return;var v=snapshot();if(!v)return;
+ if(ls('nx86vault')!==v)rawSet('nx86vault',v);
+ var b=JSON.parse(v).body;
+ if(!ls('nx85session'))rawSet('nx85session',b);
+ if(!ls('nx82session'))rawSet('nx82session',b);}catch(e){}}
+function parseVault(){try{var v=JSON.parse(ls('nx86vault')||'null');
+ if(!v||!v.body||cks(v.body)!==v.ck)return null;
+ return JSON.parse(v.body);}catch(e){return null;}}
+function restore(){try{if(loggedOut())return false;
+ if(ls('nexcn.token')&&ls('nexcn.me'))return true;
+ var bk=parseVault();
+ if(!bk){try{bk=JSON.parse(ls('nx85session')||ls('nx82session')||'null');}catch(e){}}
+ if(bk&&bk.token&&bk.me){rawSet('nexcn.token',bk.token);
+  rawSet('nexcn.me',typeof bk.me==='string'?bk.me:JSON.stringify(bk.me));
+  if(bk.serverSession&&!ls('nexcn.serverSession'))
+   rawSet('nexcn.serverSession',JSON.stringify(bk.serverSession));
+  log('restore','ok');return true;}
+ log('restore','no-backup');return false;}catch(e){log('restore','err');return false;}}
+restore();mirror();
+/* Access/Refresh 分离与续期状态机:过期/401/网络/服务器错误一律保留会话,
+ 退避重试健康检查;服务器无refresh接口时不编造续期成功。 */
+function jwtExp(t){try{var p=t.split('.');if(p.length!==3)return 0;
+ var j=JSON.parse(atob(p[1].replace(/-/g,'+').replace(/_/g,'/')));
+ return j.exp?j.exp*1000:0;}catch(e){return 0;}}
+var renewState='idle',renewTimer=null,backoff=5000;
+function scheduleRenew(){if(renewTimer||loggedOut())return;
+ renewTimer=setTimeout(function(){renewTimer=null;renew();},backoff);
+ backoff=Math.min(backoff*2,300000);}
+function renew(){try{
+ if(loggedOut()||!(ls('nexcn.token')&&ls('nexcn.me'))){renewState='no-session';return;}
+ if(!navigator.onLine){renewState='offline-keep';log('renew','offline');scheduleRenew();return;}
+ renewState='checking';
+ var ctrl=('AbortController' in window)?new AbortController():null;
+ var to=setTimeout(function(){if(ctrl)ctrl.abort();},15000);
+ fetch('https://nexora-api.panpan88565.workers.dev/api/health',
+  ctrl?{signal:ctrl.signal,cache:'no-store'}:{cache:'no-store'})
+ .then(function(r){clearTimeout(to);
+  if(r.ok){renewState='server-ok-keep';backoff=5000;log('renew','ok');}
+  else{renewState='server-error-keep';log('renew','http-'+r.status);scheduleRenew();}})
+ .catch(function(){clearTimeout(to);renewState='network-error-keep';
+  log('renew','network');scheduleRenew();});
+}catch(e){renewState='error-keep';scheduleRenew();}}
+function checkExpiry(){try{var ss=null;
+ try{ss=JSON.parse(ls('nexcn.serverSession')||'null');}catch(e){}
+ var exp=ss&&ss.token?jwtExp(ss.token):0;
+ if(exp&&exp-Date.now()<300000){log('token','expiring-or-expired-keep');renew();}
+ else if(exp){setTimeout(checkExpiry,Math.min(exp-Date.now()-300000,3600000));}
+}catch(e){}}
+checkExpiry();
+window.addEventListener('online',function(){log('net','online');backoff=5000;renew();});
+window.addEventListener('offline',function(){log('net','offline-keep-session');});
+/* 受保护键最终拦截(在NX85之上再收一层):非主动退出 remove/clear 忽略 */
+var prevRemove=Storage.prototype.removeItem;
+Storage.prototype.removeItem=function(k){try{
+ if(this===localStorage&&PROTECT.indexOf(k)>=0&&!loggedOut()){
+  log('block-remove',k);return;}}catch(e){}
+ return prevRemove.apply(this,arguments);};
+var prevClear=Storage.prototype.clear;
+Storage.prototype.clear=function(){try{
+ if(this===localStorage&&!loggedOut()){log('block-clear','');return;}}catch(e){}
+ return prevClear.apply(this,arguments);};
+/* 更新隔离/回滚标记:记录上个稳定版与本版启动结果;资源与凭证分离,
+ 本层从不清缓存目录/凭证。启动5s存活=本版稳定。 */
+try{var prevVer=ls('nx86stableVer');
+ if(prevVer&&prevVer!==VER)log('update',prevVer+'->'+VER);
+ rawSet('nx86bootVer',VER);
+ setTimeout(function(){rawSet('nx86stableVer',VER);log('boot','stable');},5000);
+}catch(e){}
+/* 异常日志(不含凭证),不靠清数据恢复 */
+window.addEventListener('error',function(e){try{
+ log('window-error',String(e&&e.message||'').slice(0,80));}catch(x){}});
+/* 主动退出才清全部备份 */
+document.addEventListener('click',function(e){try{var t=e.target;
+ if(t&&(t.id==='logoutBtn'||(t.closest&&t.closest('#logoutBtn')))){
+  rawSet('nx82loggedOut','1');
+  ['nx86vault','nx85session','nx82session'].forEach(rawDel);
+  log('logout','user');}}catch(err){}},true);
+setInterval(function(){restore();mirror();},2000);
+document.addEventListener('DOMContentLoaded',function(){restore();mirror();});
+/* 版本标记86 */
+function badge(){try{
+ ['nx78badge','nx79badge','nx80badge','nx81badge','nx82badge',
+  'nx83badge','nx84badge','nx85badge'].forEach(function(id){
+  var o=document.getElementById(id);if(o)o.remove();});
+ if(!document.body||document.getElementById('nx86badge'))return;
+ var d=document.createElement('div');d.id='nx86badge';d.textContent=VER;
+ d.style.cssText='position:fixed;left:8px;bottom:calc(env(safe-area-inset-bottom,0px) + 64px);z-index:2147483646;color:#fff;background:rgba(0,0,0,.55);padding:2px 7px;border-radius:8px;font-size:11px;pointer-events:none';
+ document.body.appendChild(d);setTimeout(function(){d.remove();},8000);}catch(e){}}
+if(document.body)badge();else document.addEventListener('DOMContentLoaded',badge);
+window.NX86={ver:VER,state:function(){return{ver:VER,
+ loggedIn:!!(ls('nexcn.token')&&ls('nexcn.me')),
+ vault:!!parseVault(),renewState:renewState,
+ stableVer:ls('nx86stableVer'),log:JSON.parse(ls('nx86log')||'[]')};},
+ restore:restore,mirror:mirror,renew:renew};
+log('boot',VER);
+})();
