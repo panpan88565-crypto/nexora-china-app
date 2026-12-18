@@ -6562,9 +6562,9 @@ window.NX71={tol:TOL,
  allowSeek:function(){userSeekUntil=Date.now()+2500;}};
 })();
 
-/* NX72 (4.18.71, 2026-12-18 用户真机反馈+两张抖音参考图):
-   1) 弹幕顶部偏右三行: 搜索栏下方(right区域),top safe+112,
-      left:32% right:10px,层高102=3轨,字号17/行高24白字阴影。
+/* NX72 (4.18.72, 2026-12-18 用户真机反馈+两张抖音参考图):
+   1) 弹幕修回原样(用户2026-12-18追加):4.18.11定版 top safe+54
+      顶部三轨全宽(left:0 right:0),层高108,不要偏右。
    2) 官方提示定稿(用户2026-12-18):精选徽章「作者声明」式
       小字条(半透明深底/12.5px/弱白字),直接挂用户名下面、
       文案(caption)上面;decorateBottom 挪入 .videometa 作者行
@@ -6577,15 +6577,15 @@ window.NX71={tol:TOL,
    5) 下一条低码率预取本地仓(DOM顺序并发1,上限60)。
    6) 热榜读 /api/hot 实时热度,缓存先行失败回退站内。
    不清登录,不回归 fail-open/单音频/进度守卫NX71。 */
-(function(){'use strict';if(window.NX72)return;window.NX72={ver:'4.18.71'};
+(function(){'use strict';if(window.NX72)return;window.NX72={ver:'4.18.72'};
 var R2='https://pub-10124ffe502d48efbfe5c6a143c7a1c3.r2.dev';
 var API='https://nexora-api.panpan88565.workers.dev';
-try{localStorage.setItem('nx72ver','4.18.71');}catch(e){}
+try{localStorage.setItem('nx72ver','4.18.72');}catch(e){}
 /* --- 1+2) 弹幕顶部 + 官方提示进度条下方 --- */
 try{var st=document.createElement('style');st.id='nx72Style';
  st.textContent=
  /* 弹幕:顶部偏右三行,搜索栏下方 */
- '.videoslide .nx-danmaku-layer,.nx-danmaku-layer{top:calc(env(safe-area-inset-top,0px) + 112px)!important;height:102px!important;left:32%!important;right:10px!important;width:auto!important;overflow:hidden!important;pointer-events:none!important}'
+ '.videoslide .nx-danmaku-layer,.nx-danmaku-layer{top:calc(env(safe-area-inset-top,0px) + 54px)!important;height:108px!important;left:0!important;right:0!important;width:100%!important;overflow:hidden!important;pointer-events:none!important}'
  +'.nx-danmaku-item{font-size:17px!important;line-height:24px!important;font-weight:600!important;color:#fff!important;text-shadow:0 1px 3px rgba(0,0,0,.8)!important}'
  /* 底部层级:作者+日期/标题话题/声明条/音乐行,右侧互动列 */
  +'.videoslide .videometa{left:12px!important;right:76px!important;bottom:calc(env(safe-area-inset-bottom,0px) + 86px)!important;max-height:176px!important;overflow:hidden!important;color:#fff!important;text-shadow:0 1px 3px rgba(0,0,0,.75)!important;z-index:32!important}'
@@ -6598,7 +6598,7 @@ try{var st=document.createElement('style');st.id='nx72Style';
  /* 官方提示:作者声明式小字条(用户名下/文案上;回退进度条下方) */
  +'.nx66-feat{position:absolute!important;left:12px!important;bottom:calc(env(safe-area-inset-bottom,0px) + 56px)!important;z-index:44!important;display:inline-flex!important;align-items:center!important;gap:4px!important;background:rgba(0,0,0,.32)!important;color:rgba(255,255,255,.85)!important;font-size:12.5px!important;line-height:1.35!important;font-weight:400!important;padding:2px 7px 2px 4px!important;border-radius:4px!important;max-width:78vw!important;white-space:nowrap!important;overflow:hidden!important;text-shadow:0 1px 2px rgba(0,0,0,.6)!important}'
  +'.videometa .nx66-feat{position:static!important;margin-top:6px!important;max-width:100%!important}'
- +'.nx66-feat img{width:12px!important;height:12px!important;border-radius:3px!important}'
+ +'.nx66-feat img{width:14px!important;height:14px!important;border-radius:4px!important;object-fit:cover!important;flex:none!important;display:block!important}'
  /* 进度条最底部(底栏/评论框上方),不被声明条遮挡 */
  +'.videoslide .nx-seek66{bottom:calc(env(safe-area-inset-bottom,0px) + 52px)!important;z-index:40!important}'
  /* 右侧互动列贴边纵列 */
@@ -6626,6 +6626,12 @@ function decorateBottom(){
     row.appendChild(ds);}}
   var cap=meta.querySelector('.nx-caption');
   var feat=slide.querySelector('.nx66-feat');
+  if(feat&&!feat.querySelector('img')){
+   var lg=document.createElement('img');
+   lg.src='assets/logo-nexora-cn.png';lg.alt='';
+   lg.onerror=function(){lg.onerror=null;
+    lg.src='assets/icon-192.png';};
+   feat.insertBefore(lg,feat.firstChild);}
   if(feat&&row&&feat.previousElementSibling!==row)
    row.insertAdjacentElement('afterend',feat);
   else if(feat&&!row&&cap&&feat.nextElementSibling!==cap)
