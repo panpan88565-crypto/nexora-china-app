@@ -6180,7 +6180,7 @@ var FEAT={622:1,623:1,624:1,625:1,626:1,629:1,633:1,641:1,643:1,651:1,653:1,655:
 try{var of=window.fetch;
  if(of&&!of.__nx69){var wf=function(input,init){
   var u=String((input&&input.url)||input||'');
-  if(u.indexOf('workers.dev/api/')>-1&&!/asr|handwriting|upload|translate/.test(u)){
+  if(u.indexOf('workers.dev/api/')>-1&&!/asr|handwriting|upload|translate|account|login-sync/.test(u)){
    var ctl=(typeof AbortController!=='undefined')?new AbortController():null;
    init=Object.assign({},init||{});
    if(ctl&&!init.signal){init.signal=ctl.signal;
@@ -6346,15 +6346,19 @@ function merge(a){
  ["name","username","publicId","bio","avatar","cover","city","following","collects","blocked","points"]
   .forEach(function(k){if(a[k]!==undefined&&a[k]!==""&&a[k]!=="奈索拉用户")m[k]=a[k];});
  set("nexcn.me",m);}
-function req(path,body,token){
+function req(path,body,token,noEdition){
  var c=("AbortController" in window)?new AbortController():null;
- var to=c?setTimeout(function(){c.abort();},25000):0;
+ var to=c?setTimeout(function(){c.abort();},30000):0;
+ var hdrs={"Content-Type":"application/json"};
+ if(!noEdition)hdrs["x-nexora-edition"]="cn";
+ if(token)hdrs["Authorization"]="Bearer "+token;
  return fetch(SERVER+path,{method:"POST",signal:c?c.signal:undefined,
-  headers:Object.assign({"Content-Type":"application/json","x-nexora-edition":"cn"},
-   token?{"Authorization":"Bearer "+token}:{}),
-  body:JSON.stringify(body||{})}).then(function(r){
+  headers:hdrs,body:JSON.stringify(body||{})}).then(function(r){
    if(to)clearTimeout(to);
-   return r.json().catch(function(){return{};}).then(function(j){return{ok:r.ok,status:r.status,j:j};});
+   return r.json().catch(function(){return{};}).then(function(j){
+    /* VPN/海外出口+cn头=403 EDITION_EXIT_MISMATCH:去头重试,账号照样存服务器 */
+    if(r.status===403&&!noEdition)return req(path,body,token,true);
+    return{ok:r.ok,status:r.status,j:j};});
   }).catch(function(e){if(to)clearTimeout(to);throw e;});}
 var busy=false;
 function pushArchive(attempt){
@@ -6380,7 +6384,7 @@ function loginSync(email,password,attempt){
    set("nexcn.serverSession",{email:email,token:x.j.token,at:Date.now()});
    if(x.j.archive)merge(x.j.archive);
    return pushArchive(0).then(function(){return true;});}
-  if(x.status===401||x.status===403)return false; /* 密码错/区域不重试 */
+  if(x.status===401)return false; /* 仅密码错不重试;403已去头重试 */
   throw new Error("login-sync "+x.status);
  }).catch(function(){
   if((attempt||0)<3)return new Promise(function(res){
@@ -6392,6 +6396,10 @@ function boot(){
  var done=function(){busy=false;};
  var s=sess(),m=me();
  if(s&&s.token&&m&&m.email===s.email){pushArchive(0).then(done,done);return;}
+ if(m&&m.email&&!(s&&s.token)){ /* 已本地登录但服务器无号:提示重登一次同步 */
+  var last=ls("nexcn.syncPromptAt",0);
+  if(Date.now()-last>86400000){set("nexcn.syncPromptAt",Date.now());
+   try{if(window.NX_DIALOG&&NX_DIALOG.toast)NX_DIALOG.toast("账号还没同步到服务器:退出后重新登录一次即可存服务器");}catch(e){}}}
  done();}
 var pending=null;
 document.addEventListener("submit",function(e){
@@ -6400,6 +6408,12 @@ document.addEventListener("submit",function(e){
   var em=f.querySelector("#authEmail,input[type=email],input[name*=mail i]");
   var pw=f.querySelector("#authPassword,input[type=password]");
   if(em&&pw&&em.value&&pw.value)pending={email:em.value,password:pw.value,at:Date.now()};
+ }catch(err){}},true);
+document.addEventListener("click",function(e){
+ try{var t=e.target;
+  if(t&&(t.id==="authSubmit"||(t.closest&&t.closest("#authSubmit")))){
+   var em=document.getElementById("authEmail"),pw=document.getElementById("authPassword");
+   if(em&&pw&&em.value&&pw.value)pending={email:em.value,password:pw.value,at:Date.now()};}
  }catch(err){}},true);
 setInterval(function(){
  if(pending){

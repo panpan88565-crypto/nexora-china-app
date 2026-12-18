@@ -3,13 +3,13 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "a99467bd87a7ec9663c6e6bb468875ee78c61363b998837dfdd51712dc530d86",
+      "hash": "4edf0f6473d3e56a8f40a1da7022589b95dfe5e00a0afe2777305aea65f44ece",
       "path": "maint-20261216.js",
-      "size": 376911,
+      "size": 377835,
       "url": "https://gh-proxy.org/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     },
     {
-      "hash": "3f1eb909247f6e2792643d59253006951df05bf1ea18892a13fd7da22fe5bb3c",
+      "hash": "a6f5ee357e23efb7baee39c2415a921024e255cdd12e3a87195abc1072006123",
       "path": "maintenance.json",
       "size": 315,
       "url": "https://gh-proxy.org/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maintenance.json"
@@ -17,8 +17,8 @@
   ],
   "generatedAt": "2026-12-18T01:59:38Z",
   "minShellVersion": 36,
-  "notes": "69大陆播放:本地视频仓保留不清空,批次100刷到50%或预判刷完临近触发后台逐个缓存下一批最高画质原画(并发1不抢播放带宽,缓冲不足暂停),刷完一个换一个逐个替换已刷旧条目(保留精选41/收藏/当前批未刷),本地仓存全库1/3约269条最高画质估算约1.6GB上限1.8GB按手机可用空间自动下调最低300MB不挤爆手机,清理优先删低码率与最旧已刷优先保留高画质;本地播最高画质,低码率仅未缓存到时首播兜底,高画质到仓无缝升级保留进度。API不阻塞(workers.dev /api/ 3.5s短超时,manifest本地缓存先播)。部署前提:原画/低码率已传R2验200。68 fail-open/67推荐池精选41单音频不回归,不清登录。真机待验证。 账号存服务器：本地账号自动同步/恢复，服务器为准，卸载重装登录可恢复。 进度单调守卫NX71:同条视频进度只进不退,stall/重试/切线/画质升级/API慢响应不回拖(恢复误差0.5s内),缓冲只转圈不重载归零,用户拖动可回退。",
-  "resourceVersion": "4.18.69",
+  "notes": "69大陆播放:本地视频仓保留不清空,批次100刷到50%或预判刷完临近触发后台逐个缓存下一批最高画质原画(并发1不抢播放带宽,缓冲不足暂停),刷完一个换一个逐个替换已刷旧条目(保留精选41/收藏/当前批未刷),本地仓存全库1/3约269条最高画质估算约1.6GB上限1.8GB按手机可用空间自动下调最低300MB不挤爆手机,清理优先删低码率与最旧已刷优先保留高画质;本地播最高画质,低码率仅未缓存到时首播兜底,高画质到仓无缝升级保留进度。API不阻塞(workers.dev /api/ 3.5s短超时,manifest本地缓存先播)。部署前提:原画/低码率已传R2验200。68 fail-open/67推荐池精选41单音频不回归,不清登录。真机待验证。 账号存服务器：本地账号自动同步/恢复，服务器为准，卸载重装登录可恢复。 进度单调守卫NX71:同条视频进度只进不退,stall/重试/切线/画质升级/API慢响应不回拖(恢复误差0.5s内),缓冲只转圈不重载归零,用户拖动可回退。 70账号同步修复:VPN/海外出口403区域锁自动去edition头重试存服务器,账号接口免3.5s误杀,点击捕获,已登录无服务器号提示重登一次。",
+  "resourceVersion": "4.18.70",
   "shellVersion": 71,
   "targetVersion": "4.18.5",
   "updatePolicy": {
