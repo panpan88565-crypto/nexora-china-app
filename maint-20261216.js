@@ -6819,3 +6819,40 @@ window.NX72.state=function(){return{
  cached:Object.keys(idx()).length,queue:queue.length,
  hotAt:hotAt};};
 })();
+/* NX73 (4.18.73, 2026-12-18 用户真机截图): 用户名和文案飘起来了
+   ——底部信息区上浮、与底栏/进度条间大空隙。
+   根因: NX72 .videometa bottom safe+86,进度条轨道在 safe+57
+   (seek66 容器 bottom52+track bottom5),文案底边距轨道约29px,
+   加旧样式 max-height/内边距观感更飘;右侧 .videorail 同为+86。
+   修复: videometa 锚定底部紧贴进度条上方(bottom safe+64,
+   轨道上方约7px),height auto/top auto/transform none,
+   flex 纵列底对齐,层级间距收紧(用户名->精选4px->文案4px
+   ->音乐3px)。没有精选标识时不留空位: meta 高度随内容,
+   无徽章用户名文案直接下移贴紧底部;空子元素不占位。
+   右侧互动列 bottom 同步 safe+64 对齐。进度条位置不变。
+   不清登录,不回归弹幕顶部/精选LOGO/低码率首播/进度守卫。 */
+(function(){'use strict';if(window.NX73)return;window.NX73={ver:'4.18.73'};
+try{localStorage.setItem('nx73ver','4.18.73');}catch(e){}
+try{var st=document.createElement('style');st.id='nx73Style';
+ st.textContent=
+ /* videometa 锚定底部:紧贴进度条上方,不飘 */
+ '.videoslide .videometa{position:absolute!important;top:auto!important;bottom:calc(env(safe-area-inset-bottom,0px) + 64px)!important;left:12px!important;right:76px!important;height:auto!important;min-height:0!important;max-height:190px!important;margin:0!important;padding:0!important;transform:none!important;display:flex!important;flex-direction:column!important;justify-content:flex-end!important;align-items:flex-start!important;overflow:hidden!important;z-index:32!important}'
+ /* 空子元素/无徽章占位不留空位 */
+ +'.videometa>*:empty{display:none!important}'
+ +'.videometa .nx-author-row{margin:0!important;padding:0!important;min-height:0!important;line-height:1.35!important}'
+ +'.videometa .nx66-feat{margin-top:4px!important}'
+ +'.videometa .nx-caption{margin-top:4px!important;padding:0!important}'
+ +'.videometa .nx72-music{margin-top:3px!important}'
+ /* 右侧互动列与信息区同底对齐 */
+ +'.videoslide .videorail{bottom:calc(env(safe-area-inset-bottom,0px) + 64px)!important;right:8px!important;width:56px!important;gap:12px!important;transform:none!important;z-index:32!important}'
+ /* 进度条保持贴底栏上方,不被信息区压住 */
+ +'.videoslide .nx-seek66{bottom:calc(env(safe-area-inset-bottom,0px) + 52px)!important;z-index:40!important}';
+ (document.head||document.documentElement).appendChild(st);}catch(e){}
+/* 无精选标识时清掉可能残留的空徽章占位,确保文案贴紧 */
+function tidy73(){
+ document.querySelectorAll('.videoslide .videometa .nx66-feat')
+ .forEach(function(f){
+  if(!f.textContent.trim()&&!f.querySelector('img'))
+   f.style.display='none';});}
+tidy73();setInterval(tidy73,5000);
+})();
