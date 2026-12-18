@@ -3,18 +3,18 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "face1a8f27cdd77fdae7cefac6a9fe4b9082daae4e6381cf581cceb6a021e477",
+      "hash": "b865e5348ff38ef562e9f313dbeee5576b1ecc23147b50fc540f2835d9c27f46",
       "mirrors": [
         "https://gh-proxy.org/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
       ],
       "path": "maint-20261216.js",
-      "size": 666569,
+      "size": 669276,
       "url": "https://gh-proxy.org/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     },
     {
-      "hash": "581bec6988d8ac7426d243536db307e1609557e238d06e724ed089aca7db99da",
+      "hash": "989929059b40aa5d74f8339bbbf62c71bad2f2b5ba7d80a8bb16c1fab388763b",
       "mirrors": [
         "https://gh-proxy.org/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maintenance.json",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maintenance.json",
@@ -25,10 +25,10 @@
       "url": "https://gh-proxy.org/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maintenance.json"
     }
   ],
-  "generatedAt": "2026-12-18T17:33:01Z",
+  "generatedAt": "2026-12-18T23:25:22Z",
   "minShellVersion": 36,
-  "notes": "101 恢复杭州分发候选(id<=586杭州原画优先,blob后HLS/R2/镜像前,>586不进候选)+首帧耐心12s/卡顿9s+缓冲涨不切线+最多切6次;100文明聊天提醒+99视频有声+98+97+96+95+94+93+92+91治理V1.1+90+89+88+87+86保留,版本号不显示",
-  "resourceVersion": "4.18.101",
+  "notes": "102 低码率优先(R2 media-low-v1首选,本地仓blob仍首位)+杭州原画后备(id<=586紧随低码率,>586不进候选)+HLS样本/镜像/低重试/github其后+最多切7次;101首帧耐心12s/缓冲涨不切线+100文明提醒+99有声+98+97+96+95+94+93+92+91治理V1.1+90+89+88+87+86保留,版本号不显示",
+  "resourceVersion": "4.18.102",
   "shellVersion": 72,
   "targetVersion": "4.18.6",
   "updatePolicy": {

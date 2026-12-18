@@ -7048,7 +7048,7 @@ var R2='https://pub-10124ffe502d48efbfe5c6a143c7a1c3.r2.dev';
 var CN='http://118.178.227.224';
 var GH='https://github.com/panpan88565-crypto/nexora-china-app/releases/download/';
 var M1='https://gh-proxy.org/',M2='https://gh-proxy.com/';
-var WAIT_MS=3000,SWITCH_MS=9000,MAX_SWITCH=6,TICK_MS=400; /* NX101:首帧12s耐心/卡顿9s,最多切6次 */
+var WAIT_MS=3000,SWITCH_MS=9000,MAX_SWITCH=7,TICK_MS=400; /* NX102:低码率优先杭州后备,首帧12s耐心/卡顿9s,最多切7次 */
 try{localStorage.setItem('nx75ver','4.18.75');}catch(e){}
 var logBuf=[];
 function log(ev,info){try{logBuf.push({at:Date.now(),ev:ev,info:String(info||'').slice(0,120)});
@@ -7059,8 +7059,8 @@ function idOf(u){var m=String(u||'').match(/internal-(\d{1,4})/);
 function pad81(n){n=String(n);while(n.length<3)n='0'+n;return n;}
 function candidates(id){if(!id)return[];var p=pad81(id);
  var bl=(window.NX84&&NX84.blobUrl)?NX84.blobUrl(id):null;
- var net=[R2+'/media-low-v1/internal-'+p+'-low.mp4',
-  M1+GH+'media-v1/internal-'+p+'.mp4',
+ var low102=R2+'/media-low-v1/internal-'+p+'-low.mp4';
+ var net=[M1+GH+'media-v1/internal-'+p+'.mp4',
   M2+GH+'media-v1/internal-'+p+'.mp4',
   R2+'/media-low-v1/internal-'+p+'-low.mp4?r=81',
   GH+'media-v1/internal-'+p+'.mp4'];
@@ -7069,9 +7069,9 @@ function candidates(id){if(!id)return[];var p=pad81(id);
    var nat=tv.canPlayType&&(tv.canPlayType('application/vnd.apple.mpegurl')||tv.canPlayType('application/x-mpegURL'));
    if(nat||(window.Hls&&Hls.isSupported&&Hls.isSupported()))
     hls92=R2+'/hls-v1/internal-'+p+'/master.m3u8';}}catch(e){}
- var cn101=(+id>=1&&+id<=586)?CN+'/media/media-v1/internal-'+p+'.mp4':null;
- var all=(cn101?[cn101]:[]).concat(hls92?[hls92]:[],net); /* NX101:<=586杭州分发优先,HLS样本次之,失败有限切海外线 */
- return bl?[bl].concat(all):all;} /* NX101:本地仓blob首位秒开,<=586杭州分发次之,其后HLS/R2低->gh-proxy原画镜像->github原画 */
+ var cn102=(+id>=1&&+id<=586)?CN+'/media/media-v1/internal-'+p+'.mp4':null;
+ var all=[low102].concat(cn102?[cn102]:[],hls92?[hls92]:[],net); /* NX102:R2低码率优先,<=586杭州原画后备,其后HLS样本/gh-proxy原画镜像/低重试/github原画 */
+ return bl?[bl].concat(all):all;} /* NX102:本地仓blob(低码率)首位秒开,R2低码率次之,杭州后备,失败有限切线 */
 /* 纯决策函数(可单测):输入当前条状态,输出唯一动作 */
 function decide(s){
  if(!s||s.userPaused||s.ended||s.hidden||s.detailPlaying)return 'none';
@@ -11635,6 +11635,55 @@ window.NX101={ver:VER,cnMaxId:CN_MAX_ID,firstFrameMs:FIRST_FRAME_MS,
    hangzhouFirst586:c586.length>0&&isHangzhou(c586[0])||
     (c586.length>1&&String(c586[0]).indexOf('blob:')===0&&
      isHangzhou(c586[1])),
+   hangzhouIn587:c587.some(isHangzhou),
+   candidates586:c586,candidates587:c587,current:cur,
+   badgeShown:false,privateChatTouched:false};}};
+})();
+/* NX102 4.18.102 低码率优先+杭州后备(用户要求)
+ 背景:101把杭州原画放首位。原画文件大、杭州免费流量约20GiB,
+ 首帧/卡顿与流量都不划算;R2低码率(media-low-v1,540宽)
+ 全807条齐备,文件小、首帧快。102原地改NX75候选顺序
+ (build102.py定点替换,非新巡检层):
+  本地仓blob(低码率仓,秒开) -> R2低码率 -> 杭州原画后备
+  (仅id 1..586,杭州无低码率文件实测400,后备为原画)
+  -> HLS样本(20条自适应) -> gh-proxy.org原画
+  -> gh-proxy.com原画 -> R2低码率重试(?r=81) -> github原画。
+ id>586杭州无文件不进候选,低码率仍首位。
+ 切线:低码率error/noSource立即切杭州后备;零缓冲增长首帧
+ 12s/出帧后9s切线(101耐心保留);缓冲在涨不切线(101保留);
+ MAX_SWITCH 6->7,候选最长8条(blob在时)仍能切到末线,
+ 有限不循环。本模块只暴露NX102.state()取证,不装巡检、
+ 不碰src/play/账号/广场/私聊,界面不显示版本号。
+ 如实边界:R2低码率是海外源,大陆首帧不保证;杭州后备触发
+ 依赖切线判定,涓流增长时按101规则不切线;真机 verdict
+ 待用户实测,不宣称已修好。 */
+(function(){'use strict';
+if(window.__NX418102)return;window.__NX418102=1;
+var VER='4.18.102';
+var CN='http://118.178.227.224';
+var R2='https://pub-10124ffe502d48efbfe5c6a143c7a1c3.r2.dev';
+var CN_MAX_ID=586,MAX_SWITCH=7;
+function pad(n){n=String(n);while(n.length<3)n='0'+n;return n;}
+function lowUrl(id){return R2+'/media-low-v1/internal-'+pad(id)+'-low.mp4';}
+function hangzhouUrl(id){id=+id||0;
+ if(id<1||id>CN_MAX_ID)return null;
+ return CN+'/media/media-v1/internal-'+pad(id)+'.mp4';}
+function isLow(u){return String(u||'').indexOf(R2+'/media-low-v1/')===0;}
+function isHangzhou(u){return String(u||'').indexOf(CN+'/media/')===0;}
+window.NX102={ver:VER,cnMaxId:CN_MAX_ID,maxSwitch:MAX_SWITCH,
+ lowUrl:lowUrl,hangzhouUrl:hangzhouUrl,isLow:isLow,
+ isHangzhou:isHangzhou,
+ state:function(){
+  var c586=[],c587=[],cur=null;
+  try{if(window.NX75&&NX75.candidates){
+   c586=NX75.candidates(586);c587=NX75.candidates(587);}}catch(e){}
+  try{if(window.NX75&&NX75.state)cur=NX75.state();}catch(e){}
+  var off=(c586.length&&String(c586[0]).indexOf('blob:')===0)?1:0;
+  return{ver:VER,cnMaxId:CN_MAX_ID,maxSwitch:MAX_SWITCH,
+   lowFirst586:isLow(c586[off]),
+   hangzhouBackup586:isHangzhou(c586[off+1]),
+   lowFirst587:isLow(c587[0])||
+    (String(c587[0]||'').indexOf('blob:')===0&&isLow(c587[1])),
    hangzhouIn587:c587.some(isHangzhou),
    candidates586:c586,candidates587:c587,current:cur,
    badgeShown:false,privateChatTouched:false};}};
