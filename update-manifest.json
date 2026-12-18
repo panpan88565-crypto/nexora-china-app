@@ -1,26 +1,26 @@
 {
-  "apkUrl": "https://github.com/panpan88565-crypto/nexora-china-app/releases/download/v4.18.2/nexora-china-app-v4.18.2.apk",
+  "apkUrl": "https://github.com/panpan88565-crypto/nexora-china-app/releases/download/v4.18.4/nexora-china-app-v4.18.4.apk",
   "app": "nexora-china",
   "files": [
     {
-      "hash": "a7eecc80bd397bca07559af97dc96a3ae14d4eefc82c6861cac37fa0b4a10fe4",
+      "hash": "be065805fdd30e7c77a6c0af6328d3b4f7a6022b1d557e68ba4b076bad72e890",
       "path": "maint-20261216.js",
-      "size": 350065,
+      "size": 355778,
       "url": "https://gh-proxy.org/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     },
     {
-      "hash": "33ef7a0d6be1dbe2fca3a21ddccf6523b816df48e01c57081a1aabc358e448ef",
+      "hash": "387cdef3626bacf3b35492e02a41b1155fd1b250d8908386260f7dcf495c7ed9",
       "path": "maintenance.json",
       "size": 316,
       "url": "https://gh-proxy.org/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maintenance.json"
     }
   ],
-  "generatedAt": "2026-12-17T16:34:00Z",
+  "generatedAt": "2026-12-18T01:59:38Z",
   "minShellVersion": 36,
-  "notes": "67最小修复(本地备好,未部署):推荐池小循环修复(NX_POOL67:flowBatch ids<20/seen>=ids-2/feed uniq<=3持续有佐证/序列8条<=3种时,只删残留flowBatch+a1round不清登录不删localdb,触发NX_REMOTE_ROTATION.refresh+loadVideoFeed,90秒冷却+10分钟最多3次;manifest目标807兼容684,684不触发重置)+精选扩776-777共41条(8处硬编码直改:2xFEATURED/3xFEAT/精选IDS/2xMIG65,运行时补丁兜底+localdb归类+精选格注入;662仍不进精选)+卡住重试(当前视频waiting/stalled/冻结4秒换镜像一次,8秒显点击重试,不无限)+标识核补(精选黑框白字对41条显示,slide复用清残留badge;热点仅主页作品列表赞>=500评论>=80或赞>=800评论>=30,推荐/非主页移除热点)+单音频65不变不回归。66全部内容保留(进度条/公益插播占位/登录永不清)。psa-manifest.json保持66占位,公益URL清单另包下发。server/worker.js与66相同未改。紫屏仍需客户端正式补丁。未部署,不得称已修复/已上线。",
-  "resourceVersion": "4.18.67",
-  "shellVersion": 68,
-  "targetVersion": "4.18.2",
+  "notes": "68紧急修复维护墙误拦(fail-open):根因wall63尾墙+downtime49须连续两次确认active:false才放行且fetch无超时,第一次确认即渲染已过期内嵌墙\"正在确认恢复\",代理挂起则永不放行,新装v4.18.4被误拦。68:任一源(raw直连/gh-proxy/ghfast/Worker API)确认active:false立即放行;拉不到/3.5秒超时不拦;只有明确active:true硬维护且endsAt未过且无源说active:false才拦;过endsAt自动放行;旧模块offStreak改一次确认;维护轮询fetch加4秒超时;清除残留维护遮罩与停机窗键,不清登录。67全部保留:推荐池NX_POOL67/精选41含776-777/单音频/进度条/卡住重试/标识。apkUrl改v4.18.4。部署后重启应用拉68资源;真机待验证,不得称已修好。",
+  "resourceVersion": "4.18.68",
+  "shellVersion": 70,
+  "targetVersion": "4.18.4",
   "updatePolicy": {
     "forceBelow": "4.13.0",
     "note": "4.13.0以前强制更新;4.13.0-4.17.15只提示不强制",

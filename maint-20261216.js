@@ -1,3 +1,16 @@
+/* NX_FAILOPEN68 fetch guard: maintenance polls time out in 4s,
+   a hung proxy must never keep the wall up. Installed first so
+   legacy modules binding window.fetch inherit the timeout. */
+(function(){'use strict';if(window.__NX68_FETCH_GUARD__)return;
+window.__NX68_FETCH_GUARD__=1;var of=window.fetch;
+if(!of)return;
+window.fetch=function(input,init){
+ var u=String((input&&input.url)||input||'');
+ var p=of.apply(this,arguments);
+ if(!/maintenance\.json|\/api\/maintenance/.test(u))return p;
+ return Promise.race([p,new Promise(function(_,rej){
+  setTimeout(function(){rej(new Error('nx68-maintenance-timeout'));},4000);})]);};
+})();
 /* 4.18.65 recovery (deploy after 08:00): active:false, wall63 retained+expired, second-batch fixes (NX_RECOVERY65 tail). Based on 4.18.64. Based on 4.18.63: 数据保护功能维护 firewall wall; server hardBlock all API 503; exit buttons; login preserved; comment-profile fix retained. */
 /* NX_WALL63 FIRST+FORTIFIED: unconditional until 2026-12-17T08:00+08:00.
    Captures every input, kills media streams, blocks fetch/XHR except
@@ -3759,7 +3772,7 @@ function decide(ghResults,now){
  if(hard.length&&newestHard>=newestOff){offStreak=0;
   return{block:true,why:'gh-hard',data:hard[0]};}
  if(off.length){offStreak++;
-  if(offStreak>=2)return{block:false,why:'explicit-off-x2',data:off[0]};
+  if(offStreak>=1)return{block:false,why:'explicit-off-x2',data:off[0]};
   return{block:true,why:'off-pending-confirm',data:EMBED};}
  offStreak=0;
  if(!expired(EMBED,now))return{block:true,why:'embedded',data:EMBED};
@@ -4670,7 +4683,7 @@ function decide(list){
   verGte(d.resourceVersion,'4.18.63')&&d.updatedAt&&
   Date.parse(d.updatedAt)>Date.parse(EMBED.updatedAt);});
  if(hard.length){offStreak=0;return{block:true,data:hard[0]};}
- if(off.length){offStreak++;if(offStreak>=2)return{block:false,data:off[0]};
+ if(off.length){offStreak++;if(offStreak>=1)return{block:false,data:off[0]};
   return{block:true,data:EMBED};}
  offStreak=0;
  if(!expired(EMBED))return{block:true,data:EMBED};
@@ -6007,3 +6020,110 @@ window.NX_POOL67={version:'4.18.67',featured:FEAT41,
   lastReason:lastReason,resets:resetTimes.length,
   target:807,compat:684,pool:lastPool};}};
 }catch(e){}})();
+
+/* NX_FAILOPEN68 (4.18.68): maintenance gate must FAIL OPEN.
+   Root cause of 2026-12-18 false wall on fresh v4.18.4 install:
+   wall63-tail + downtime49 required TWO consecutive active:false
+   confirmations (offStreak>=2) and their fetch had NO timeout
+   (Promise.all over raw + proxies). First confirmation itself
+   rendered the expired EMBED wall ("正在确认恢复…"); if any
+   proxy hung, the second confirmation never resolved and the
+   wall stayed forever although maintenance.json active:false.
+   68 rules: any source confirming active:false opens at once;
+   fetch failure/timeout (3.5s) never blocks; only explicit
+   active:true hard/enforce/downtime with endsAt in the future
+   AND no source saying active:false may block; past endsAt
+   auto-opens. Login keys are never touched. */
+(function(){'use strict';if(window.NX_FAILOPEN68)return;
+var GH='https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maintenance.json';
+var URLS=[GH,'https://gh-proxy.org/'+GH,'https://gh-proxy.com/'+GH,
+ 'https://ghfast.top/'+GH,
+ 'https://nexora-api.panpan88565.workers.dev/api/maintenance?edition=cn',
+ 'https://nexora-api.panpan88565.workers.dev/api/health'];
+var state={block:false,why:'boot-fail-open',data:null,checkedAt:0};
+function norm(d){
+ if(!d||typeof d!=='object')return null;
+ if(d.maintenance&&d.maintenance.cn)d=d.maintenance.cn;
+ if(d.active===undefined)return null;
+ return d;}
+function isHard(d){return !!(d&&(d.hardBlock||d.enforce||
+ d.globalMaintenance||['downtime','long','full','global']
+ .indexOf(d.mode)>=0));}
+function decide(results,now){
+ now=now||Date.now();
+ var list=(results||[]).map(norm).filter(Boolean);
+ var off=list.filter(function(d){return d.active===false;});
+ if(off.length)return{block:false,why:'any-source-off',data:off[0]};
+ var hard=list.filter(function(d){
+  var e=d.endsAt?Date.parse(d.endsAt):NaN;
+  return d.active===true&&isHard(d)&&!isNaN(e)&&e>now;});
+ if(hard.length)return{block:true,why:'explicit-hard-future',data:hard[0]};
+ return{block:false,why:list.length?'no-explicit-hard':'all-sources-failed-fail-open',
+  data:list[0]||null};}
+function fetchOne(url){
+ var ctl=null,timer=null,init={cache:'no-store'};
+ try{if(window.AbortController){ctl=new AbortController();
+  init.signal=ctl.signal;
+  timer=setTimeout(function(){try{ctl.abort();}catch(e){}},3500);}}catch(e){}
+ var p;
+ try{p=fetch(url+(url.indexOf('?')>=0?'&':'?')+'t='+Date.now(),init);}
+ catch(e){if(timer)clearTimeout(timer);return Promise.resolve(null);}
+ var timed=new Promise(function(res){
+  setTimeout(function(){res(null);},4000);});
+ return Promise.race([p.then(function(r){
+   return r&&r.ok?r.json():null;}).catch(function(){return null;}),
+  timed]).then(function(v){if(timer)clearTimeout(timer);return v;});}
+var OVERLAY_IDS=['nxWall63','nxWall63TailTail','nxDowntimeHard',
+ 'nxDowntimeHard45','nxDowntimeHard46','nxDowntimeHard47',
+ 'nxDowntimeHard49','nxMaintenance','nxmbDetail'];
+function forceOpen(){
+ window.__NX_MAINTENANCE_ENFORCED=false;
+ OVERLAY_IDS.forEach(function(id){
+  var e=document.getElementById(id);if(e)e.remove();});
+ try{document.querySelectorAll('.nxmb-root,[class*="maintenance-board"]')
+  .forEach(function(e){e.remove();});}catch(e){}
+ var st=document.getElementById('nxWall63Style');if(st)st.remove();
+ try{
+  if(document.documentElement){
+   document.documentElement.style.overflow='';
+   document.documentElement.style.touchAction='';}
+  if(document.body){
+   document.body.style.overflow='';
+   document.body.style.touchAction='';
+   document.body.style.position='';
+   document.body.style.inset='';
+   document.body.classList.remove('nx-maintenance-open');
+   [].slice.call(document.body.children).forEach(function(c){
+    try{c.style.visibility='';c.style.pointerEvents='';
+     c.inert=false;}catch(e){}});}
+ }catch(e){}
+ /* stale persisted downtime windows only; never login keys */
+ try{['nxDowntimeHard46','nxDowntimeHard47','nxDowntimeHard49']
+  .forEach(function(k){localStorage.removeItem(k);});}catch(e){}}
+function apply(d){
+ state={block:!!d.block,why:d.why,data:d.data||null,
+  checkedAt:Date.now()};
+ if(!state.block)forceOpen();
+ return state;}
+var checking=false;
+function check(){
+ if(checking)return Promise.resolve(state);
+ checking=true;
+ return Promise.all(URLS.map(fetchOne)).then(function(results){
+  checking=false;return apply(decide(results,Date.now()));
+ }).catch(function(){checking=false;
+  return apply(decide([],Date.now()));});}
+/* fail-open from the first frame: expired embedded walls and any
+   legacy overlay are cleared before sources answer; a later
+   explicit hard-future with no off-source re-blocks via legacy. */
+forceOpen();
+check();
+setInterval(function(){if(!state.block)forceOpen();},400);
+setInterval(check,20000);
+['online','pageshow','focus'].forEach(function(ev){
+ window.addEventListener(ev,function(){check();});});
+document.addEventListener('visibilitychange',function(){
+ if(!document.hidden)check();});
+window.NX_FAILOPEN68={check:check,decide:decide,forceOpen:forceOpen,
+ state:function(){return state;},urls:URLS};
+})();
