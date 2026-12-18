@@ -7046,10 +7046,7 @@ function idOf(u){var m=String(u||'').match(/internal-(\d{1,4})/);
  return m?+m[1]:0;}
 function candidates(id){if(!id)return[];
  return [R2+'/media-low-v1/internal-'+id+'-low.mp4',
-  CN+'/media/media-low-v1/internal-'+id+'-low.mp4',
-  M1+GH+'media-v1/internal-'+id+'.mp4',
-  M2+GH+'media-v1/internal-'+id+'.mp4',
-  CN+'/media/media-v1/internal-'+id+'.mp4'];} /* NX79:低码率线优先 */
+  R2+'/media-low-v1/internal-'+id+'-low.mp4?r=80'];} /* NX80:只走R2低码率,绝不切原画/杭州http/gh-proxy(实测404/400/大文件更卡) */
 /* 纯决策函数(可单测):输入当前条状态,输出唯一动作 */
 function decide(s){
  if(!s||s.userPaused||s.ended||s.hidden||s.detailPlaying)return 'none';
@@ -7206,11 +7203,11 @@ function warmNext(ss,ci,curV){
  try{var nxt=ss[ci+1];if(!nxt||warming)return;
   var ahead=0;try{if(curV.buffered.length)
    ahead=curV.buffered.end(curV.buffered.length-1)-curV.currentTime;}catch(e){}
-  if(curV.paused||curV.readyState<3||ahead<8)return; /* NX79 */
+  if(curV.paused||curV.readyState<3||ahead<15)return; /* NX80 */
   var nv=nxt.querySelector('video');if(!nv)return;
   var ns=st(nv),id=(ns&&ns.id)||idOf(nv.getAttribute('src'));
   if(!id||warmed[id])return;warmed[id]=1;warming=true;
-  fetch(candidates(id)[0],{headers:{Range:'bytes=0-524287'},
+  fetch(candidates(id)[0],{headers:{Range:'bytes=0-262143'},
    credentials:'omit'}).then(function(r){return r.blob();})
    .catch(function(){}).then(function(){warming=false;});
  }catch(e){warming=false;}}
@@ -7242,6 +7239,9 @@ function tick(){
    var now=Date.now(),ahead=0;
    try{if(v.buffered.length)
     ahead=v.buffered.end(v.buffered.length-1)-v.currentTime;}catch(e){}
+   var bufEnd=0;try{if(v.buffered.length)bufEnd=v.buffered.end(v.buffered.length-1);}catch(e){}
+   if(bufEnd>(s.lastBufEnd||0)+0.05)s.stallSince=0; /* NX80:在下载就不切线清缓冲 */
+   s.lastBufEnd=bufEnd;
    var playing=!v.paused&&v.readyState>=3
     &&(v.currentTime>(s.lastTime+0.05)||ahead>0.5);
    if(!v.paused&&v.readyState>=2&&(v.currentTime||0)>0)s.framed=true;
@@ -7648,4 +7648,104 @@ window.NX79.state=function(){var v=curVideo(),m=me(),s=sess();
   ahead:v?Math.round(aheadOf(v)*10)/10:0,
   guest:!(m&&m.email),hasSession:!!(s&&s.token),log:logBuf.slice()};};
 log('boot','4.18.79');
+})();
+
+/* NX80 (4.18.80) VPN/海外网络播放不卡:剩余卡顿根治。
+   排查(41879+实测):
+   1) 切线候选有害:NX75候选 R2低->杭州http低->gh-proxy原画->
+      gh-proxy2原画->杭州原画。实测 internal-700:R2低206,
+      gh-proxy低404,杭州http低400,R2原画404。卡6s切线=
+      切到404/大原画,清缓冲更卡。VPN下唯一好线就是R2低码率。
+   2) 后台抢带宽:NX69原画入仓(fetchHi整条原画)+NX72预取
+      下30条低码率整条+NX74/NX75 warmNext Range512KB+
+      旧模块多处Range预下。NX79 fetch让路只拦原画/低Range,
+      低码率整条fetch不拦,且延后10次x3s后照样放行抢带宽。
+   3) 解码/下载竞争:NX74把下一条preload=auto,NX75设metadata,
+      两tick互改;非当前条仍在下载/解码metadata。
+   4) 缓冲误判:下载慢但buffered在增长时,6s照样切线清缓冲。
+   NX80:候选只剩R2低码率(+同线新鲜连接重试),绝不切原画;
+   buffered增长即重置卡顿计时(在下就不切);一切media fetch
+   (原画/低整条/Range预下)都是后台,当前条未播稳或缓冲<12s
+   一律延后,最多等2分钟后放弃本轮(下轮再排),永不抢首播;
+   非当前条preload=none,当前缓冲>=15s才放下一条metadata;
+   当前条preload=auto独占带宽+解码。不清登录。 */
+(function(){'use strict';if(window.NX80)return;window.NX80={ver:'4.18.80'};
+try{localStorage.setItem('nx80ver','4.18.80');}catch(e){}
+var logBuf=[];
+function log(ev,info){try{logBuf.push({at:Date.now(),ev:ev,
+ info:String(info||'').slice(0,100)});if(logBuf.length>20)logBuf.shift();
+ localStorage.setItem('nx80log',JSON.stringify(logBuf));}catch(e){}}
+function slides(){try{return Array.prototype.slice.call(
+ document.querySelectorAll('#videoFeed .videoslide'));}catch(e){return[];}}
+function currentSlide(){var ss=slides(),best=null,bd=1e9;
+ ss.forEach(function(s){try{var r=s.getBoundingClientRect();
+  var d=Math.abs(r.top+r.height/2-(window.innerHeight||0)/2);
+  if(d<bd){bd=d;best=s;}}catch(e){}});return best;}
+function curVideo(){var s=currentSlide();
+ return s?s.querySelector('video'):null;}
+function aheadOf(v){try{if(v&&v.buffered&&v.buffered.length)
+ return v.buffered.end(v.buffered.length-1)-v.currentTime;}catch(e){}
+ return 0;}
+function userPaused(v){try{if(v.__nxUserPaused)return true;
+ var s=v.closest&&v.closest('.videoslide');
+ return !!(s&&s.dataset&&s.dataset.nxUserPaused==='1');}catch(e){return false;}}
+/* --- 版本标记 4.18.80 --- */
+function badge(){try{['nx78badge','nx79badge'].forEach(function(id){
+  var o=document.getElementById(id);if(o)o.remove();});
+ if(!document.body||document.getElementById('nx80badge'))return;
+ var d=document.createElement('div');d.id='nx80badge';
+ d.textContent='4.18.80';
+ d.style.cssText='position:fixed;left:8px;bottom:calc(env(safe-area-inset-bottom,0px) + 64px);z-index:2147483646;color:#fff;background:rgba(0,0,0,.55);padding:2px 7px;border-radius:8px;font-size:11px;pointer-events:none';
+ document.body.appendChild(d);
+ setTimeout(function(){d.remove();},8000);}catch(e){}}
+if(document.body)badge();
+else document.addEventListener('DOMContentLoaded',badge);
+/* --- 后台media fetch总闸:当前条独占带宽 --- */
+var deferred=0,dropped=0;
+try{var of=window.fetch;
+ if(of&&!of.__nx80){var wf=function(input,init){
+  var u=String((input&&input.url)||input||'');
+  var isMedia=/media(-low)?-v\d+\/internal-\d+/.test(u)
+   ||/releases\/download\/media/.test(u);
+  if(!isMedia)return of.call(this,input,init);
+  var self=this,args=arguments,tries=0;
+  function attempt(){
+   var v=curVideo();
+   var busy=v&&!v.ended&&!userPaused(v)
+    &&(v.paused||v.readyState<3||aheadOf(v)<12);
+   if(busy){
+    if(tries>=40){dropped++;log('bg-drop',u.slice(-40));
+     return Promise.reject(new Error('nx80-bg-deferred'));}
+    tries++;deferred++;
+    return new Promise(function(res){
+     setTimeout(function(){res(attempt());},3000);});}
+   return of.apply(self,args);}
+  return attempt();};
+  wf.__nx80=1;window.fetch=wf;}}catch(e){}
+/* --- 单解码器+独占下载:非当前none,缓冲足才放下一条 --- */
+function tick(){try{
+ if(document.hidden)return;
+ var ss=slides();if(!ss.length)return;
+ var cur=currentSlide(),ci=ss.indexOf(cur);
+ var cv=cur&&cur.querySelector('video');
+ var ahead=cv?aheadOf(cv):0;
+ var stable=cv&&!cv.paused&&cv.readyState>=3&&ahead>=15;
+ ss.forEach(function(slide,i){
+  var v=slide.querySelector('video');if(!v||v.srcObject)return;
+  if(i===ci){
+   try{if(v.preload!=='auto')v.preload='auto';
+    v.playsInline=true;v.disablePictureInPicture=true;}catch(e){}
+  }else{
+   try{if(!v.paused)v.pause();v.muted=true;
+    var want=(i===ci+1&&stable)?'metadata':'none';
+    if(v.preload!==want)v.preload=want;}catch(e){}}});
+}catch(e){}}
+tick();setInterval(tick,300);
+window.NX80.state=function(){var v=curVideo();
+ return{ver:'4.18.80',paused:v?!!v.paused:null,
+  readyState:v?v.readyState:-1,
+  ahead:v?Math.round(aheadOf(v)*10)/10:0,
+  src:v?(v.currentSrc||v.src||'').slice(-60):'',
+  deferred:deferred,dropped:dropped,log:logBuf.slice()};};
+log('boot','4.18.80');
 })();
