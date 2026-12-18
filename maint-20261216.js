@@ -1,3 +1,57 @@
+/* NX77 (4.18.77) HEAD:76部署后真机仍seen报错。排查:线上raw已是
+   76(实测),故或旧资源缓存未重启,或净化在maint尾部太晚——壳
+   脚本(social/a1/remote-rotation)先于maint注入执行,a1的round
+   已读入内存,尾部改localStorage救不了内存里的残缺对象;且76
+   看门狗只认seen文案+限5次+refresh可能再抛。77:净化提到
+   maint文件最前面(先于全部maint模块),残缺轮播键直接删除
+   重建(只动轮播,不清登录),修内存对象,报错屏必恢复。 */
+(function(){'use strict';if(window.NX77)return;window.NX77={ver:'4.18.77'};
+try{localStorage.setItem('nx77ver','4.18.77');}catch(e){}
+function isObj(x){return !!x&&typeof x==='object'&&!Array.isArray(x);}
+function read(k){try{var v=localStorage.getItem(k);return v===null?undefined:JSON.parse(v);}catch(e){return '__bad__';}}
+function nuke(){
+ try{var a=read('nexcn.a1round');
+  if(!isObj(a)||!Array.isArray(a.seen))localStorage.setItem('nexcn.a1round',JSON.stringify({round:1,seen:[]}));
+  var f=read('nexcn.flowBatch');
+  if(f!==undefined&&(!isObj(f)||!Array.isArray(f.ids)||!f.ids.length||!Array.isArray(f.seen)))localStorage.removeItem('nexcn.flowBatch');
+  else if(isObj(f)){f.cycleSeen=Array.isArray(f.cycleSeen)?f.cycleSeen:[];
+   if(f.next!==undefined&&(!isObj(f.next)||!Array.isArray(f.next.ids)))delete f.next;
+   else if(isObj(f.next)){f.next.seen=Array.isArray(f.next.seen)?f.next.seen:[];f.next.cycleSeen=Array.isArray(f.next.cycleSeen)?f.next.cycleSeen:[];}
+   localStorage.setItem('nexcn.flowBatch',JSON.stringify(f));}
+  var db=read('nexcn.localdb');
+  if(isObj(db)&&db.flowBatch!==undefined&&(!isObj(db.flowBatch)||!Array.isArray(db.flowBatch.ids)||!Array.isArray(db.flowBatch.seen))){delete db.flowBatch;localStorage.setItem('nexcn.localdb',JSON.stringify(db));}
+ }catch(e){}
+ /* 修内存对象:壳已把残缺round读入闭包,mark/reset会再抛 */
+ try{var r=window.NXA1_ROTATION;if(r&&r.state){var s=r.state();
+  if(!isObj(s)||!Array.isArray(s.seen)){try{r.reset&&r.reset();}catch(e){}}}}catch(e){}
+}
+nuke();window.NX77.nuke=nuke;
+var tries=0,last=0;
+function recover(){
+ try{var feed=document.getElementById('videoFeed');if(!feed)return;
+  var t=feed.textContent||'';
+  if(t.indexOf('视频加载失败')<0)return;
+  if(feed.querySelector('.videoslide video'))return;
+  if(Date.now()-last<3000||tries>=20)return;
+  tries++;last=Date.now();nuke();
+  feed.innerHTML="<p class='muted'>正在恢复推荐…</p>";
+  var go=function(){try{window.NEXORA_APP&&NEXORA_APP.loadVideoFeed&&NEXORA_APP.loadVideoFeed();}catch(e){}};
+  try{if(window.NX_REMOTE_ROTATION&&NX_REMOTE_ROTATION.refresh){
+   var p=NX_REMOTE_ROTATION.refresh();
+   if(p&&p.then){p.then(go,go);setTimeout(go,4000);return;}}}catch(e){}
+  go();
+ }catch(e){}}
+window.NX77.recover=recover;
+setInterval(recover,800);
+try{new MutationObserver(recover).observe(document.documentElement,{childList:true,subtree:true});}catch(e){}
+/* 版本标记:左下角小字8秒,真机可确认77已生效 */
+function badge(){try{if(document.getElementById('nx77badge'))return;
+ var d=document.createElement('div');d.id='nx77badge';d.textContent='4.18.77';
+ d.style.cssText='position:fixed;left:8px;bottom:calc(env(safe-area-inset-bottom,0px) + 64px);z-index:99999;background:rgba(0,0,0,.55);color:#fff;font-size:11px;padding:2px 7px;border-radius:999px;pointer-events:none';
+ document.body.appendChild(d);setTimeout(function(){d.remove();},8000);}catch(e){}}
+if(document.body)badge();else document.addEventListener('DOMContentLoaded',badge);
+})();
+
 /* NX_FAILOPEN68 fetch guard: maintenance polls time out in 4s,
    a hung proxy must never keep the wall up. Installed first so
    legacy modules binding window.fetch inherit the timeout. */
