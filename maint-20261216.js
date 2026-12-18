@@ -10512,3 +10512,195 @@ window.NX92SEED={users:USERS,count:USERS.length,speak:speak,
  state:function(){return{seedUsers:USERS.length,spoken:spoken,labelled:true,
   sample:USERS.slice(0,3)};}};
 })();
+/* NX93 4.18.93 广场气泡聊天样式(参考用户截图:自己蓝气泡靠右/对方灰气泡靠左/
+ 圆角大半径/浅色底/底部胶囊输入框)
+ 原则:只改广场(#nx88plaza)呈现层,不改88面板结构/89-91审核拦截折叠拉黑/
+ 92种子发言与入口;发送仍走89层,93只在放行后把自己的消息渲染成蓝气泡,
+ 并修复89层成功/失败时整表替换(box.textContent=)冲掉聊天记录的问题:
+ 发送前留快照,结果文本出现时恢复记录+追加自己气泡(失败标红,输入保留)。 */
+(function(){'use strict';
+if(window.__NX41893)return;window.__NX41893=1;
+var VER='4.18.93';
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){
+ return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
+
+/* 一、气泡样式:浅灰底+灰气泡左+蓝气泡右+头像圆+胶囊输入 */
+var CSS=
+'#nx88plaza{background:#f6f6f6!important;color:#111!important}'+
+'#nx88plaza .nx93head{background:#fff!important;color:#111!important;'+
+ 'border-bottom:1px solid #eee}'+
+'#nx88plaza .nx93head button{color:#333!important}'+
+'#nx88plaza .nx93tabs{background:#fff;border-bottom:1px solid #f0f0f0}'+
+'#nx88plaza .nx88ch{background:#f0f0f0!important;color:#333!important;'+
+ 'border-color:#e3e3e3!important;border-radius:999px!important}'+
+'#nx88plaza .nx88ch.nx93sel{background:#6d4bd8!important;color:#fff!important;'+
+ 'border-color:#6d4bd8!important}'+
+'#nx89bar{background:#fff!important;border-top:1px solid #f0f0f0}'+
+'#nx89bar button{background:#f6f2ff!important;color:#5b3fc4!important;'+
+ 'border:1px solid #ddd2ff!important;border-radius:999px!important}'+
+'#nx89notice{color:#b26a00!important}'+
+'#nx88msgs{color:#999;display:flex;flex-direction:column;'+
+ 'padding:14px 12px!important;background:#f6f6f6}'+
+/* 对方消息:灰气泡靠左,左侧头像圆(首字母),昵称小字在气泡内顶部 */
+'#nx88msgs>.nx93msg{position:relative;align-self:flex-start;'+
+ 'max-width:76%;background:#ebebeb;color:#111;border-radius:20px;'+
+ 'padding:9px 14px;margin:5px 0 5px 46px;font-size:15px;line-height:1.45;'+
+ 'word-break:break-word;box-shadow:none}'+
+'#nx88msgs>.nx93msg::before{content:attr(data-ava);position:absolute;'+
+ 'left:-44px;top:0;width:34px;height:34px;border-radius:50%;'+
+ 'background:linear-gradient(135deg,#8b6fe8,#5b8def);color:#fff;'+
+ 'display:flex;align-items:center;justify-content:center;'+
+ 'font-size:14px;font-weight:700}'+
+'#nx88msgs>.nx93msg>b{display:block;font-size:12px;color:#888;'+
+ 'font-weight:600;margin-bottom:2px}'+
+'#nx88msgs>.nx93msg>span:first-of-type{color:#7a5fd0!important}'+
+'#nx88msgs>.nx93msg button[data-nx91-block]{color:#aaa!important;'+
+ 'font-size:11px!important;float:right;margin-left:8px}'+
+'#nx88msgs>.nx93fold{background:#f0ebff;color:#6b5a9e;font-size:13px}'+
+/* 自己消息:蓝气泡靠右(同截图),无昵称行 */
+'#nx88msgs>.nx93own{align-self:flex-end;max-width:76%;'+
+ 'background:#a9d6f7;color:#0d2b45;border-radius:20px;'+
+ 'padding:10px 15px;margin:5px 4px 5px 0;font-size:15px;line-height:1.45;'+
+ 'word-break:break-word}'+
+'#nx88msgs>.nx93own .nx93fail{display:block;font-size:11px;'+
+ 'color:#c0392b;margin-top:3px}'+
+/* 治理/规则/记录等非消息内容:白卡,不冒充气泡 */
+'#nx88msgs>.nx93card{align-self:stretch;background:#fff;color:#222;'+
+ 'border:1px solid #eee;border-radius:14px;padding:12px 14px;'+
+ 'margin:6px 0;font-size:14px;line-height:1.55}'+
+'#nx88msgs>.nx93card div{background:#faf8ff!important;color:#222!important}'+
+'#nx88msgs>.nx93card span{color:#6b4fd8!important}'+
+/* 底部胶囊输入框:+ 表情钮 + 灰胶囊输入 + 蓝发送钮 */
+'#nx88plaza .nx93foot{background:#fff!important;align-items:center;'+
+ 'border-top:1px solid #eee}'+
+'#nx93plus{flex:none;width:36px;height:36px;border-radius:50%;'+
+ 'border:0;background:#f0f0f0;color:#333;font-size:20px;line-height:1}'+
+'#nx88in{flex:1;border:0!important;background:#f0f0f0!important;'+
+ 'color:#111!important;border-radius:999px!important;'+
+ 'padding:11px 16px!important;font-size:15px;outline:none}'+
+'#nx88send{border:0;border-radius:999px!important;background:#4a90d9!important;'+
+ 'color:#fff!important;padding:0 18px!important;height:38px;font-size:14px}';
+function ensureStyle(){try{
+ if(document.getElementById('nx93style'))return;
+ var st=document.createElement('style');st.id='nx93style';st.textContent=CSS;
+ (document.head||document.body).appendChild(st);}catch(e){}}
+
+/* 二、消息行分类:消息行加气泡类+头像字,治理内容加白卡类(不改innerHTML,
+ 91层折叠/拉黑与89/90按钮全部原样保留) */
+function classify(){var box=document.getElementById('nx88msgs');
+ if(!box||!document.getElementById('nx88plaza'))return;
+ var kids=box.children||[];
+ for(var i=0;i<kids.length;i++){var d=kids[i];if(!d||!d.classList)continue;
+  if(d.classList.contains('nx93own'))continue;
+  var gov=d.querySelector&&d.querySelector('[data-nx89],[data-nx90]');
+  var b=d.querySelector?d.querySelector('b'):null;
+  if(gov||(!b&&!d.getAttribute('data-nx91'))){
+   d.classList.add('nx93card');continue;}
+  d.classList.add('nx93msg');
+  if(!b)d.classList.add('nx93fold'); /* 91折叠/限制展示行 */
+  if(!d.getAttribute('data-ava')){
+   var name=b?(b.textContent||'').trim():'广';
+   d.setAttribute('data-ava',name?name.charAt(0).toUpperCase():'广');}}}
+
+/* 三、面板骨架打标:头/频道条/输入条/+钮/选中频道 */
+function decorate(){ensureStyle();try{
+ var p=document.getElementById('nx88plaza');if(!p)return;
+ if(p.children[0])p.children[0].classList.add('nx93head');
+ if(p.children[1])p.children[1].classList.add('nx93tabs');
+ var inp=document.getElementById('nx88in');
+ if(inp&&inp.parentNode){inp.parentNode.classList.add('nx93foot');
+  inp.setAttribute('placeholder','消息');
+  if(!document.getElementById('nx93plus')){
+   var plus=document.createElement('button');plus.id='nx93plus';
+   plus.type='button';plus.textContent='+';
+   plus.setAttribute('aria-label','插入表情');
+   plus.addEventListener('click',function(e){e.preventDefault();
+    inp.value=(inp.value||'')+'🙂';inp.focus();});
+   inp.parentNode.insertBefore(plus,inp);}}
+ var tabs=p.querySelectorAll('.nx88ch');
+ for(var i=0;i<tabs.length;i++){var bg=tabs[i].style.background||'';
+  var sel=bg.indexOf('109')>=0||bg.toLowerCase().indexOf('#6d4bd8')>=0;
+  tabs[i].classList.toggle('nx93sel',sel);}
+ classify();watchPending();
+}catch(e){}}
+
+/* 四、自己蓝气泡:90(window捕获)先行拦截,93同层其后登记只做预判+快照;
+ 真正发送仍由89层执行。89成功/失败会整表替换文本,93恢复记录再追加气泡。 */
+var pending=null,lastGood=null,lastGoodKey='';
+function snapshot(box){try{
+ if(!box||!box.children||!box.children.length)return;
+ var key=box.children.length+':'+
+  (box.lastChild?String(box.lastChild.textContent||'').slice(0,40):'');
+ if(key===lastGoodKey)return;lastGoodKey=key;
+ lastGood=[];for(var i=0;i<box.children.length;i++){
+  var c=box.children[i].cloneNode(true);
+  c._nx91html=box.children[i]._nx91html; /* 保留91展开所需原文 */
+  c._nx91from=box.children[i]._nx91from;
+  lastGood.push(c);}}catch(e){}}
+function allowed(text){try{
+ if(window.NX89&&NX89.state&&NX89.state().muteUntil>Date.now())return false;
+ if(window.NX90&&NX90.assess){var a=NX90.assess(text);
+  if(a&&(a.band==='block-review'||a.band==='block-priority'))return false;}
+ if(window.NX89&&NX89.check&&!NX89.check(text).ok)return false;
+}catch(e){}return true;}
+function ownBubble(text,failed){var d=document.createElement('div');
+ d.className='nx93own';d.setAttribute('data-nx93-own','1');
+ d.innerHTML=esc(text)+(failed?
+  '<span class="nx93fail">发送失败，输入已保留，可点发送重试</span>':'');
+ return d;}
+function restoreWithOwn(failed){var box=document.getElementById('nx88msgs');
+ if(!box||!pending)return;
+ var text=pending.text;pending=null;
+ box.innerHTML='';
+ var rows=lastGood||[];
+ for(var i=0;i<rows.length;i++){var c=rows[i].cloneNode(true);
+  c._nx91html=rows[i]._nx91html;c._nx91from=rows[i]._nx91from;
+  box.appendChild(c);}
+ box.appendChild(ownBubble(text,failed));
+ lastGoodKey='';snapshot(box);classify();
+ box.scrollTop=box.scrollHeight;}
+function watchPending(){var box=document.getElementById('nx88msgs');
+ if(!box)return;
+ if(!pending){snapshot(box);return;}
+ var txt=String(box.textContent||'').trim();
+ if(txt.indexOf('已发送到')===0){restoreWithOwn(false);return;}
+ if(txt.indexOf('发送失败')===0){restoreWithOwn(true);return;}
+ if(Date.now()-pending.ts>20000){ /* 服务器已渲染列表等其它结果:不重复追加 */
+  pending=null;}}
+function onSendIntent(){try{
+ var inp=document.getElementById('nx88in');
+ var box=document.getElementById('nx88msgs');
+ if(!inp||!box||!inp.value.trim())return;
+ var text=inp.value.trim();
+ if(!allowed(text))return; /* 被90/89拦截:不渲染气泡,原因由其提示条显示 */
+ snapshot(box);
+ pending={text:text,ts:Date.now()};
+}catch(e){}}
+window.addEventListener('click',function(e){try{
+ if(e.target&&e.target.closest&&e.target.closest('#nx88send')&&
+  document.getElementById('nx88plaza'))onSendIntent();
+}catch(err){}},true);
+window.addEventListener('keydown',function(e){try{
+ if(e.key==='Enter'&&e.target&&e.target.id==='nx88in'&&
+  document.getElementById('nx88plaza'))onSendIntent();
+}catch(err){}},true);
+
+/* 版本标记93 */
+function badge(){try{['nx92badge','nx91badge','nx90badge','nx89badge']
+ .forEach(function(id){var o=document.getElementById(id);if(o)o.remove();});
+ if(!document.body||document.getElementById('nx93badge'))return;
+ var d=document.createElement('div');d.id='nx93badge';d.textContent=VER;
+ d.style.cssText='position:fixed;left:8px;bottom:calc(env(safe-area-inset-bottom,0px) + 76px);z-index:2147483646;color:#fff;background:rgba(74,144,217,.92);padding:3px 9px;border-radius:8px;font-size:12px;font-weight:700;pointer-events:none';
+ document.body.appendChild(d);setTimeout(function(){d.remove();},15000);}catch(e){}}
+function boot(){decorate();badge();}
+if(document.body)boot();else document.addEventListener('DOMContentLoaded',boot);
+setInterval(decorate,400);
+window.NX93={ver:VER,decorate:decorate,classify:classify,
+ ownBubble:ownBubble,allowed:allowed,
+ state:function(){var box=document.getElementById('nx88msgs');
+  return{ver:VER,style:'bubble',ownColor:'#a9d6f7',otherColor:'#ebebeb',
+   plazaOpen:!!document.getElementById('nx88plaza'),
+   bubbles:box?box.querySelectorAll('.nx93msg,.nx93own').length:0,
+   pendingOwn:!!pending,scope:'plaza-only',
+   privateChatTouched:false};}};
+})();
