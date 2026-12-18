@@ -9286,3 +9286,111 @@ window.NX87={ver:VER,poolOf:poolOf,rank:rank,learn:learn,truthScan:truthScan,
   lastMetrics:metrics.slice(-5),interest:interest,
   channels:CHANNELS};}};
 })();
+/* NX88 4.18.88 广场(全球公共聊天室)入口移至商城旁
+ 原则:板块名「广场」;五频道不变;撤87悬浮按钮;服务器未接通如实显示不造假消息;
+ 不碰登录凭证(86层继续生效);入口不用data-nx/data-exp-nav,避免壳频道路由误触发 */
+(function(){'use strict';
+if(window.__NX41888)return;window.__NX41888=1;
+var VER='4.18.88';
+var CHANNELS=['全球大厅','中文交流','English Global','实时热点','兴趣交流'];
+var curCh='全球大厅';
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){
+ return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
+
+/* 一、撤87悬浮Global Chat按钮(样式兜底+持续移除,防重建) */
+function kill87(){try{var b=document.getElementById('nx87chatbtn');
+ if(b)b.remove();
+ var p=document.getElementById('nx87chat');if(p)p.remove();}catch(e){}}
+try{var st=document.createElement('style');st.id='nx88style';
+ st.textContent='#nx87chatbtn{display:none!important}'+
+  '[data-nx88="plaza"]{white-space:nowrap}';
+ (document.head||document.body).appendChild(st);}catch(e){}
+
+/* 二、广场入口:插在商城按钮正后方(顶栏+经验页顶栏两处同规则) */
+function ensureBtn(mall,id){if(!mall||!mall.parentNode)return false;
+ var btn=document.getElementById(id);
+ if(!btn){btn=document.createElement('button');btn.id=id;btn.type='button';
+  btn.textContent='广场';btn.setAttribute('data-nx88','plaza');
+  btn.setAttribute('aria-label','广场 全球公共聊天室');
+  /* 复制商城按钮的类名跟随顶栏样式,但去掉选中态 */
+  btn.className=String(mall.className||'').replace(/\bactive\b/g,'').trim();}
+ if(mall.nextSibling!==btn)
+  mall.parentNode.insertBefore(btn,mall.nextSibling||null);
+ return true;}
+function place(){kill87();var ok=false;try{
+ ok=ensureBtn(document.querySelector('#nxTopbar [data-nx="mall"]'),
+   'nx88plazaBtn')||ok;
+ ok=ensureBtn(document.querySelector(
+   '#nxExperienceNews .nx-exp-head [data-exp-nav="mall"]'),
+   'nx88plazaExpBtn')||ok;
+}catch(e){}return ok;}
+
+/* 三、广场面板:全球公共聊天室,五频道,底部输入,紫色体系 */
+function panel(){if(document.getElementById('nx88plaza'))return;
+ var p=document.createElement('div');p.id='nx88plaza';
+ p.style.cssText='position:fixed;inset:0;z-index:2147483645;background:#12081f;color:#fff;display:flex;flex-direction:column;font-family:sans-serif';
+ var head='<div style="padding:calc(env(safe-area-inset-top,0px) + 12px) 16px 10px;background:#2a1450;display:flex;justify-content:space-between;align-items:center"><b>广场 · 全球公共聊天室</b><button id="nx88close" style="background:none;border:0;color:#fff;font-size:20px">✕</button></div>';
+ var tabs='<div style="display:flex;gap:8px;padding:10px 12px;overflow-x:auto">'+
+  CHANNELS.map(function(c){return '<button class="nx88ch" data-ch="'+esc(c)+
+   '" style="flex:none;border:1px solid #6d4bd8;background:'+
+   (c===curCh?'#6d4bd8':'transparent')+
+   ';color:#fff;border-radius:16px;padding:6px 12px">'+esc(c)+'</button>'}).join('')+'</div>';
+ var body='<div id="nx88msgs" style="flex:1;overflow-y:auto;padding:16px;color:#cbbfff">正在连接'+esc(curCh)+'…</div>';
+ var foot='<div style="display:flex;gap:8px;padding:10px 12px calc(env(safe-area-inset-bottom,0px) + 10px);background:#1c0d38"><input id="nx88in" placeholder="在广场说点什么…" style="flex:1;border-radius:18px;border:1px solid #6d4bd8;background:#12081f;color:#fff;padding:10px 14px"><button id="nx88send" style="border:0;border-radius:18px;background:#6d4bd8;color:#fff;padding:0 18px">发送</button></div>';
+ p.innerHTML=head+tabs+body+foot;document.body.appendChild(p);
+ document.getElementById('nx88close').onclick=function(){p.remove();};
+ p.querySelectorAll('.nx88ch').forEach(function(b){b.onclick=function(){
+  p.querySelectorAll('.nx88ch').forEach(function(x){
+   x.style.background='transparent';});
+  b.style.background='#6d4bd8';curCh=b.getAttribute('data-ch');
+  connect(curCh);};});
+ document.getElementById('nx88send').onclick=send;
+ var inp=document.getElementById('nx88in');
+ if(inp&&inp.addEventListener)inp.addEventListener('keydown',function(e){
+  if(e.key==='Enter')send();});
+ connect(curCh);}
+function connect(ch){var box=document.getElementById('nx88msgs');if(!box)return;
+ box.textContent='正在连接「'+ch+'」…';
+ fetch('https://nexora-api.panpan88565.workers.dev/api/chat/global?channel='+
+  encodeURIComponent(ch),{credentials:'omit'}).then(function(r){
+  if(!r.ok)throw new Error(r.status);return r.json();}).then(function(d){
+  var msgs=(d&&d.messages)||[];
+  box.innerHTML=msgs.length?msgs.map(function(m){
+   return '<div style="margin:8px 0"><b>'+esc(m.from||'用户')+'</b> '+
+    esc(m.text||'')+'</div>';}).join(''):'暂无消息,来说第一句吧。';
+ }).catch(function(){box.textContent=
+  '广场聊天服务器尚未接通,不会造假显示消息;接通后此处自动显示全服公聊。';});}
+function send(){var inp=document.getElementById('nx88in');
+ var box=document.getElementById('nx88msgs');
+ if(!inp||!inp.value.trim())return;
+ fetch('https://nexora-api.panpan88565.workers.dev/api/chat/global',
+  {method:'POST',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({channel:curCh,text:inp.value.trim()})})
+ .then(function(r){if(!r.ok)throw new Error(r.status);
+  inp.value='';connect(curCh);})
+ .catch(function(){if(box)box.textContent=
+  '发送失败:广场聊天服务器尚未接通,你的输入已保留。';});}
+
+/* 入口点击:捕获阶段拦截,不进壳频道路由 */
+document.addEventListener('click',function(e){try{
+ var b=e.target&&e.target.closest&&e.target.closest('[data-nx88="plaza"]');
+ if(b){e.preventDefault();e.stopPropagation();panel();}
+}catch(err){}},true);
+
+/* 版本标记88 */
+function badge(){try{['nx87badge','nx86badge','nx85badge'].forEach(function(id){
+  var o=document.getElementById(id);if(o)o.remove();});
+ if(!document.body||document.getElementById('nx88badge'))return;
+ var d=document.createElement('div');d.id='nx88badge';d.textContent=VER;
+ d.style.cssText='position:fixed;left:8px;bottom:calc(env(safe-area-inset-bottom,0px) + 64px);z-index:2147483646;color:#fff;background:rgba(0,0,0,.55);padding:2px 7px;border-radius:8px;font-size:11px;pointer-events:none';
+ document.body.appendChild(d);setTimeout(function(){d.remove();},8000);}catch(e){}}
+function boot(){place();badge();}
+if(document.body)boot();else document.addEventListener('DOMContentLoaded',boot);
+/* 顶栏可能晚渲染/重渲染:持续校位,保证广场始终紧挨商城 */
+setInterval(place,800);
+window.NX88={ver:VER,channels:CHANNELS,place:place,plaza:panel,
+ state:function(){return{ver:VER,channels:CHANNELS,curChannel:curCh,
+  plazaBtn:!!document.getElementById('nx88plazaBtn'),
+  expPlazaBtn:!!document.getElementById('nx88plazaExpBtn'),
+  old87Btn:!!document.getElementById('nx87chatbtn')};}};
+})();
