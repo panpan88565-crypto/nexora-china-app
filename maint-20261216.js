@@ -10038,3 +10038,275 @@ window.NX90={ver:VER,govVer:GOV_VER,rules:RULES,matrix:MATRIX,
   scope:'plaza-only',privateChatTouched:false,
   serverEnforcement:'pending-worker'};}};
 })();
+
+/* NX91 4.18.91 广场治理 V1.1(参考友好互动/真实可信与全球社区标准理念,
+ 不复制任何平台代码/商标/界面)
+ 新增:内容处罚与账号处罚分离记录与权限、消息折叠/限制展示、
+ 用户拉黑与屏蔽词、账号风险状态。全球统一主频道+统一基础规则,
+ 地区合规为配置层。只管广场公聊展示与本账号状态,不影响私聊/群聊/
+ 登录/浏览/商城/视频;一条轻微违规只处理内容,不直接封禁账号。
+ 边界:客户端治理+本地留痕,服务端审核/跨设备同步/全站执行待
+ Worker /api/chat/global 接通,未冒充完成。 */
+(function(){'use strict';
+if(window.__NX41891)return;window.__NX41891=1;
+var VER='4.18.91',GOV_VER='plaza-governance-1.1';
+var API='https://nexora-api.panpan88565.workers.dev/api/chat/global';
+function load(k){try{var v=JSON.parse(localStorage.getItem(k)||'[]');
+ return Array.isArray(v)?v:[];}catch(e){return[];}}
+function save(k,v){try{localStorage.setItem(k,
+ JSON.stringify(v.slice(-200)));}catch(e){}}
+function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){
+ return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
+function fmt(ts){try{return new Date(ts).toLocaleString();}
+ catch(e){return ''+ts;}}
+function notice(html){var n=document.getElementById('nx89notice');
+ if(n){n.innerHTML=html;n.style.display='block';}}
+function sync(path,body){try{fetch(API+path,{method:'POST',
+ headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+ .catch(function(){});}catch(e){}}
+function audit91(op,target,detail){var a=load('nx91audit');
+ a.push({log_id:'NX91-LOG-'+Date.now().toString(36),operation:op,
+  target_id:String(target||''),detail:String(detail||'').slice(0,120),
+  ts:Date.now()});save('nx91audit',a);}
+
+/* 一、拉黑与屏蔽(用户自主控制,只影响自己看到的广场内容) */
+function blocks(){return load('nx91blocks');}
+function isBlocked(user){user=String(user||'');
+ return blocks().some(function(b){return b.user===user;});}
+function blockUser(user,reason){user=String(user||'').trim();
+ if(!user)return{ok:false,error:'用户为空'};
+ if(isBlocked(user))return{ok:true,dup:true};
+ var b=blocks();b.push({user:user,ts:Date.now(),
+  reason:String(reason||'').slice(0,80)});save('nx91blocks',b);
+ audit91('block',user,reason);sync('/moderation/block',{user:user});
+ return{ok:true};}
+function unblockUser(user){user=String(user||'');
+ save('nx91blocks',blocks().filter(function(b){
+  return b.user!==user;}));
+ audit91('unblock',user,'');sync('/moderation/unblock',{user:user});
+ return{ok:true};}
+function shieldWords(){return load('nx91shield');}
+function addShield(word){word=String(word||'').trim();
+ if(!word)return{ok:false,error:'屏蔽词为空'};
+ var w=shieldWords();if(w.indexOf(word)<0)w.push(word);
+ save('nx91shield',w);audit91('shield-add',word,'');return{ok:true};}
+function removeShield(word){save('nx91shield',shieldWords().filter(
+ function(w){return w!==word;}));audit91('shield-remove',word,'');
+ return{ok:true};}
+
+/* 二、内容/账号处罚分离:内容层(提醒/拦截/删除/限制展示)与
+ 账号层(广场短期/长期禁言/全站待复核)分别记录、分别计数。
+ 轻微违规(P0/P1)只记内容层,绝不生成账号处罚。 */
+function classifyAction(act){var lv=act.punishment_level||'P1';
+ var score=act.risk_score||0;
+ var content={action_id:act.action_id,rule_code:act.rule_code,
+  layer:'content',ts:act.start_at,governance_ver:GOV_VER,
+  type:lv==='P0'?'remind':score>=80?'delete':
+   score>=60?'restrict-display':'intercept',
+  reason:act.reason||'',risk_score:score};
+ var account=null;
+ if(lv==='P2'||lv==='P3'||lv==='P4'){
+  account={action_id:act.action_id,rule_code:act.rule_code,
+   layer:'account',ts:act.start_at,end_at:act.end_at,
+   governance_ver:GOV_VER,
+   type:lv==='P2'?'plaza-mute-short':lv==='P3'?'plaza-mute-long':
+    'platform-pending-review',
+   executed:lv!=='P4', /* P4全站/永久须人工复核,客户端不执行 */
+   scope:lv==='P4'?'platform-pending-review':'plaza-only',
+   review_status:act.review_status,reason:act.reason||''};}
+ return{content:content,account:account};}
+function splitLedger(){var acts=load('nx90actions');
+ var content=[],account=[];
+ acts.forEach(function(a){if(a.review_status==='overturned')return;
+  var c=classifyAction(a);content.push(c.content);
+  if(c.account)account.push(c.account);});
+ return{content:content,account:account};}
+function persistLedger(){var l=splitLedger();
+ try{localStorage.setItem('nx91ledger',JSON.stringify(
+  {content:l.content.slice(-200),account:l.account.slice(-200),
+   governance_ver:GOV_VER,ts:Date.now()}));}catch(e){}
+ return l;}
+
+/* 三、账号风险状态(90天窗口,内容与账号分开计权;状态可查可申诉) */
+function accountRisk(){var now=Date.now(),acts=load('nx90actions')
+ .filter(function(a){return a.review_status!=='overturned'&&
+  now-a.start_at<90*864e5;});
+ var W={P0:1,P1:5,P2:20,P3:40,P4:60},score=0;
+ acts.forEach(function(a){score+=W[a.punishment_level]||5;});
+ var muteUntil=0,pendingP4=false;
+ acts.forEach(function(a){
+  if(a.action_scope==='plaza-only'&&a.end_at>muteUntil)
+   muteUntil=a.end_at;
+  if(a.punishment_level==='P4')pendingP4=true;});
+ var muted=muteUntil>now;
+ var status=pendingP4||score>=80?'high-risk':
+  muted||score>=50?'restricted':score>=20?'watch':'normal';
+ var label={'normal':'正常','watch':'观察','restricted':'受限(广场)',
+  'high-risk':'高风险待人工复核'}[status];
+ var l=splitLedger();
+ return{status:status,label:label,score:score,muted:muted,
+  muteUntil:muted?muteUntil:0,pendingP4:pendingP4,
+  contentActions:l.content.length,accountActions:l.account.length,
+  windowDays:90,governance_ver:GOV_VER};}
+
+/* 四、折叠/限制展示决策(删除与传播限制区分,非一刀切隐藏) */
+function foldDecision(text,from){text=String(text||'');
+ if(from&&isBlocked(from))return{mode:'blocked',
+  why:'你已拉黑该用户',expandable:true};
+ var hit=shieldWords().filter(function(w){
+  return w&&text.indexOf(w)>=0;})[0];
+ if(hit)return{mode:'fold',why:'含你屏蔽的词「'+hit+'」',
+  expandable:true};
+ var a=null;try{a=window.NX90&&NX90.assess(text);}catch(e){}
+ if(!a||!a.score)return{mode:'show',why:'',expandable:false};
+ if(a.score>=80)return{mode:'restrict',
+  why:'该消息已被限制展示:'+(a.why||a.rule||''),expandable:false,
+  rule:a.rule,score:a.score};
+ if(a.score>=30)return{mode:'fold',
+  why:'不适宜内容已折叠:'+(a.why||a.rule||''),expandable:true,
+  rule:a.rule,score:a.score};
+ return{mode:'show',why:'',expandable:false};}
+function decorateMsgs(){var box=document.getElementById('nx88msgs');
+ if(!box||!document.getElementById('nx88plaza'))return;
+ var kids=box.children||[];
+ for(var i=0;i<kids.length;i++){var d=kids[i];
+  if(!d||d.getAttribute('data-nx91'))continue;
+  var b=d.querySelector?d.querySelector('b'):null;
+  if(!b)continue; /* 只处理消息行(<b>昵称</b> 正文),不碰治理面板 */
+  if(d.querySelector('[data-nx90],[data-nx89],[data-nx91]'))continue;
+  var from=(b.textContent||'').trim();
+  var full=(d.textContent||'').trim();
+  var text=full.slice(from.length).trim();
+  d.setAttribute('data-nx91','1');d._nx91html=d.innerHTML;
+  d._nx91from=from;
+  var dec=foldDecision(text,from);
+  if(dec.mode!=='show'){
+   d.innerHTML='<span style="color:#9d8cff">'+esc(dec.why)+'</span>'+
+    (dec.expandable?' <button data-nx91-expand="1" style="background:none;'+
+     'border:1px solid #6d4bd8;color:#cbbfff;border-radius:10px;'+
+     'padding:2px 9px">仍要查看</button>':'')+
+    (dec.mode==='blocked'?' <button data-nx91-unblock="'+esc(from)+
+     '" style="background:none;border:1px solid #6d4bd8;color:#cbbfff;'+
+     'border-radius:10px;padding:2px 9px">取消拉黑</button>':'');
+  }else if(from){
+   d.innerHTML=d._nx91html+' <button data-nx91-block="'+esc(from)+
+    '" title="拉黑后其广场消息将被折叠" style="background:none;border:0;'+
+    'color:#9d8cff;font-size:12px">拉黑</button>';}}}
+
+/* 五、广场面板:治理V1.1/账号状态/拉黑屏蔽 */
+function btn91(k,label){return '<button data-nx91="'+k+'" style="background:none;'+
+ 'border:1px solid #6d4bd8;color:#cbbfff;border-radius:12px;'+
+ 'padding:4px 10px">'+label+'</button>';}
+function decorate91(){var bar=document.getElementById('nx89bar');
+ if(!bar||document.getElementById('nx91bar'))return;
+ var d=document.createElement('div');d.id='nx91bar';
+ d.style.cssText='display:flex;gap:8px;flex-wrap:wrap;flex-basis:100%';
+ d.innerHTML=btn91('gov11','治理V1.1')+btn91('risk','账号状态')+
+  btn91('blocks','拉黑/屏蔽');
+ bar.appendChild(d);}
+function box91(){return document.getElementById('nx88msgs');}
+function showGov11(){var b=box91();if(!b)return;
+ b.innerHTML='<b>广场治理 V1.1(全球统一基础规则 · 地区合规配置层)</b>'+
+ '<div style="margin:8px 0;color:#cbbfff">友好互动、真实可信、反对网络暴力'+
+ '与恶意群体对立、保护未成年人、规范商业推广、鼓励正常分享与观点交流。'+
+ '正常聊天、新闻讨论、批评平台不受罚;不以观点/单个敏感词/举报数量定罪。</div>'+
+ '<b>内容与账号分离处罚</b><div style="margin:6px 0">内容层:提醒 / 消息拦截 / '+
+ '删除 / 限制展示(折叠)。账号层:广场短期禁言 / 长期禁言 / 全站限制'+
+ '(人工复核)。一条轻微违规只处理内容,不会直接封禁账号;两类处罚分别'+
+ '记录、分别申诉。</div>'+
+ '<b>展示分级</b><div style="margin:6px 0">正常公开 / 不适宜折叠(可点开) / '+
+ '高风险限制展示 / 违规删除;你拉黑的用户与屏蔽词命中的消息自动折叠,'+
+ '只影响你自己看到的广场,不影响私聊。</div>'+
+ '<div style="color:#cbbfff">处罚原因、规则、期限均可查看;申诉在「申诉中心」,'+
+ '撤销后恢复相应权限。多语言审核与人工复核结合,高风险优先处理。</div>';}
+function showRisk(){var b=box91();if(!b)return;var r=accountRisk();
+ var l=splitLedger();
+ b.innerHTML='<b>我的账号状态</b>'+
+ '<div style="margin:10px 0;padding:12px;background:#1c0d38;border-radius:10px">'+
+ '状态:<b>'+esc(r.label)+'</b> · 风险分 '+r.score+'(近90天)<br>'+
+ (r.muted?'广场禁言至 '+esc(fmt(r.muteUntil))+'<br>':'')+
+ (r.pendingP4?'存在全站限制待人工复核项(未执行)<br>':'')+
+ '内容处罚 '+r.contentActions+' 条 · 账号处罚 '+r.accountActions+' 条<br>'+
+ '<span style="color:#cbbfff">广场处罚不影响登录、浏览与私聊;'+
+ '处罚可申诉,撤销后恢复权限。</span></div>'+
+ '<b>内容处罚记录</b>'+(l.content.length?l.content.slice().reverse()
+  .map(function(x){return '<div style="margin:6px 0">'+esc(fmt(x.ts))+
+   ' · '+esc(x.rule_code)+' · '+esc(x.type)+' · '+esc(x.reason)+
+   '</div>';}).join(''):'<div>暂无。</div>')+
+ '<b>账号处罚记录</b>'+(l.account.length?l.account.slice().reverse()
+  .map(function(x){return '<div style="margin:6px 0">'+esc(fmt(x.ts))+
+   ' · '+esc(x.rule_code)+' · '+esc(x.type)+
+   (x.executed?'':' · 待人工复核未执行')+'</div>';}).join(''):
+  '<div>暂无。</div>');}
+function showBlocks(){var b=box91();if(!b)return;
+ var bl=blocks(),sw=shieldWords();
+ b.innerHTML='<b>拉黑与屏蔽</b><div style="color:#cbbfff;margin:6px 0">'+
+ '被拉黑用户的广场消息自动折叠;屏蔽词命中的消息自动折叠。'+
+ '只影响你看到的广场,不影响私聊与对方账号。</div>'+
+ '<b>已拉黑('+bl.length+')</b>'+(bl.length?bl.map(function(x){
+  return '<div style="margin:8px 0">'+esc(x.user)+' · '+esc(fmt(x.ts))+
+   ' <button data-nx91-unblock="'+esc(x.user)+'" style="background:#6d4bd8;'+
+   'color:#fff;border:0;border-radius:10px;padding:3px 9px">取消拉黑</button></div>';
+  }).join(''):'<div>暂无。在消息旁点「拉黑」即可添加。</div>')+
+ '<b>屏蔽词('+sw.length+')</b>'+(sw.length?sw.map(function(w){
+  return '<div style="margin:8px 0">'+esc(w)+
+   ' <button data-nx91-unshield="'+esc(w)+'" style="background:#6d4bd8;'+
+   'color:#fff;border:0;border-radius:10px;padding:3px 9px">移除</button></div>';
+  }).join(''):'<div>暂无。</div>')+
+ '<button data-nx91="addshield" style="background:#6d4bd8;color:#fff;'+
+ 'border:0;border-radius:10px;padding:5px 12px;margin-top:8px">添加屏蔽词</button>';}
+document.addEventListener('click',function(e){try{
+ var t=e.target;if(!t||!t.closest)return;
+ var ex=t.closest('[data-nx91-expand]');
+ if(ex){var row=ex.closest('[data-nx91]');
+  if(row&&row._nx91html)row.innerHTML=row._nx91html+
+   ' <button data-nx91-block="'+esc(row._nx91from||'')+'" style="background:none;'+
+   'border:0;color:#9d8cff;font-size:12px">拉黑</button>';
+  e.preventDefault();e.stopPropagation();return;}
+ var bk=t.closest('[data-nx91-block]');
+ if(bk){e.preventDefault();e.stopPropagation();
+  var u=bk.getAttribute('data-nx91-block');
+  if(window.confirm&&!confirm('拉黑「'+u+'」?其广场消息将被折叠,不影响私聊。'))return;
+  blockUser(u,'');notice('已拉黑 '+esc(u)+',其广场消息已折叠。');
+  var r1=bk.closest('[data-nx91]');
+  if(r1)r1.removeAttribute('data-nx91');decorateMsgs();return;}
+ var ub=t.closest('[data-nx91-unblock]');
+ if(ub){e.preventDefault();e.stopPropagation();
+  unblockUser(ub.getAttribute('data-nx91-unblock'));
+  notice('已取消拉黑。');showBlocks();return;}
+ var us=t.closest('[data-nx91-unshield]');
+ if(us){e.preventDefault();e.stopPropagation();
+  removeShield(us.getAttribute('data-nx91-unshield'));showBlocks();return;}
+ var b=t.closest('[data-nx91]');
+ if(b){e.preventDefault();e.stopPropagation();
+  var k=b.getAttribute('data-nx91');
+  if(k==='gov11')showGov11();else if(k==='risk')showRisk();
+  else if(k==='blocks')showBlocks();
+  else if(k==='addshield'){var w=window.prompt?prompt('屏蔽词:',''):'';
+   if(w){addShield(w);showBlocks();}}}
+}catch(err){}},true);
+
+/* 版本标记91 */
+function badge(){try{['nx90badge','nx89badge','nx88badge']
+ .forEach(function(id){var o=document.getElementById(id);if(o)o.remove();});
+ if(!document.body||document.getElementById('nx91badge'))return;
+ var d=document.createElement('div');d.id='nx91badge';d.textContent=VER;
+ d.style.cssText='position:fixed;left:8px;bottom:calc(env(safe-area-inset-bottom,0px) + 64px);z-index:2147483646;color:#fff;background:rgba(0,0,0,.55);padding:2px 7px;border-radius:8px;font-size:11px;pointer-events:none';
+ document.body.appendChild(d);
+ setTimeout(function(){d.remove();},8000);}catch(e){}}
+function tick(){badge();decorate91();decorateMsgs();persistLedger();}
+if(document.body)tick();
+else document.addEventListener('DOMContentLoaded',tick);
+setInterval(tick,1000);
+window.NX91={ver:VER,govVer:GOV_VER,blockUser:blockUser,
+ unblockUser:unblockUser,isBlocked:isBlocked,blocks:blocks,
+ addShield:addShield,removeShield:removeShield,shieldWords:shieldWords,
+ classifyAction:classifyAction,splitLedger:splitLedger,
+ accountRisk:accountRisk,foldDecision:foldDecision,
+ state:function(){var r=accountRisk();return{ver:VER,govVer:GOV_VER,
+  blocks:blocks().length,shieldWords:shieldWords().length,
+  contentActions:r.contentActions,accountActions:r.accountActions,
+  riskStatus:r.status,riskScore:r.score,muted:r.muted,
+  scope:'plaza-only',privateChatTouched:false,
+  serverEnforcement:'pending-worker'};}};
+})();
