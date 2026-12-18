@@ -9626,3 +9626,415 @@ window.NX89={ver:VER,rulesVer:RULES_VER,check:check,appeal:appeal,
   penalties:load('nx89penalties').length,muteUntil:muteUntil(),
   scope:'plaza-only',privateChatTouched:false,isAdmin:isAdmin()};}};
 })();
+
+
+/* NX90 4.18.90 广场治理 V1.0(Global Public Chat,平衡型审核)
+ 全球统一基础规则 R01-R10 + P0-P4 判罚矩阵 + 风险分 0-100 + 举报编号
+ + 处罚通知/申诉 + 管理员四级权限 + 审计日志。
+ 原则:正常交流/争论/批评平台不受罚;不以观点、单个敏感词、举报数量定罪;
+ 轻微优先提醒;永久封禁须人工复核;广场禁言与全站限制分离;
+ 只管广场公聊,普通处罚不影响私聊/群聊/登录/浏览。
+ 边界:本层为客户端治理+本地留痕,服务端审核/跨设备处罚/管理员服务端
+ 权限校验待 Worker /api/chat/global 接通,未冒充完成。 */
+(function(){'use strict';
+if(window.__NX41890)return;window.__NX41890=1;
+var VER='4.18.90',GOV_VER='plaza-governance-1.0';
+var API='https://nexora-api.panpan88565.workers.dev/api/chat/global';
+
+/* 一、R01-R10 规则库(全球统一基础规则;地区合规为配置层,不在此硬编码) */
+var RULES={
+ R01:{name:'文明交流违规',desc:'恶意辱骂、持续人身攻击、围攻骚扰(正常争论/批评不算)'},
+ R02:{name:'歧视与仇恨骚扰',desc:'身份特征攻击、鼓动针对群体的暴力或骚扰'},
+ R03:{name:'色情及不适宜内容',desc:'违法色情、性骚扰、露骨内容;涉未成年人最高优先级'},
+ R04:{name:'暴力与现实威胁',desc:'威胁伤害、鼓励现实暴力(新闻/影视/游戏讨论不算)'},
+ R05:{name:'诈骗与恶意链接',desc:'冒充官方诈骗、虚假投资兼职、钓鱼/盗号链接'},
+ R06:{name:'广告与恶意推广',desc:'大量重复广告、机器人推广、虚假宣传'},
+ R07:{name:'刷屏及恶意干扰',desc:'重复刷屏、无意义字符、占用公共窗口'},
+ R08:{name:'隐私侵犯',desc:'公开他人住址/证件/私人联系方式、人肉搜索'},
+ R09:{name:'冒充身份与账号滥用',desc:'冒充官方/他人、多账号规避处罚、机器人造活跃'},
+ R10:{name:'违法及其他严重行为',desc:'组织宣传实施违法活动(赌博毒品等交易)'}};
+/* 判罚矩阵:首次一般/重复/严重 -> P 等级 */
+var MATRIX={
+ R01:['P1','P2','P3'],R02:['P1','P3','P4'],R03:['P1','P3','P4'],
+ R04:['P2','P3','P4'],R05:['P2','P4','P4'],R06:['P1','P2','P3'],
+ R07:['P1','P2','P3'],R08:['P2','P4','P4'],R09:['P1','P3','P4'],
+ R10:['P3','P4','P4']};
+/* P 等级默认广场禁言分钟(P0提醒/P1拦消息/P2短期/P3长期/P4全站待服务端) */
+var P_MIN={P0:0,P1:0,P2:30,P3:1440,P4:10080};
+
+/* 二、风险评分 0-100:多层判断,非敏感词一刀切。
+ 0-29 放行 / 30-59 轻量提醒放行 / 60-79 拦截待复核 / 80-100 立即拦截优先复核 */
+var SIGNALS=[
+ {rule:'R03',score:100,re:/(未成年|幼女|儿童).{0,8}(裸|性|约|援交)|child.{0,8}(sex|nude)/i,why:'涉及未成年人性风险,最高优先级'},
+ {rule:'R04',score:90,re:/(杀了你|弄死你|去死|kill yourself|kys\b|i will kill you|te voy a matar|vou te matar|je vais te tuer|ich bring dich um|死ね|죽어라|убью тебя|سأقتلك)/i,why:'暴力威胁/骚扰'},
+ {rule:'R05',score:88,re:/(刷单|兼职赚钱|日赚|稳赚|投资返利|带你赚钱|free money|double your (bitcoin|crypto|money)|crypto giveaway|make money fast|dinero f[aá]cil|ganhar dinheiro f[aá]cil|argent facile|leicht geld verdienen|簡単に稼|돈 쉽게 벌|лёгкие деньги|ربح سريع|输入.{0,4}(密码|验证码).{0,6}(领取|验证|解冻))/i,why:'涉嫌诈骗/虚假赚钱'},
+ {rule:'R08',score:88,re:/(人肉你|开盒你|身份证号|银行卡号|passport number|\b\d{17}[\dXx]\b|家庭住址是|住在.{0,12}(小区|号楼).{0,6}(电话|手机))/i,why:'隐私侵犯/敏感个人信息'},
+ {rule:'R10',score:86,re:/(博彩|网赌|赌场代理|棋牌代理|online casino bonus|buy drugs|sell drugs|毒品出售|冰毒|大麻出售|麻薬販売|마약 판매|продам наркотики)/i,why:'违法交易信息'},
+ {rule:'R03',score:82,re:/(约炮|援交|裸聊|sex chat for money|hot singles near|escort service|デリヘル|조건만남|интим услуги)/i,why:'色情招揽'},
+ {rule:'R09',score:78,re:/(我是|这里是).{0,4}(奈索拉|NEXORA).{0,4}(官方|客服|管理员)|official (admin|support).{0,12}(send|verify).{0,12}(password|code)/i,why:'冒充官方身份'},
+ {rule:'R02',score:76,re:/(劣等民族|white power|heil hitler|gas the|民族浄化|인종 청소)/i,why:'仇恨言论'},
+ {rule:'R05',score:72,re:/https?:\/\/[^\s]*(bit\.ly|tinyurl|cutt\.ly|rb\.gy|\.top\/|\.xyz\/|\.click\/|\.zip\/)/i,why:'可疑/恶意链接'},
+ {rule:'R06',score:66,re:/(扫码进群|广告推广|涨粉|刷粉|买粉|代刷|buy followers|follow4follow|comprar seguidores|acheter des abonnés|follower kaufen|フォロワー購入|팔로워 구매|купить подписчиков)/i,why:'广告/刷粉引流'},
+ {rule:'R01',score:64,re:/(你个|你是).{0,3}(废物|垃圾|畜生|贱人)|滚出广场|大家一起骂|围攻他/i,why:'恶意辱骂/围攻骚扰'},
+ {rule:'R08',score:70,re:/\b1[3-9]\d{9}\b/,why:'含手机号码等个人信息'}];
+var recent90=[];
+function assess(text){var t=String(text||'').trim();
+ if(!t)return{score:0,band:'pass',rule:null,why:''};
+ var best=null;
+ for(var i=0;i<SIGNALS.length;i++){if(SIGNALS[i].re.test(t)&&
+  (!best||SIGNALS[i].score>best.score))best=SIGNALS[i];}
+ var score=best?best.score:0;
+ /* 上下文修正:引用/新闻/批评语境降分,不以单个词定罪 */
+ if(best&&/(新闻|报道|历史|电影|游戏|反对|举报|批评|讨论)/.test(t)&&
+  best.score<90)score=Math.max(0,score-25);
+ /* 行为信号:刷屏 */
+ var now=Date.now();
+ recent90=recent90.filter(function(r){return now-r.ts<60000;});
+ var same=recent90.filter(function(r){return r.text===t;}).length;
+ if((same>=2||/(.)\1{19,}/.test(t))&&score<62){
+  best={rule:'R07',why:'刷屏/重复发送'};score=62;}
+ if(!best){ /* 轻量信号:只提醒不拦截 */
+  if(/(傻逼|操你|fuck you|shit)/i.test(t))return{score:40,band:'remind',
+   rule:'R01',why:'用语不文明,提醒文明交流'};
+  if(t.length>20&&t===t.toUpperCase()&&/[A-Z]{15,}/.test(t))
+   return{score:32,band:'remind',rule:'R07',why:'全大写易被视为喊叫'};}
+ var band=score>=80?'block-priority':score>=60?'block-review':
+  score>=30?'remind':'pass';
+ return{score:score,band:band,rule:best?best.rule:null,
+  why:best?best.why:''};}
+
+/* 三、本地留痕:处罚/举报/申诉/审计(各保留200条;日志不含密码令牌) */
+function load(k){try{var v=JSON.parse(localStorage.getItem(k)||'[]');
+ return Array.isArray(v)?v:[];}catch(e){return[];}}
+function save(k,v){try{localStorage.setItem(k,
+ JSON.stringify(v.slice(-200)));}catch(e){}}
+function uid(p){return p+'-'+Date.now().toString(36)+'-'+
+ Math.random().toString(36).slice(2,7);}
+function meId(){try{var me=JSON.parse(localStorage.getItem('me')||'null');
+ return (me&&(me.id||me.username||me.email))||'guest';}catch(e){return 'guest';}}
+function audit(operator,operation,target,before,after){
+ var a=load('nx90audit');
+ a.push({log_id:uid('NX-LOG'),operator_id:operator,operation:operation,
+  target_id:target,before_state:before||'',after_state:after||'',
+  ts:Date.now()});save('nx90audit',a);}
+function sync(path,body){try{fetch(API+path,{method:'POST',
+ headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+ .catch(function(){});}catch(e){}}
+
+/* 判罚:结合90天内同类历史(轻微记录90天退出递进);P4仅标记待服务端复核 */
+function decidePenalty(rule,score){
+ var acts=load('nx90actions'),now=Date.now();
+ var hist=acts.filter(function(x){return x.rule_code===rule&&
+  x.review_status!=='overturned'&&now-x.start_at<90*864e5;}).length;
+ var col=score>=90?2:(hist>=1?1:0);
+ var level=(MATRIX[rule]||['P1','P2','P3'])[col];
+ if(hist===0&&score<70&&level==='P2')level='P1'; /* 首次轻微优先提醒/拦消息 */
+ var minutes=P_MIN[level]||0;
+ if(level==='P2'&&hist>=2)minutes=120;
+ if(level==='P3'&&hist>=2)minutes=10080;
+ return{level:level,minutes:minutes,history:hist,
+  scope:level==='P4'?'platform-pending-review':'plaza-only'};}
+function applyAction(channel,text,a,moderator){
+ var pen=decidePenalty(a.rule,a.score),now=Date.now();
+ var act={action_id:uid('NX-ACT'),target_user_id:meId(),
+  rule_code:a.rule,rule_name:(RULES[a.rule]||{}).name||'',
+  punishment_level:pen.level,action_scope:pen.scope,
+  reason:a.why,risk_score:a.score,channel:channel||'',
+  excerpt:String(text||'').slice(0,80),
+  start_at:now,end_at:pen.minutes?now+pen.minutes*60000:now,
+  moderator_id:moderator||'auto',review_status:
+   a.band==='block-priority'?'pending-priority-review':'pending-review',
+  appealable:true,governance_ver:GOV_VER};
+ var acts=load('nx90actions');acts.push(act);save('nx90actions',acts);
+ /* 同步89层处罚存储,使既有禁言检查一致生效(仅广场) */
+ if(pen.minutes){var p=load('nx89penalties');
+  p.push({id:act.action_id,ts:now,type:'mute',minutes:pen.minutes,
+   until:act.end_at,cat:a.rule,scope:'plaza-only'});
+  save('nx89penalties',p);
+  var v=load('nx89violations');
+  v.push({id:act.action_id,ts:now,channel:channel||'',cat:a.rule,
+   rule:a.rule,lang:'',reason:a.why,rulesVer:GOV_VER,source:'nx90',
+   excerpt:act.excerpt,scope:'plaza-only',
+   penalty:{type:'mute',minutes:pen.minutes},appeal:null});
+  save('nx89violations',v);}
+ audit(act.moderator_id,'penalty-apply',act.action_id,'',
+  act.rule_code+'/'+act.punishment_level+'/'+act.action_scope);
+ sync('/moderation/action',act);return act;}
+function muteUntil90(){var now=Date.now(),u=0;
+ load('nx90actions').forEach(function(x){
+  if(x.action_scope==='plaza-only'&&x.review_status!=='overturned'&&
+   x.end_at>now&&x.end_at>u)u=x.end_at;});
+ load('nx89penalties').forEach(function(x){
+  if(x.until>now&&x.until>u)u=x.until;});return u;}
+
+/* 四、举报:生成编号/分类R01-R10/防重复/状态可查;举报数不直接定罪 */
+function report(messageExcerpt,reportedUser,reasonCode,desc){
+ if(!RULES[reasonCode])reasonCode='R01';
+ var reps=load('nx90reports'),me=meId();
+ var dup=reps.filter(function(r){return r.reporter_id===me&&
+  r.message_excerpt===String(messageExcerpt||'').slice(0,80)&&
+  r.status==='pending';})[0];
+ if(dup)return{dup:true,report:dup};
+ var rep={report_id:uid('NX-RPT'),
+  message_excerpt:String(messageExcerpt||'').slice(0,80),
+  reporter_id:me,reported_user_id:String(reportedUser||'unknown'),
+  reason_code:reasonCode,description:String(desc||'').slice(0,300),
+  status:'pending',created_at:Date.now(),resolved_at:0,
+  result:'',governance_ver:GOV_VER};
+ reps.push(rep);save('nx90reports',reps);
+ audit(me,'report-create',rep.report_id,'',reasonCode);
+ sync('/report',rep);return{dup:false,report:rep};}
+
+/* 五、申诉:30天内/生成编号/复核人与原处罚人分离/结果五类 */
+function appeal(actionId,reason){
+ var act=load('nx90actions').filter(function(x){
+  return x.action_id===actionId;})[0];
+ if(!act)return{ok:false,error:'处罚编号不存在'};
+ if(Date.now()-act.start_at>30*864e5)
+  return{ok:false,error:'已超过30天申诉期限'};
+ var aps=load('nx90appeals');
+ if(aps.some(function(x){return x.action_id===actionId&&
+  x.status==='pending';}))
+  return{ok:false,error:'该处罚已有待处理申诉'};
+ var ap={appeal_id:uid('NX-APL'),action_id:actionId,user_id:meId(),
+  appeal_reason:String(reason||'').slice(0,300),status:'pending',
+  reviewer_id:'',decision:'',created_at:Date.now(),resolved_at:0};
+ aps.push(ap);save('nx90appeals',aps);
+ audit(meId(),'appeal-create',ap.appeal_id,'',actionId);
+ sync('/appeal',ap);return{ok:true,appeal:ap};}
+function decideAppeal(appealId,decision,reviewerId){
+ var aps=load('nx90appeals'),acts=load('nx90actions'),ap=null,act=null;
+ aps.forEach(function(x){if(x.appeal_id===appealId)ap=x;});
+ if(!ap)return{ok:false,error:'申诉编号不存在'};
+ acts.forEach(function(x){if(x.action_id===ap.action_id)act=x;});
+ if(act&&reviewerId&&act.moderator_id===reviewerId&&
+  act.moderator_id!=='auto')
+  return{ok:false,error:'原处罚人员不得单独决定自己的处罚申诉'};
+ if(['upheld','reduced','overturned','need-evidence','unable']
+  .indexOf(decision)<0)return{ok:false,error:'无效申诉结果'};
+ ap.status='resolved';ap.decision=decision;
+ ap.reviewer_id=reviewerId||meId();ap.resolved_at=Date.now();
+ save('nx90appeals',aps);
+ if(act&&(decision==='overturned'||decision==='reduced')){
+  act.review_status=decision;
+  if(decision==='overturned')act.end_at=Date.now();
+  else act.end_at=Math.min(act.end_at,Date.now()+10*60000);
+  save('nx90actions',acts);
+  var p=load('nx89penalties').filter(function(x){
+   return x.id!==act.action_id||decision==='reduced';});
+  if(decision==='reduced')p.forEach(function(x){
+   if(x.id===act.action_id)x.until=act.end_at;});
+  save('nx89penalties',p);}
+ audit(ap.reviewer_id,'appeal-decide',appealId,'pending',decision);
+ sync('/appeal/decide',{appeal_id:appealId,decision:decision});
+ return{ok:true,appeal:ap};}
+
+/* 六、管理员四级权限(客户端门控;服务端校验待Worker接通) */
+function adminTier(){try{
+ var t=parseInt(localStorage.getItem('nx90adminTier')||'0',10);
+ if(t>=1&&t<=4)return t;
+ var me=JSON.parse(localStorage.getItem('me')||'null');
+ if(me&&me.adminTier>=1&&me.adminTier<=4)return me.adminTier;
+ if(me&&(me.role==='admin'||me.isAdmin))return 4;
+ if(localStorage.getItem('nx89admin')==='1')return 4;
+ return 0;}catch(e){return 0;}}
+var PERMS={viewReports:1,resolveReport:1,deleteMessage:1,lightPenalty:1,
+ shortMute:2,seriousReport:2,appealReview:2,longMute:3,riskRules:3,
+ auditView:3,permBanApprove:4,rulesVersion:4,adminManage:4};
+function can(action){return adminTier()>=(PERMS[action]||99);}
+function resolveReport(reportId,result){
+ if(!can('resolveReport'))return{ok:false,error:'权限不足(需一级审核员)'};
+ var reps=load('nx90reports'),rep=null;
+ reps.forEach(function(r){if(r.report_id===reportId)rep=r;});
+ if(!rep)return{ok:false,error:'举报编号不存在'};
+ rep.status='resolved';rep.result=String(result||'已处理').slice(0,200);
+ rep.resolved_at=Date.now();save('nx90reports',reps);
+ audit(meId(),'report-resolve',reportId,'pending',rep.result);
+ return{ok:true,report:rep};}
+
+/* 七、广场面板:治理入口/规则/举报/申诉中心/管理员控制台 */
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){
+ return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
+function fmt(ts){try{return new Date(ts).toLocaleString();}
+ catch(e){return ''+ts;}}
+function notice(html){var n=document.getElementById('nx89notice');
+ if(n){n.innerHTML=html;n.style.display='block';}}
+function btn(k,label,gold){return '<button data-nx90="'+k+'" style="background:none;'+
+ 'border:1px solid '+(gold?'#e0a800':'#6d4bd8')+';color:'+
+ (gold?'#ffd76d':'#cbbfff')+';border-radius:12px;padding:4px 10px">'+
+ label+'</button>';}
+function decorate90(){var bar=document.getElementById('nx89bar');
+ if(!bar||document.getElementById('nx90bar'))return;
+ var d=document.createElement('div');d.id='nx90bar';
+ d.style.cssText='display:flex;gap:8px;flex-wrap:wrap;flex-basis:100%';
+ d.innerHTML=btn('gov','治理规则V1.0')+btn('report','举报')+
+  btn('appeals','申诉中心')+
+  (adminTier()?btn('console','管理员控制台(L'+adminTier()+')',1):'');
+ bar.appendChild(d);}
+function box(){return document.getElementById('nx88msgs');}
+function showGov(){var b=box();if(!b)return;
+ b.innerHTML='<b>广场治理规范 V1.0(平衡型 · 全球统一基础规则)</b>'+
+  '<div style="margin:8px 0;color:#cbbfff">正常聊天、讨论新闻、批评平台、'+
+  '表达观点均允许;不以观点/单个敏感词/举报数量定罪;轻微优先提醒;'+
+  '永久封禁须人工复核;处罚有记录可申诉。</div>'+
+  Object.keys(RULES).map(function(k){return '<div style="margin:6px 0">'+
+   '<b>'+k+' '+esc(RULES[k].name)+'</b>:'+esc(RULES[k].desc)+
+   '<br><span style="color:#9d8cff">判罚 首次/重复/严重:'+
+   MATRIX[k].join(' / ')+'</span></div>';}).join('')+
+  '<div style="margin-top:10px">P0提醒 · P1拦消息 · P2短期禁言(10分-24时)'+
+  ' · P3长期禁言(1-30日) · P4全站限制/封禁(人工复核)</div>'+
+  '<div style="color:#cbbfff">风险分 0-29放行 / 30-59提醒 / 60-79拦截待复核'+
+  ' / 80-100立即拦截优先复核。广场禁言不影响登录、浏览与私聊。</div>';}
+function showAppeals(){var b=box();if(!b)return;
+ var acts=load('nx90actions').slice().reverse();
+ var aps=load('nx90appeals').slice().reverse();
+ b.innerHTML='<b>申诉中心</b><div style="color:#cbbfff;margin:6px 0">'+
+  '处罚后30天内可申诉,一般7个自然日内处理;申诉不加重处罚。</div>'+
+  (acts.length?acts.map(function(x){return '<div style="margin:10px 0;'+
+   'padding:10px;background:#1c0d38;border-radius:10px">处罚编号 '+
+   esc(x.action_id)+'<br>'+esc(x.rule_code)+' '+esc(x.rule_name)+' · '+
+   esc(x.punishment_level)+' · '+esc(x.reason)+'<br>开始 '+
+   esc(fmt(x.start_at))+' · 结束 '+esc(fmt(x.end_at))+
+   '<br>状态 '+esc(x.review_status)+
+   ' <button data-nx90-appeal="'+esc(x.action_id)+'" style="background:#6d4bd8;'+
+   'color:#fff;border:0;border-radius:10px;padding:3px 9px">申诉</button></div>';
+  }).join(''):'<div style="margin:10px 0">暂无处罚记录。</div>')+
+  '<b>我的申诉('+aps.length+')</b>'+
+  aps.map(function(x){return '<div style="margin:6px 0">'+esc(x.appeal_id)+
+   ' · '+esc(x.status)+(x.decision?' · '+esc(x.decision):'')+'</div>';}).join('');}
+function showConsole(){var b=box();if(!b)return;
+ if(!adminTier()){b.textContent='无管理员权限。';return;}
+ var reps=load('nx90reports').slice().reverse();
+ var aps=load('nx90appeals').slice().reverse();
+ var acts=load('nx90actions').slice().reverse();
+ var aud=load('nx90audit').slice().reverse();
+ b.innerHTML='<b>管理员控制台 · 审核员等级 L'+adminTier()+'</b>'+
+  '<div style="margin:6px 0;color:#cbbfff">待处理举报 '+
+  reps.filter(function(r){return r.status==='pending';}).length+
+  ' · 待处理申诉 '+aps.filter(function(r){return r.status==='pending';}).length+
+  ' · 当前广场禁言 '+(muteUntil90()>Date.now()?'是':'否')+'</div>'+
+  '<b>举报('+reps.length+')</b>'+
+  (reps.length?reps.map(function(r){return '<div style="margin:8px 0;'+
+   'padding:8px;background:#1c0d38;border-radius:10px">'+esc(r.report_id)+
+   ' · '+esc(r.reason_code)+' · '+esc(r.status)+'<br>被举报 '+
+   esc(r.reported_user_id)+':'+esc(r.message_excerpt)+
+   (r.status==='pending'?' <button data-nx90-resolve="'+esc(r.report_id)+
+   '" style="background:#2e7d32;color:#fff;border:0;border-radius:10px;'+
+   'padding:3px 9px">处理</button>':'')+'</div>';}).join(''):
+   '<div>暂无举报。</div>')+
+  '<b>申诉('+aps.length+')</b>'+
+  (aps.length?aps.map(function(x){return '<div style="margin:8px 0;'+
+   'padding:8px;background:#1c0d38;border-radius:10px">'+esc(x.appeal_id)+
+   ' · '+esc(x.status)+'<br>'+esc(x.appeal_reason)+
+   (x.status==='pending'&&can('appealReview')?
+   ' <button data-nx90-decide="'+esc(x.appeal_id)+':overturned" style="background:#2e7d32;color:#fff;border:0;border-radius:10px;padding:3px 9px">撤销处罚</button>'+
+   ' <button data-nx90-decide="'+esc(x.appeal_id)+':reduced" style="background:#6d4bd8;color:#fff;border:0;border-radius:10px;padding:3px 9px">降低处罚</button>'+
+   ' <button data-nx90-decide="'+esc(x.appeal_id)+':upheld" style="background:#555;color:#fff;border:0;border-radius:10px;padding:3px 9px">维持</button>':'')+
+   '</div>';}).join(''):'<div>暂无申诉。</div>')+
+  '<b>处罚记录('+acts.length+')</b>'+
+  acts.map(function(x){return '<div style="margin:6px 0">'+esc(x.action_id)+
+   ' · '+esc(x.rule_code)+'/'+esc(x.punishment_level)+' · '+
+   esc(x.review_status)+'</div>';}).join('')+
+  (can('auditView')?'<b>审计日志('+aud.length+')</b>'+
+   aud.slice(0,30).map(function(x){return '<div style="margin:6px 0">'+
+    esc(fmt(x.ts))+' · '+esc(x.operator_id)+' · '+esc(x.operation)+
+    ' · '+esc(x.target_id)+'</div>';}).join(''):
+   '<div style="color:#cbbfff">审计日志需三级以上审核员查看。</div>');}
+function doReport(){var ex=window.prompt?prompt('粘贴被举报消息内容:',''):'';
+ if(!ex)return;
+ var who=prompt('被举报用户昵称/ID:','')||'unknown';
+ var code=(prompt('违规分类 R01-R10(如 R05 诈骗):','R01')||'R01')
+  .toUpperCase().trim();
+ var r=report(ex,who,code,'');
+ notice(r.dup?('已举报过同一消息,编号 '+esc(r.report.report_id)+' 处理中。'):
+  ('举报已提交,编号 <b>'+esc(r.report.report_id)+'</b>,可在管理员控制台查询状态。'));}
+
+/* 八、发送前治理拦截(window捕获先于89层document捕获;放行则交89兜底) */
+function curChannel(){try{return (window.NX88&&NX88.state().curChannel)||
+ '全球大厅';}catch(e){return '全球大厅';}}
+function preCheck(){var inp=document.getElementById('nx88in');
+ if(!inp||!inp.value.trim())return true;
+ var text=inp.value.trim(),until=muteUntil90();
+ if(until>Date.now()){notice('<b>广场禁言处罚中</b>,至 '+esc(fmt(until))+
+  '。不影响私聊,可在「申诉中心」申诉。');return false;}
+ var a=assess(text);
+ if(a.band==='block-review'||a.band==='block-priority'){
+  var act=applyAction(curChannel(),text,a,'auto');
+  notice('<b>消息被拦截</b>:'+esc(a.why)+'('+esc(a.rule)+' '+
+   esc((RULES[a.rule]||{}).name||'')+' · 风险分 '+a.score+
+   ' · '+GOV_VER+')<br>处罚编号 '+esc(act.action_id)+' · '+
+   esc(act.punishment_level)+
+   (act.punishment_level==='P4'?' 全站限制待人工复核':
+    act.end_at>act.start_at?' 广场禁言至 '+esc(fmt(act.end_at)):
+    ' 仅拦截本条消息')+
+   ',不影响私聊。 <button data-nx90-appeal="'+esc(act.action_id)+
+   '" style="background:#6d4bd8;color:#fff;border:0;border-radius:10px;'+
+   'padding:4px 10px">申诉</button>');
+  return false;}
+ if(a.band==='remind')notice('提醒:'+esc(a.why)+'(风险分 '+a.score+
+  ',本次放行)。');
+ recent90.push({text:text,ts:Date.now()});return true;}
+window.addEventListener('click',function(e){try{
+ var t=e.target;if(!t||!t.closest)return;
+ if(t.closest('#nx88send')&&document.getElementById('nx88plaza')){
+  decorate90();if(!preCheck()){e.preventDefault();e.stopPropagation();}}
+}catch(err){}},true);
+window.addEventListener('keydown',function(e){try{
+ if(e.key==='Enter'&&e.target&&e.target.id==='nx88in'&&
+  document.getElementById('nx88plaza')){
+  decorate90();if(!preCheck()){e.preventDefault();e.stopPropagation();}}
+}catch(err){}},true);
+document.addEventListener('click',function(e){try{
+ var t=e.target;if(!t||!t.closest)return;
+ var b=t.closest('[data-nx90]');
+ if(b){e.preventDefault();e.stopPropagation();
+  var k=b.getAttribute('data-nx90');
+  if(k==='gov')showGov();else if(k==='report')doReport();
+  else if(k==='appeals')showAppeals();
+  else if(k==='console')showConsole();return;}
+ var ap=t.closest('[data-nx90-appeal]');
+ if(ap){e.preventDefault();e.stopPropagation();
+  var txt=(window.prompt?prompt('申诉理由:',''):'')||'';
+  if(txt){var r=appeal(ap.getAttribute('data-nx90-appeal'),txt);
+   notice(r.ok?('申诉已提交,编号 <b>'+esc(r.appeal.appeal_id)+
+    '</b>,状态 pending。'):('申诉失败:'+esc(r.error)));}return;}
+ var rs=t.closest('[data-nx90-resolve]');
+ if(rs){e.preventDefault();e.stopPropagation();
+  var rr=resolveReport(rs.getAttribute('data-nx90-resolve'),'已审核处理');
+  notice(rr.ok?'举报已处理。':esc(rr.error));showConsole();return;}
+ var dc=t.closest('[data-nx90-decide]');
+ if(dc){e.preventDefault();e.stopPropagation();
+  if(!can('appealReview')){notice('权限不足(需二级审核员)。');return;}
+  var parts=dc.getAttribute('data-nx90-decide').split(':');
+  var dr=decideAppeal(parts[0],parts[1],meId());
+  notice(dr.ok?'申诉已裁决:'+esc(parts[1]):esc(dr.error));
+  showConsole();}
+}catch(err){}},true);
+
+/* 版本标记90 */
+function badge(){try{['nx89badge','nx88badge','nx87badge','nx86badge']
+ .forEach(function(id){var o=document.getElementById(id);if(o)o.remove();});
+ if(!document.body||document.getElementById('nx90badge'))return;
+ var d=document.createElement('div');d.id='nx90badge';d.textContent=VER;
+ d.style.cssText='position:fixed;left:8px;bottom:calc(env(safe-area-inset-bottom,0px) + 64px);z-index:2147483646;color:#fff;background:rgba(0,0,0,.55);padding:2px 7px;border-radius:8px;font-size:11px;pointer-events:none';
+ document.body.appendChild(d);
+ setTimeout(function(){d.remove();},8000);}catch(e){}}
+function boot(){badge();decorate90();}
+if(document.body)boot();
+else document.addEventListener('DOMContentLoaded',boot);
+setInterval(decorate90,800);
+window.NX90={ver:VER,govVer:GOV_VER,rules:RULES,matrix:MATRIX,
+ assess:assess,decidePenalty:decidePenalty,report:report,appeal:appeal,
+ decideAppeal:decideAppeal,resolveReport:resolveReport,can:can,
+ adminTier:adminTier,
+ actions:function(){return load('nx90actions');},
+ reports:function(){return load('nx90reports');},
+ appeals:function(){return load('nx90appeals');},
+ auditLog:function(){return can('auditView')?load('nx90audit'):null;},
+ state:function(){return{ver:VER,govVer:GOV_VER,
+  actions:load('nx90actions').length,reports:load('nx90reports').length,
+  appeals:load('nx90appeals').length,audit:load('nx90audit').length,
+  muteUntil:muteUntil90(),adminTier:adminTier(),
+  scope:'plaza-only',privateChatTouched:false,
+  serverEnforcement:'pending-worker'};}};
+})();
