@@ -7048,7 +7048,7 @@ var R2='https://pub-10124ffe502d48efbfe5c6a143c7a1c3.r2.dev';
 var CN='http://118.178.227.224';
 var GH='https://github.com/panpan88565-crypto/nexora-china-app/releases/download/';
 var M1='https://gh-proxy.org/',M2='https://gh-proxy.com/';
-var WAIT_MS=3000,SWITCH_MS=6000,MAX_SWITCH=4,TICK_MS=400; /* NX81:首帧3.5s快切,5线最多切4次 */
+var WAIT_MS=3000,SWITCH_MS=9000,MAX_SWITCH=6,TICK_MS=400; /* NX101:首帧12s耐心/卡顿9s,最多切6次 */
 try{localStorage.setItem('nx75ver','4.18.75');}catch(e){}
 var logBuf=[];
 function log(ev,info){try{logBuf.push({at:Date.now(),ev:ev,info:String(info||'').slice(0,120)});
@@ -7069,14 +7069,16 @@ function candidates(id){if(!id)return[];var p=pad81(id);
    var nat=tv.canPlayType&&(tv.canPlayType('application/vnd.apple.mpegurl')||tv.canPlayType('application/x-mpegURL'));
    if(nat||(window.Hls&&Hls.isSupported&&Hls.isSupported()))
     hls92=R2+'/hls-v1/internal-'+p+'/master.m3u8';}}catch(e){}
- var all=hls92?[hls92].concat(net):net; /* NX92:HLS自适应样本20条,失败NX75有限切MP4 */
- return bl?[bl].concat(all):all;} /* NX84:本地仓blob首位秒开,海外源R2低->gh-proxy原画镜像->github原画,杭州CN不进候选 */
+ var cn101=(+id>=1&&+id<=586)?CN+'/media/media-v1/internal-'+p+'.mp4':null;
+ var all=(cn101?[cn101]:[]).concat(hls92?[hls92]:[],net); /* NX101:<=586杭州分发优先,HLS样本次之,失败有限切海外线 */
+ return bl?[bl].concat(all):all;} /* NX101:本地仓blob首位秒开,<=586杭州分发次之,其后HLS/R2低->gh-proxy原画镜像->github原画 */
 /* 纯决策函数(可单测):输入当前条状态,输出唯一动作 */
 function decide(s){
  if(!s||s.userPaused||s.ended||s.hidden||s.detailPlaying)return 'none';
  if(s.error||s.noSource)return s.switches<MAX_SWITCH?'switch':'retry';
  if(s.playing)return 'none';
  if(s.bufferedAhead>1&&s.paused&&s.readyState>=2)return 'play';
+ if(s.bufferedGrowth>0)return 'wait'; /* NX101:缓冲涨不切线 */
  if(s.stallMs<(s.switchMs||SWITCH_MS))return 'wait';
  return s.switches<MAX_SWITCH?'switch':'retry';}
 function slides(){try{return Array.prototype.slice.call(
@@ -7267,12 +7269,13 @@ function tick(){
    try{if(v.buffered.length)
     ahead=v.buffered.end(v.buffered.length-1)-v.currentTime;}catch(e){}
    var bufEnd=0;try{if(v.buffered.length)bufEnd=v.buffered.end(v.buffered.length-1);}catch(e){}
-   /* NX81涓流判定:4s窗口buffered增长>=2s才算真在下重置计时;
-      涓流(<2s/4s且ahead<2)不重置,到时切镜像,不无限转圈 */
-   if(!s.winT){s.winT=now;s.winEnd=bufEnd;}
-   else if(now-s.winT>=4000){
-    if(bufEnd-s.winEnd>=2||ahead>=3)s.stallSince=0;
-    s.winT=now;s.winEnd=bufEnd;}
+   /* NX101缓冲涨不切线:buffered末端任何增长(>0.05s)即重置卡顿
+      计时并报decide wait;去掉81涓流判定,慢网涓流也是在下,
+      切线丢弃已缓冲数据只会更慢。零增长满阈值才切下一线。 */
+   var growth101=bufEnd-(s.prevBufEnd101||0);
+   if(growth101>0.05){s.stallSince=0;s.winT=now;s.winEnd=bufEnd;}
+   else growth101=0;
+   s.prevBufEnd101=bufEnd;
    s.lastBufEnd=bufEnd;
    var playing=!v.paused&&v.readyState>=3
     &&(v.currentTime>(s.lastTime+0.05)||ahead>0.5);
@@ -7286,8 +7289,9 @@ function tick(){
    var act=decide({userPaused:false,ended:v.ended,hidden:false,
     detailPlaying:false,error:!!v.error,noSource:v.networkState===3,
     playing:false,bufferedAhead:ahead,paused:v.paused,
-    readyState:v.readyState,switchMs:v.readyState<2?3500:SWITCH_MS,
-    stallMs:now-s.stallSince,switches:s.switches}); /* NX81:首帧3.5s快切,NO_SOURCE立即切 */
+    readyState:v.readyState,switchMs:v.readyState<2?12000:SWITCH_MS,
+    bufferedGrowth:growth101,
+    stallMs:now-s.stallSince,switches:s.switches}); /* NX101:首帧12s耐心,缓冲涨不切,NO_SOURCE/error立即切 */
    if(act==='play'){playRaw(v);}
    else if(act==='switch'){
     if(applyLine(v,s,s.idx+1,'stall12s'))s.switches++;
@@ -11570,5 +11574,68 @@ window.NX100={ver:VER,title:TITLE,body:BODY,scan:scan,
    emptyReplaced:emptyReplaced,
    serverNoticeShown:!!(box&&
     String(box.textContent||'').indexOf('尚未接通')>=0),
+   badgeShown:false,privateChatTouched:false};}};
+})();
+/* NX101 4.18.101 恢复杭州分发候选+首帧耐心+缓冲涨不切线(用户要求)
+ 背景:用户「杭州以前只是做视频分发的,现在还是那个角色」
+ 「每个视频几乎全部没法播放」「查查是不是开发方向转移让逻辑
+ 出现问题」。排查实证:84推流换国际版时把杭州CN从NX75候选
+ 彻底剔除(注释明写「杭州CN不进候选」),81又把首帧切线压到
+ 3.5s、涓流判定要求4s窗口缓冲增长>=2s才重置计时——大陆网络
+ 下海外源首帧慢,3.5s就切线丢弃已缓冲数据换下一条海外线,
+ 条条如此,表现为几乎全部无法播放。杭州ECS本地磁盘有
+ media-v1 586个mp4(51已验Range206),分发角色本可承担。
+ 101原地修NX75(build101.py定点替换,非新巡检层打架):
+ ①候选:id 1..586杭州原画 http://118.178.227.224/media/
+   media-v1/internal-XXX.mp4(零填充)恢复且优先——排本地仓
+   blob之后、HLS样本/R2低/gh-proxy原画之前;id>586杭州无
+   文件,不进候选,海外候选不变。杭州明确失败(error)仍立即
+   切下一线,不傻等;MAX_SWITCH 4->6保证候选变长后仍能切到
+   末尾github原画,有限次不无限循环。
+ ②首帧耐心:readyState<2首帧未出切线阈值3.5s->12s;出帧后
+   卡顿阈值SWITCH_MS 6s->9s。切线=丢弃缓冲从零开始,慢网
+   下耐心等一条线比频繁换线更易出帧。
+ ③缓冲涨不切线:buffered末端只要增长(>0.05s)即重置卡顿
+   计时,decide见bufferedGrowth>0一律wait(error/noSource
+   除外,仍立即切);去掉81涓流「增长<2s/4s不算」判定。
+ 本模块只暴露NX101.state()/纯函数供真机取证,不装巡检、
+ 不碰src/play/账号/广场/私聊,界面不显示版本号。
+ 如实边界:杭州HTTP明文+IP,WebView若拦截明文会error立即
+ 切海外线(不黑屏);杭州免费流量约20GiB,分发耗流量需盯
+ 额度;真机播放 verdict 待用户实测,不宣称已修好。 */
+(function(){'use strict';
+if(window.__NX418101)return;window.__NX418101=1;
+var VER='4.18.101';
+var CN='http://118.178.227.224';
+var CN_MAX_ID=586,FIRST_FRAME_MS=12000,STALL_MS=9000,MAX_SWITCH=6;
+function pad(n){n=String(n);while(n.length<3)n='0'+n;return n;}
+function hangzhouUrl(id){id=+id||0;
+ if(id<1||id>CN_MAX_ID)return null;
+ return CN+'/media/media-v1/internal-'+pad(id)+'.mp4';}
+function isHangzhou(u){return String(u||'').indexOf(CN+'/media/')===0;}
+/* 纯决策镜像(与NX75 decide同逻辑,供桩测/取证) */
+function decide101(s){
+ if(!s||s.userPaused||s.ended||s.hidden||s.detailPlaying)return 'none';
+ if(s.error||s.noSource)return s.switches<MAX_SWITCH?'switch':'retry';
+ if(s.playing)return 'none';
+ if(s.bufferedAhead>1&&s.paused&&s.readyState>=2)return 'play';
+ if(s.bufferedGrowth>0)return 'wait'; /* 缓冲在涨,绝不切线 */
+ if(s.stallMs<(s.switchMs||STALL_MS))return 'wait';
+ return s.switches<MAX_SWITCH?'switch':'retry';}
+window.NX101={ver:VER,cnMaxId:CN_MAX_ID,firstFrameMs:FIRST_FRAME_MS,
+ stallMs:STALL_MS,maxSwitch:MAX_SWITCH,hangzhouUrl:hangzhouUrl,
+ isHangzhou:isHangzhou,decide:decide101,
+ state:function(){
+  var c586=[],c587=[],cur=null;
+  try{if(window.NX75&&NX75.candidates){
+   c586=NX75.candidates(586);c587=NX75.candidates(587);}}catch(e){}
+  try{if(window.NX75&&NX75.state)cur=NX75.state();}catch(e){}
+  return{ver:VER,cnMaxId:CN_MAX_ID,firstFrameMs:FIRST_FRAME_MS,
+   stallMs:STALL_MS,maxSwitch:MAX_SWITCH,
+   hangzhouFirst586:c586.length>0&&isHangzhou(c586[0])||
+    (c586.length>1&&String(c586[0]).indexOf('blob:')===0&&
+     isHangzhou(c586[1])),
+   hangzhouIn587:c587.some(isHangzhou),
+   candidates586:c586,candidates587:c587,current:cur,
    badgeShown:false,privateChatTouched:false};}};
 })();
