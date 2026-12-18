@@ -3,32 +3,32 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "6d17dce03e67cadd3509b20bb73ecb83ba86cd9b3c5c106d33fa19eb659567a8",
+      "hash": "adfb5e545b15503eee7d6cbd54a638e6c37913398b1592f8efed744e0d515484",
       "mirrors": [
         "https://gh-proxy.org/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
       ],
       "path": "maint-20261216.js",
-      "size": 657245,
+      "size": 662522,
       "url": "https://gh-proxy.org/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     },
     {
-      "hash": "535965bbce8d6bf5fcf427b97cb958a0cc5c7c108a1ce02dd74004a807e86291",
+      "hash": "f7c1e4dea4e3c82d290b9f1503f93734f2659105a59c16a98f69d61bf3db4a25",
       "mirrors": [
         "https://gh-proxy.org/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maintenance.json",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maintenance.json",
         "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maintenance.json"
       ],
       "path": "maintenance.json",
-      "size": 316,
+      "size": 317,
       "url": "https://gh-proxy.org/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maintenance.json"
     }
   ],
-  "generatedAt": "2026-12-18T17:19:51Z",
+  "generatedAt": "2026-12-18T17:22:46Z",
   "minShellVersion": 36,
-  "notes": "99 视频无声修复(volume恢复1+反复开声+手势开声)+种子用户多语言36句轮换带中文译文;98去紫胶囊+97去种子标识+96自动翻译+95+94+93+92+91治理V1.1+90+89+88+87+86保留,版本号不显示",
-  "resourceVersion": "4.18.99",
+  "notes": "100 广场服务器未接通提示换文明聊天提醒卡+发送失败文案去未接通字样;99视频有声+种子多语言+98去紫胶囊+97去种子标识+96自动翻译+95+94+93+92+91治理V1.1+90+89+88+87+86保留,版本号不显示",
+  "resourceVersion": "4.18.100",
   "shellVersion": 72,
   "targetVersion": "4.18.6",
   "updatePolicy": {

@@ -11464,3 +11464,111 @@ window.NX99={ver:VER,lines:LINES,decideSound:decideSound,
    badgeShown:false,privateChatTouched:false};
  }};
 })();
+/* NX100 4.18.100 广场文明聊天提醒(用户要求)
+ 用户截图:广场切到「中文交流」后,消息区整表显示
+ 「广场聊天服务器尚未接通,不会造假显示消息;接通后此处自动显示全服公聊。」
+ 用户要求换成文明聊天提醒。100层只做呈现替换,不改连接/发送/审核逻辑:
+ ①连接失败的整表提示(88层写入)→文明聊天提醒卡(置于消息区顶部,
+   种子/真人消息随后在其下方追加,不再被提示文案占满整屏);
+ ②空频道「暂无消息」整表提示→同一提醒卡;
+ ③发送失败文案去掉「服务器尚未接通」字样,改「发送失败:消息未送达,
+   你的输入已保留,请稍后再试。」——保留「发送失败」前缀,
+   93层据此恢复聊天记录+自己蓝气泡标红,不造假成功;
+ ④不碰私聊/群聊/审核治理/账号,界面不显示版本号。
+ 如实边界:服务器仍未接通时发送仍会失败并如实标红,只是不再把
+ 「服务器尚未接通」大字贴在广场消息区。 */
+(function(){'use strict';
+if(window.__NX418100)return;window.__NX418100=1;
+var VER='4.18.100';
+var TITLE='文明聊天提醒';
+var BODY='请友善交流、尊重他人，不辱骂、不刷屏、不发广告和违规内容。'+
+ '一起维护广场氛围，违规消息会被拦截处理。';
+var SEND_FAIL='发送失败：消息未送达，你的输入已保留，请稍后再试。';
+var replaced=0,sendReworded=0,emptyReplaced=0;
+
+/* 一、提醒卡样式:浅紫底+紫左框,覆盖93白卡/span紫字规则;无<b>避免被93误判气泡 */
+try{var st=document.createElement('style');st.id='nx100style';
+ st.textContent=
+ '#nx88msgs>.nx100notice{align-self:stretch;background:#f6f2ff!important;'+
+ 'border:1px solid #e3d8ff;border-left:4px solid #6d4bd8;border-radius:12px;'+
+ 'padding:10px 12px;margin:2px 0 10px;color:#222!important;'+
+ 'font-size:14px;line-height:1.55;text-align:left}'+
+ '#nx88msgs>.nx100notice .nx100title{display:block;font-weight:700;'+
+ 'color:#6d4bd8!important;margin-bottom:2px}'+
+ '#nx88msgs>.nx100notice .nx100txt{color:#333!important}';
+ (document.head||document.body).appendChild(st);}catch(e){}
+
+function makeCard(){
+ var d=document.createElement('div');
+ d.className='nx100notice';
+ d.setAttribute('data-nx100','civil-notice');
+ d.innerHTML='<span class="nx100title">'+TITLE+'</span>'+
+  '<span class="nx100txt">'+BODY+'</span>';
+ return d;
+}
+function hasCard(box){try{
+ var kids=box.children||[];
+ for(var i=0;i<kids.length;i++){
+  if(kids[i]&&String(kids[i].className||'').indexOf('nx100notice')>=0)
+   return true;}
+}catch(e){}return false;}
+
+/* 二、扫描替换:纯提示整表→卡;提示与消息混排→删提示文本节点+卡置顶;
+ 发送失败→换文案(保留前缀);正常消息/治理记录一律不动 */
+function scan(){try{
+ if(!document.getElementById('nx88plaza'))return false;
+ var box=document.getElementById('nx88msgs');if(!box)return false;
+ var txt=String(box.textContent||'').trim();
+ if(!txt)return false;
+ if(txt.indexOf('发送失败')===0&&txt.indexOf('尚未接通')>=0){
+  box.textContent=SEND_FAIL;sendReworded++;return true;}
+ var isNotice=txt.indexOf('尚未接通')>=0;
+ var isEmpty=!isNotice&&txt.indexOf('暂无消息')===0&&
+  !(box.children&&box.children.length);
+ if(!isNotice&&!isEmpty)return false;
+ /* 删掉含提示文案的裸文本节点/包裹元素(消息与治理元素原样保留) */
+ var nodes=box.childNodes||[],removed=false;
+ for(var i=nodes.length-1;i>=0;i--){var n=nodes[i];
+  if(!n||String(n.textContent||'').indexOf('尚未接通')<0)continue;
+  var cls=String(n.className||'');
+  if(n.nodeType!==3&&(/nx92seed-msg|nx93msg|nx93own|nx100notice/.test(cls)||
+   (n.querySelector&&(n.querySelector('button')||n.querySelector('b')))))
+   continue;
+  if(n.remove)n.remove();
+  else if(box.removeChild)box.removeChild(n);
+  removed=true;}
+ if(isEmpty&&!removed)box.innerHTML='';
+ var added=false;
+ if(!hasCard(box)){
+  var card=makeCard();
+  if(box.firstChild&&box.insertBefore)box.insertBefore(card,box.firstChild);
+  else box.appendChild(card);
+  added=true;}
+ if(isNotice&&(removed||added))replaced++;
+ else if(isEmpty)emptyReplaced++;
+ return removed||added;
+}catch(e){return false;}}
+
+/* 三、即时生效:观察广场面板变动(连接失败写入即替换,少闪烁)+200ms巡检兜底;
+ 面板关闭重开后重新绑定;自身替换触发的变动因无关键词而自然停 */
+var observed=null,observer=null;
+function bind(){try{
+ var p=document.getElementById('nx88plaza');
+ if(!p||observed===p)return;
+ if(typeof MutationObserver==='undefined')return;
+ if(observer&&observer.disconnect)observer.disconnect();
+ observer=new MutationObserver(function(){scan();});
+ observer.observe(p,{childList:true,subtree:true,characterData:true});
+ observed=p;
+}catch(e){}}
+function tick(){bind();scan();}
+tick();setInterval(tick,200);
+window.NX100={ver:VER,title:TITLE,body:BODY,scan:scan,
+ state:function(){var box=document.getElementById('nx88msgs');
+  return{ver:VER,noticeShown:!!(box&&hasCard(box)),
+   replaced:replaced,sendReworded:sendReworded,
+   emptyReplaced:emptyReplaced,
+   serverNoticeShown:!!(box&&
+    String(box.textContent||'').indexOf('尚未接通')>=0),
+   badgeShown:false,privateChatTouched:false};}};
+})();
