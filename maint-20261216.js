@@ -7064,7 +7064,13 @@ function candidates(id){if(!id)return[];var p=pad81(id);
   M2+GH+'media-v1/internal-'+p+'.mp4',
   R2+'/media-low-v1/internal-'+p+'-low.mp4?r=81',
   GH+'media-v1/internal-'+p+'.mp4'];
- return bl?[bl].concat(net):net;} /* NX84:本地仓blob首位秒开,海外源R2低->gh-proxy原画镜像->github原画,杭州CN不进候选 */
+ var hls92=null;try{var S92=[7,42,99,150,200,250,300,350,400,450,500,550,600,662,685,700,720,750,776,777];
+  if(S92.indexOf(+id)>=0){var tv=document.createElement('video');
+   var nat=tv.canPlayType&&(tv.canPlayType('application/vnd.apple.mpegurl')||tv.canPlayType('application/x-mpegURL'));
+   if(nat||(window.Hls&&Hls.isSupported&&Hls.isSupported()))
+    hls92=R2+'/hls-v1/internal-'+p+'/master.m3u8';}}catch(e){}
+ var all=hls92?[hls92].concat(net):net; /* NX92:HLS自适应样本20条,失败NX75有限切MP4 */
+ return bl?[bl].concat(all):all;} /* NX84:本地仓blob首位秒开,海外源R2低->gh-proxy原画镜像->github原画,杭州CN不进候选 */
 /* 纯决策函数(可单测):输入当前条状态,输出唯一动作 */
 function decide(s){
  if(!s||s.userPaused||s.ended||s.hidden||s.detailPlaying)return 'none';
@@ -7142,7 +7148,7 @@ if(proto&&rawSrcSet&&!proto.__nx75src){try{
     var s=st(this),newId=idOf(val);
     var curId=(s&&s.id)||idOf(this.getAttribute&&this.getAttribute('src'));
     /* 同条换源/blob升级/低码率换源/镜像轮换:一律忽略 */
-    if(curId&&(newId===curId||String(val||'').indexOf('blob:')===0)){
+    if(curId&&(newId===curId||String(val||'').indexOf('blob:')===0)&&!this.__nx92hls){ /* NX92放行hls.js blob */
      log('ignore-src',curId);return;}
     if(!newId){rawSrcSet.call(this,val);return;}
     var cur=currentSlide(),sl=slideOf(this),ss=slides();
@@ -7254,7 +7260,7 @@ function tick(){
    else if(!v.getAttribute('src')&&s.pending)adopt(v,s.pending,'pending-current');
    else if(s.id&&!v.getAttribute('src'))applyLine(v,s,s.idx,'src-missing');
    else if(s.id&&!s.framed&&!s.switches&&!s.idx&&(v.currentTime||0)<0.5
-    &&candidates(s.id).indexOf(v.getAttribute('src'))<0)
+    &&!v.__nx92hls&&candidates(s.id).indexOf(v.getAttribute('src'))<0) /* NX92不拉回MSE */
     adopt(v,v.getAttribute('src'),'boot-low-first'); /* NX81:切过线后绝不拉回第1线 */
    try{v.preload='auto';}catch(e){}
    var now=Date.now(),ahead=0;
@@ -10309,4 +10315,200 @@ window.NX91={ver:VER,govVer:GOV_VER,blockUser:blockUser,
   riskStatus:r.status,riskScore:r.score,muted:r.muted,
   scope:'plaza-only',privateChatTouched:false,
   serverEnforcement:'pending-worker'};}};
+})();
+
+/* NX92 4.18.92 零成本全球视频:HLS自适应(样本20条先行)
+ 方案A零成本:R2存HLS分片(hls-v1/,360/540/720三档宽,4s分片),
+ 出口免费,不买Stream/CDN/服务器。样本20条internal id见SAMPLE,
+ NX75候选线原地改:样本条且(原生HLS或hls.js就绪)时master.m3u8
+ 排本地仓blob之后、R2低码率MP4之前;自适应由播放器按带宽选档。
+ 原生不支持时懒加载hls.js(CDN免费)MSE接管当前样本条;HLS失败
+ NX75有限切线回MP4(不无限重载),本模块销毁hls实例防双喂。
+ 非样本条完全走原候选,不动账号/广场/治理/推荐。 */
+(function(){'use strict';
+if(window.__NX41892)return;window.__NX41892=1;
+var VER='4.18.92';
+var R2='https://pub-10124ffe502d48efbfe5c6a143c7a1c3.r2.dev';
+var SAMPLE=[7,42,99,150,200,250,300,350,400,450,500,550,600,662,685,700,720,750,776,777];
+var HLSJS='https://cdn.jsdelivr.net/npm/hls.js@1.5.13/dist/hls.min.js';
+function pad(n){n=String(n);while(n.length<3)n='0'+n;return n;}
+function isSample(id){return SAMPLE.indexOf(+id)>=0;}
+function masterUrl(id){return R2+'/hls-v1/internal-'+pad(id)+'/master.m3u8';}
+var nativeHls=null;
+function canNative(){if(nativeHls!==null)return nativeHls;
+ try{var v=document.createElement('video');
+  nativeHls=!!(v.canPlayType&&(v.canPlayType('application/vnd.apple.mpegurl')
+   ||v.canPlayType('application/x-mpegURL')));}catch(e){nativeHls=false;}
+ return nativeHls;}
+var hlsLoading=false,hlsReady=false,attachLog=[];
+function log92(ev,info){attachLog.push({at:Date.now(),ev:ev,info:String(info||'').slice(0,100)});
+ if(attachLog.length>30)attachLog.shift();
+ try{localStorage.setItem('nx92log',JSON.stringify(attachLog));}catch(e){}}
+function loadHlsJs(){if(hlsReady||hlsLoading||canNative())return;
+ hlsLoading=true;
+ try{var s=document.createElement('script');s.src=HLSJS;s.async=true;
+  s.onload=function(){hlsReady=!!(window.Hls&&Hls.isSupported&&Hls.isSupported());
+   hlsLoading=false;log92('hlsjs',hlsReady?'ready':'unsupported');};
+  s.onerror=function(){hlsLoading=false;log92('hlsjs','load-fail-mp4-fallback');};
+  (document.head||document.documentElement).appendChild(s);
+ }catch(e){hlsLoading=false;}}
+/* 当前条判定与NX75同口径 */
+function currentVideo(){try{
+ var ss=document.querySelectorAll('#videoFeed .videoslide'),best=null,bd=1e9;
+ for(var i=0;i<ss.length;i++){var r=ss[i].getBoundingClientRect();
+  var d=Math.abs(r.top+r.height/2-(window.innerHeight||0)/2);
+  if(d<bd){bd=d;best=ss[i];}}
+ return best?best.querySelector('video'):null;}catch(e){return null;}}
+function idOf(u){var m=String(u||'').match(/internal-(\d{1,4})/);
+ return m?+m[1]:0;}
+function destroyHls(v,why){try{if(v&&v.__nx92hlsInst){
+ v.__nx92hlsInst.destroy();v.__nx92hlsInst=null;v.__nx92hls=0;
+ log92('destroy',why||'');}}catch(e){}}
+function attach(v,id){if(!v||v.__nx92hlsInst||canNative()||!hlsReady)return false;
+ try{var h=new Hls({capLevelToPlayerSize:true,startLevel:-1,
+   maxBufferLength:12,maxMaxBufferLength:24,
+   fragLoadingMaxRetry:2,manifestLoadingMaxRetry:2,levelLoadingMaxRetry:2});
+  v.__nx92hls=1;v.__nx92hlsInst=h; /* NX75守卫原地改:放行本条blob */
+  h.on(Hls.Events.ERROR,function(ev,data){try{
+   if(data&&data.fatal){log92('hls-fatal',id+' '+(data.type||''));
+    destroyHls(v,'fatal');
+    /* 交回NX75:设MP4候选触发其有限切线(同id守卫会吞,故清标记后
+       派发error让NX75 error切线接管,不无限重载) */
+    try{v.dispatchEvent(new Event('error'));}catch(e){}} }catch(e){}});
+  h.loadSource(masterUrl(id));h.attachMedia(v);
+  log92('attach',id);return true;
+ }catch(e){destroyHls(v,'attach-fail');return false;}}
+function tick(){try{
+ var v=currentVideo();if(!v||v.srcObject)return;
+ var src=v.getAttribute('src')||'';
+ var id=idOf(src);
+ /* NX75已切走MP4/换条:销毁残留hls实例防双喂 */
+ if(v.__nx92hlsInst&&src.indexOf('blob:')!==0&&src.indexOf('.m3u8')<0)
+  destroyHls(v,'src-changed');
+ if(!id||!isSample(id))return;
+ if(canNative())return; /* 原生HLS:master已在候选首位,播放器自适应 */
+ loadHlsJs();
+ if(hlsReady&&src.indexOf('.m3u8')>=0&&(v.currentTime||0)<0.5)
+  attach(v,id);
+}catch(e){}}
+/* 版本标记92 */
+function badge(){try{['nx91badge','nx90badge','nx89badge']
+ .forEach(function(id){var o=document.getElementById(id);if(o)o.remove();});
+ if(!document.body||document.getElementById('nx92badge'))return;
+ var d=document.createElement('div');d.id='nx92badge';d.textContent=VER;
+ d.style.cssText='position:fixed;left:8px;bottom:calc(env(safe-area-inset-bottom,0px) + 64px);z-index:2147483646;color:#fff;background:rgba(0,0,0,.55);padding:2px 7px;border-radius:8px;font-size:11px;pointer-events:none';
+ document.body.appendChild(d);
+ setTimeout(function(){d.remove();},8000);}catch(e){}}
+function boot(){badge();loadHlsJs();tick();}
+if(document.body)boot();
+else document.addEventListener('DOMContentLoaded',boot);
+setInterval(function(){badge();tick();},800);
+window.NX92={ver:VER,sample:SAMPLE.slice(),isSample:isSample,
+ masterUrl:masterUrl,canNative:canNative,
+ state:function(){return{ver:VER,sampleCount:SAMPLE.length,
+  nativeHls:canNative(),hlsJsReady:hlsReady,
+  mode:canNative()?'native-hls':(hlsReady?'hls.js-mse':'mp4-fallback'),
+  cost:'zero-r2-hls',log:attachLog.slice()};}};
+log92('boot',VER);
+})();
+/* NX92P 4.18.92 广场强制可见
+ 根因:88广场在顶栏商城后,顶栏横向滚动+壳把「推荐」居中,广场被滚出左侧,真机看不到。
+ 修复:顶栏入口强制样式 + 底栏上方固定「广场」胶囊常驻 + Observer/500ms校位。 */
+(function(){'use strict';
+if(window.__NX41892P)return;window.__NX41892P=1;
+var VER='4.18.92';
+function openPlaza(){try{if(window.NX88&&window.NX88.plaza){window.NX88.plaza();return true;}}catch(e){}return false;}
+function ensureTop(){try{
+ var mall=document.querySelector('#nxTopbar [data-nx="mall"]');
+ if(!mall||!mall.parentNode)return false;
+ var btn=document.getElementById('nx88plazaBtn');
+ if(!btn){btn=document.createElement('button');btn.id='nx88plazaBtn';btn.type='button';
+  btn.textContent='广场';btn.setAttribute('data-nx88','plaza');
+  btn.setAttribute('aria-label','广场 全球公共聊天室');}
+ if(mall.nextSibling!==btn)mall.parentNode.insertBefore(btn,mall.nextSibling||null);
+ btn.style.setProperty('display','inline-flex','important');
+ btn.style.setProperty('visibility','visible','important');
+ btn.style.setProperty('opacity','1','important');
+ btn.style.setProperty('color','#fff','important');
+ btn.style.setProperty('white-space','nowrap','important');
+ btn.style.setProperty('flex','0 0 auto','important');
+ return true;}catch(e){return false;}}
+function ensurePill(){try{
+ if(!document.body)return false;
+ var pill=document.getElementById('nx92plazaPill');
+ if(!pill){pill=document.createElement('button');pill.id='nx92plazaPill';pill.type='button';
+  pill.textContent='广场';pill.setAttribute('aria-label','广场 全球公共聊天室');
+  pill.addEventListener('click',function(e){e.preventDefault();e.stopPropagation();openPlaza();});}
+ if(pill.parentNode!==document.body)document.body.appendChild(pill);
+ var open=!!document.getElementById('nx88plaza');
+ pill.style.cssText='position:fixed;right:12px;bottom:calc(env(safe-area-inset-bottom,0px) + 76px);z-index:2147483644;'+
+  'background:#6d4bd8;color:#fff;border:1px solid rgba(255,255,255,.65);border-radius:999px;'+
+  'padding:9px 18px;font-size:15px;font-weight:700;box-shadow:0 4px 16px rgba(0,0,0,.45);'+
+  'display:'+(open?'none':'block')+'!important;visibility:visible!important;opacity:1!important';
+ return true;}catch(e){return false;}}
+function place(){var a=ensureTop(),b=ensurePill();return a||b;}
+function badge(){try{['nx91badge','nx90badge','nx89badge','nx88badge'].forEach(function(id){
+  var o=document.getElementById(id);if(o)o.remove();});
+ if(!document.body||document.getElementById('nx92badge'))return;
+ var d=document.createElement('div');d.id='nx92badge';d.textContent=VER;
+ d.style.cssText='position:fixed;left:8px;bottom:calc(env(safe-area-inset-bottom,0px) + 76px);z-index:2147483646;color:#fff;background:rgba(109,75,216,.92);padding:3px 9px;border-radius:8px;font-size:12px;font-weight:700;pointer-events:none';
+ document.body.appendChild(d);setTimeout(function(){d.remove();},15000);}catch(e){}}
+function boot(){place();badge();
+ try{new MutationObserver(function(){place();})
+  .observe(document.documentElement,{childList:true,subtree:true});}catch(e){}}
+if(document.body)boot();else document.addEventListener('DOMContentLoaded',boot);
+setInterval(place,500);
+window.NX92P={ver:VER,place:place,open:openPlaza,state:function(){
+ function vis(el){if(!el)return false;var r=el.getBoundingClientRect();
+  return r.width>0&&r.height>0&&r.right>0&&r.left<window.innerWidth;}
+ var t=document.getElementById('nx88plazaBtn'),p=document.getElementById('nx92plazaPill');
+ return{ver:VER,topBtn:!!t,topVisible:vis(t),pill:!!p,pillVisible:vis(p)};}};
+})();
+/* NX92S 4.18.92 广场种子用户:500海外种子账号随机用户名+随机发言
+ 每条明确标识「种子账号」,不冒充真实用户,不计真实互动;客户端演示层,
+ 服务器接通后由服务端种子池下发并保留标识。 */
+(function(){'use strict';
+if(window.__NX41892S)return;window.__NX41892S=1;
+var FIRST=['Emma','Liam','Olivia','Noah','Ava','Lucas','Mia','Ethan','Sofia','Mason','Isabella','Logan','Charlotte','James','Amelia','Benjamin','Harper','Henry','Evelyn','Jack','Yuki','Haruto','Sakura','Ren','Hana','Minjun','Seoyeon','Jiho','Anya','Ivan','Natasha','Dmitri','Olga','Pierre','Camille','Louis','Chloe','Hans','Greta','Felix','Lena','Mateo','Lucia','Diego','Valentina','Gabriel','Beatriz','Rafael','Mariana','Arjun','Priya','Rohan','Ananya','Ahmed','Fatima','Omar','Layla','Kwame','Ama','Kofi','Zuri','Lars','Ingrid','Sven','Astrid','Marco','Giulia','Luca','Francesca','Tomas','Elena','Pablo','Carmen'];
+var LAST=['Smith','Johnson','Brown','Garcia','Miller','Davis','Wilson','Moore','Taylor','Anderson','Tanaka','Sato','Suzuki','Kim','Lee','Park','Ivanov','Petrova','Dubois','Moreau','Muller','Schmidt','Rossi','Russo','Silva','Santos','Costa','Sharma','Patel','Khan','Hassan','Mensah','Boateng','Larsen','Berg','Novak','Kovac','Horvat','Nagy','Popov','Sokolov'];
+var PLACE=['美国','英国','加拿大','澳大利亚','日本','韩国','法国','德国','西班牙','意大利','葡萄牙','巴西','墨西哥','印度','新加坡','马来西亚','泰国','越南','印尼','菲律宾','阿联酋','南非','尼日利亚','瑞典','荷兰','波兰','土耳其','埃及','阿根廷','智利'];
+var LINES=['Hello everyone! 👋','大家好,来自海外的问候!','こんにちは!','안녕하세요!','Bonjour à tous!','¡Hola a todos!','Olá pessoal!','Hallo zusammen!','Ciao a tutti!','今天的精选视频很好看','Anyone watching the featured videos?','广场终于开了,来打个招呼','Love the sunset videos here 🌅','音乐板块有什么推荐吗?','Greetings from overseas!','刚刷到一条很棒的旅行视频','这个聊天室氛围不错','What is everyone watching today?','海外的朋友们都在吗?','分享一下今天的好心情 ☀️','The danmaku feature is fun!','希望这里越来越热闹','晚安,地球另一边','Good morning from my side of the world!','有人喜欢看猫咪视频吗? 🐱','旅行视频看得想出发了','Nice to meet you all!','一起聊聊今天的热点吧','这首背景音乐叫什么?','Hello NEXORA plaza!'];
+function rng(seed){return function(){seed=(seed*1103515245+12345)%2147483648;return seed/2147483648;};}
+var rand=rng(20261219),USERS=[];
+for(var i=0;i<500;i++){var f=FIRST[Math.floor(rand()*FIRST.length)],
+ l=LAST[Math.floor(rand()*LAST.length)];
+ USERS.push({id:'seed-'+(i+1),name:f+' '+l,
+  handle:'@'+(f+l).toLowerCase().replace(/[^a-z]/g,'')+Math.floor(rand()*900+100),
+  place:PLACE[Math.floor(rand()*PLACE.length)],seed:true});}
+function esc(s){return String(s).replace(/[&<>"']/g,function(c){
+ return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
+var spoken=0;
+function speak(){try{
+ var box=document.getElementById('nx88msgs');if(!box)return false;
+ if(box.textContent.indexOf('尚未接通')>=0||box.textContent.indexOf('正在连接')>=0||
+    box.textContent.indexOf('暂无消息')>=0)box.innerHTML='';
+ var u=USERS[Math.floor(Math.random()*USERS.length)];
+ var line=LINES[Math.floor(Math.random()*LINES.length)];
+ var d=document.createElement('div');d.className='nx92seed-msg';
+ d.style.cssText='margin:8px 0;color:#fff';
+ d.innerHTML='<b>'+esc(u.name)+'</b> <span style="color:#9d8cff;font-size:12px">'+esc(u.handle)+
+  ' · '+esc(u.place)+'</span> '+
+  '<span style="background:#3b2a6e;color:#cbbfff;border-radius:6px;padding:1px 6px;font-size:11px">种子账号</span><br>'+
+  esc(line);
+ box.appendChild(d);
+ while(box.children.length>60)box.removeChild(box.firstChild);
+ box.scrollTop=box.scrollHeight;spoken++;return true;}catch(e){return false;}}
+var seededPanel=null;
+function tick(){try{
+ var panel=document.getElementById('nx88plaza');
+ if(panel&&seededPanel!==panel){seededPanel=panel;
+  setTimeout(function(){for(var k=0;k<5;k++)speak();},600);}
+}catch(e){}}
+setInterval(tick,1000);
+(function loop(){setTimeout(function(){
+ if(document.getElementById('nx88plaza'))speak();loop();},
+ 8000+Math.random()*12000);})();
+window.NX92SEED={users:USERS,count:USERS.length,speak:speak,
+ state:function(){return{seedUsers:USERS.length,spoken:spoken,labelled:true,
+  sample:USERS.slice(0,3)};}};
 })();
