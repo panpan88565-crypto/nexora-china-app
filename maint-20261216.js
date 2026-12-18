@@ -11227,3 +11227,58 @@ clean();setInterval(clean,400);
 try{new MutationObserver(clean).observe(document.documentElement,{childList:true,subtree:true});}catch(e){}
 window.NX97={state:function(){return{ver:VER,labelHidden:true,removed:removed};}};
 })();
+/* NX98 4.18.98 去掉右下紫色广场胶囊,顶栏广场保留(用户要求)
+ 92的胶囊#nx92plazaPill由500ms定时器+Observer反复重建,并写内联
+ display:block!important,普通CSS压不住;直接remove会与92的Observer
+ 互相触发成死循环。故98保留元素本身,用MutationObserver监听其style:
+ 92一改回block,微任务里(绘制前)立即改回none,不闪烁、不循环
+ (92只监听childList,改style不触发它;98改完已是none则不再改)。
+ 只隐藏右下胶囊:顶栏广场#nx88plazaBtn/经验区#nx88plazaExpBtn、
+ 广场面板/种子/翻译/审核/私聊/账号一律不动;版本号不显示。 */
+(function(){'use strict';
+if(window.__NX41898)return;window.__NX41898=1;
+var VER='4.18.98';var hidden=0,attached=null,pillObs=null;
+var st=document.createElement('style');st.id='nx98style';
+st.textContent='#nx92plazaPill{display:none!important;visibility:hidden!important;'+
+ 'opacity:0!important;pointer-events:none!important}';
+(document.head||document.documentElement).appendChild(st);
+function hide(pill){
+ if(!pill||!pill.style)return false;
+ var cur='';
+ try{cur=pill.style.getPropertyValue?pill.style.getPropertyValue('display'):pill.style.display;}catch(e){}
+ if(cur==='none')return false;
+ try{pill.style.setProperty('display','none','important');}
+ catch(e){pill.style.display='none';}
+ try{pill.setAttribute('aria-hidden','true');pill.setAttribute('data-nx98hidden','1');}catch(e){}
+ hidden++;return true;
+}
+function attach(){
+ var pill=document.getElementById('nx92plazaPill');
+ if(!pill)return false;
+ hide(pill);
+ if(attached!==pill){
+  attached=pill;
+  try{
+   if(pillObs)pillObs.disconnect();
+   pillObs=new MutationObserver(function(){hide(pill);});
+   pillObs.observe(pill,{attributes:true,attributeFilter:['style']});
+  }catch(e){}
+ }
+ return true;
+}
+attach();
+try{new MutationObserver(function(){attach();})
+ .observe(document.documentElement,{childList:true,subtree:false});}catch(e){}
+try{if(document.body)new MutationObserver(function(){attach();})
+ .observe(document.body,{childList:true,subtree:false});}catch(e){}
+setInterval(attach,400);
+window.NX98={state:function(){
+ var pill=document.getElementById('nx92plazaPill');
+ var top=document.getElementById('nx88plazaBtn');
+ var disp='';
+ try{disp=pill&&pill.style.getPropertyValue?pill.style.getPropertyValue('display'):'';}catch(e){}
+ return{ver:VER,pillHidden:!pill||disp==='none',pillDisplay:disp||null,
+  hiddenCount:hidden,topPlazaKept:!!top,scope:'bottom-right-pill-only',
+  privateChatTouched:false};
+}};
+})();
