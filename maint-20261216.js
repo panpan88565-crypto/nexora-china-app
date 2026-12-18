@@ -10704,3 +10704,132 @@ window.NX93={ver:VER,decorate:decorate,classify:classify,
    pendingOwn:!!pending,scope:'plaza-only',
    privateChatTouched:false};}};
 })();
+/* NX94 4.18.94 广场UI照用户截图(bobby聊天样式):浅灰底/对方灰气泡靠左+
+ 头像完整/自己蓝气泡靠右/正文字色黑/底部胶囊输入;去掉全部版本号显示;
+ 500种子用户改纯外语用户名(欧盟/东亚/西亚/南亚/北亚各100,原生文字),
+ 每条仍明确标识「种子账号」不冒充真实用户。
+ 只改广场(#nx88plaza)呈现与种子显示名,不碰88面板/89-91审核/私聊。 */
+(function(){'use strict';
+if(window.__NX41894)return;window.__NX41894=1;
+var VER='4.18.94';
+function esc(s){return String(s==null?'':s).replace(/[&<>\"']/g,function(c){
+ return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
+
+/* 一、样式:覆盖93与种子行内联样式(白字压浅灰气泡/内联margin吞头像) */
+var CSS=
+'#nx88plaza{background:#f5f5f5!important;color:#111!important}'+
+'#nx88msgs{background:#f5f5f5!important;color:#111!important;'+
+ 'padding:14px 12px!important;overflow-x:visible!important}'+
+'#nx88msgs>.nx93msg{background:#ebebeb!important;color:#111!important;'+
+ 'margin:5px 0 5px 48px!important;border-radius:20px!important;'+
+ 'padding:9px 14px!important;max-width:76%!important;overflow:visible!important}'+
+'#nx88msgs>.nx93msg::before{left:-46px!important;top:0!important;'+
+ 'width:34px!important;height:34px!important;z-index:1}'+
+'#nx88msgs>.nx93msg>b{color:#666!important}'+
+'#nx88msgs>.nx93msg .nx94body{color:#111!important;font-size:15px}'+
+'#nx88msgs>.nx93msg .nx94meta{color:#8a6fd6!important;font-size:12px}'+
+'#nx88msgs>.nx93msg .nx94label{background:#e7defc!important;'+
+ 'color:#5b3fc4!important;border-radius:6px;padding:1px 6px;font-size:11px}'+
+'#nx88msgs>.nx93own{background:#a9d6f7!important;color:#111!important;'+
+ 'border-radius:20px!important}'+
+'#nx88msgs>.nx93card{color:#111!important}'+
+/* 治理按钮区收紧,不占大面积 */
+'#nx89bar{padding:4px 8px!important;overflow-x:auto;white-space:nowrap}'+
+'#nx89bar button{padding:3px 10px!important;font-size:12px!important;'+
+ 'margin:2px!important}'+
+/* 版本号一律不显示(用户明确要求) */
+'[id^="nx"][id$="badge"]{display:none!important}';
+function ensureStyle(){try{
+ if(document.getElementById('nx94style'))return;
+ var st=document.createElement('style');st.id='nx94style';st.textContent=CSS;
+ (document.head||document.body).appendChild(st);}catch(e){}}
+function killBadges(){try{
+ for(var n=77;n<=94;n++){var o=document.getElementById('nx'+n+'badge');
+  if(o&&o.remove)o.remove();}
+ if(document.querySelectorAll){
+  var all=document.querySelectorAll('[id^="nx"][id$="badge"]');
+  for(var i=0;i<all.length;i++)if(all[i].remove)all[i].remove();}
+}catch(e){}}
+
+/* 二、500种子:纯外语用户名,五大区各100,原生文字 */
+var GROUPS=[
+ /* 欧盟 */
+ {r:'欧盟',p:'德国',s:'berlin',f:['Jürgen','Greta','Felix','Lena','Hans','Anja','Stefan','Marta'],l:['Müller','Schmidt','Fischer','Weber','Wagner','Becker','Hoffmann','Schulz']},
+ {r:'欧盟',p:'法国',s:'paris',f:['François','Camille','Louis','Chloé','Pierre','Élise','Hugo','Manon'],l:['Dubois','Moreau','Laurent','Lefèvre','Rousseau','Fontaine','Chevalier','Garnier']},
+ {r:'欧盟',p:'西班牙',s:'madrid',f:['José','Lucía','Mateo','Carmen','Diego','Sofía','Alejandro','Valentina'],l:['García','Fernández','González','Rodríguez','López','Martínez','Sánchez','Pérez']},
+ {r:'欧盟',p:'意大利',s:'roma',f:['Marco','Giulia','Luca','Francesca','Alessandro','Chiara','Matteo','Sofia'],l:['Rossi','Russo','Ferrari','Greco','Marino','Moretti','Conti','Fabbri']},
+ {r:'欧盟',p:'波兰',s:'warszawa',f:['Łukasz','Zofia','Kacper','Elżbieta','Michał','Agnieszka','Piotr','Magdalena'],l:['Kowalski','Nowak','Wiśniewski','Wójcik','Kowalczyk','Lewandowski','Zielińska','Szymański']},
+ {r:'欧盟',p:'荷兰',s:'amsterdam',f:['Sanne','Daan','Lotte','Bram','Fenna','Thijs','Iris','Jesse'],l:['de Jong','de Vries','van den Berg','Bakker','Janssen','Visser','Smit','Meijer']},
+ {r:'欧盟',p:'瑞典',s:'stockholm',f:['Björn','Astrid','Lars','Ingrid','Sven','Elin','Anders','Maja'],l:['Andersson','Johansson','Karlsson','Nilsson','Eriksson','Larsson','Olsson','Persson']},
+ {r:'欧盟',p:'希腊',s:'athina',f:['Ανδρέας','Ελένη','Γιώργος','Μαρία','Νίκος','Σοφία','Δημήτρης','Κατερίνα'],l:['Παπαδόπουλος','Γεωργίου','Δημητρίου','Ιωάννου','Κωνσταντίνου','Μακρής','Βασιλείου','Οικονόμου']},
+ /* 东亚 */
+ {r:'东亚',p:'日本',s:'tokyo',f:['ゆき','はると','さくら','れん','はな','そうた','あおい','かいと'],l:['田中','佐藤','鈴木','高橋','渡辺','山本','中村','小林']},
+ {r:'东亚',p:'韩国',s:'seoul',f:['민준','서연','지호','하은','도윤','수아','예준','지아'],l:['김','이','박','최','정','강','조','윤']},
+ {r:'东亚',p:'蒙古',s:'ulaanbaatar',f:['Батбаяр','Сараа','Тэмүүлэн','Номин','Эрдэнэ','Оюун','Ганболд','Ариун'],l:['Болд','Дорж','Цэрэн','Лхагва','Баатар','Сүх','Мөнх','Алтан']},
+ /* 西亚 */
+ {r:'西亚',p:'沙特阿拉伯',s:'riyadh',f:['أحمد','فاطمة','محمد','نورة','خالد','سارة','عمر','ليلى'],l:['الحربي','القحطاني','الغامدي','الزهراني','الشمري','الدوسري','المطيري','العتيبي']},
+ {r:'西亚',p:'伊朗',s:'tehran',f:['علی','زهرا','رضا','مریم','حسین','فاطمه','محمد','سارا'],l:['محمدی','حسینی','احمدی','کریمی','موسوی','جعفری','صادقی','رحیمی']},
+ {r:'西亚',p:'土耳其',s:'istanbul',f:['Emre','Zeynep','Mert','Elif','Kerem','Selin','Burak','Deniz'],l:['Yılmaz','Kaya','Demir','Şahin','Çelik','Arslan','Doğan','Kılıç']},
+ {r:'西亚',p:'以色列',s:'telaviv',f:['נועה','אורי','תמר','יונתן','מיה','איתן','שירה','דוד'],l:['כהן','לוי','פרץ','ביטון','אברהם','פרידמן','שפירא','אזולאי']},
+ /* 南亚 */
+ {r:'南亚',p:'印度',s:'delhi',f:['अर्जुन','प्रिया','रोहन','अनन्या','विक्रम','कविता','आदित्य','मीरा'],l:['शर्मा','पटेल','सिंह','कुमार','गुप्ता','मेहता','जोशी','राव']},
+ {r:'南亚',p:'巴基斯坦',s:'karachi',f:['احمد','فاطمہ','علی','عائشہ','حسن','مریم','بلال','زینب'],l:['خان','احمد','علی','حسین','محمد','شاہ','ملک','قریشی']},
+ {r:'南亚',p:'孟加拉国',s:'dhaka',f:['আরিফ','ফারিয়া','তানভীর','নুসরাত','রাকিব','শারমিন','ইমরান','তাসনিম'],l:['হোসেন','ইসলাম','রহমান','আহমেদ','চৌধুরী','খান','সরকার','মিয়া']},
+ {r:'南亚',p:'斯里兰卡',s:'colombo',f:['නිමල්','සඳුනි','කසුන්','තරිඳු','අමා','රුවන්','චතුර','දිල්රුක්ෂි'],l:['පෙරේරා','සිල්වා','ප්‍රනාන්දු','වික්‍රමසිංහ','බණ්ඩාර','කුමාර','ද සිල්වා','ගුණවර්ධන']},
+ /* 北亚 */
+ {r:'北亚',p:'俄罗斯',s:'moskva',f:['Иван','Анна','Дмитрий','Мария','Сергей','Елена','Алексей','Ольга'],l:['Иванов','Смирнов','Кузнецов','Попов','Васильев','Петров','Соколов','Михайлов']},
+ {r:'北亚',p:'俄罗斯',s:'novosibirsk',f:['Никита','Дарья','Артём','Полина','Максим','Виктория','Егор','Ксения'],l:['Новиков','Фёдоров','Морозов','Волков','Алексеев','Лебедев','Семёнов','Егоров']},
+ {r:'北亚',p:'哈萨克斯坦',s:'almaty',f:['Айгерим','Нұрлан','Аружан','Тимур','Динара','Ерлан','Мәдина','Санжар'],l:['Нұрланов','Әбдірахманов','Сейітов','Оспанов','Қалиев','Жұмабаев','Төлегенов','Байменов']}
+];
+function rng(seed){return function(){seed=(seed*1103515245+12345)%2147483648;
+ return seed/2147483648;};}
+var rand=rng(20261219),USERS=[],REGIONS=['欧盟','东亚','西亚','南亚','北亚'];
+REGIONS.forEach(function(region){
+ var gs=GROUPS.filter(function(g){return g.r===region;});
+ for(var i=0;i<100;i++){var g=gs[i%gs.length];
+  var f=g.f[Math.floor(rand()*g.f.length)],
+      l=g.l[Math.floor(rand()*g.l.length)];
+  var idx=USERS.length+1;
+  USERS.push({id:'seed-'+idx,name:f+' '+l,
+   handle:'@'+g.s+'_'+(100+idx),place:g.p,region:region,seed:true});}
+});
+/* 替换92种子池展示数据(发言行由下方重写为外语用户名) */
+try{if(window.NX92SEED)window.NX92SEED.users=USERS;}catch(e){}
+
+/* 三、种子行重写:外语名+黑正文+标识,头像字同步 */
+var cursor=Math.floor(Math.random()*USERS.length),rewritten=0;
+function rewriteRow(d){try{
+ if(!d||d.getAttribute('data-nx94seed'))return false;
+ var b=d.querySelector?d.querySelector('b'):null;if(!b)return false;
+ var html=d.innerHTML||'';
+ var parts=html.split(/<br\s*\/?>/i);
+ var line=parts.length>1?parts.slice(1).join('<br>'):'';
+ var tmp=document.createElement('div');tmp.innerHTML=line;
+ var text=(tmp.textContent||'').trim();if(!text)return false;
+ cursor=(cursor+1+Math.floor(Math.random()*37))%USERS.length;
+ var u=USERS[cursor];
+ d.setAttribute('data-nx94seed','1');
+ d.setAttribute('data-ava',u.name.charAt(0).toUpperCase());
+ d.style.color='#111';d.style.margin='';
+ d.innerHTML='<b>'+esc(u.name)+'</b> '+
+  '<span class="nx94meta">'+esc(u.handle)+' · '+esc(u.place)+'</span> '+
+  '<span class="nx94label">种子账号</span><br>'+
+  '<span class="nx94body">'+esc(text)+'</span>';
+ rewritten++;return true;
+}catch(e){return false;}}
+function scan(){ensureStyle();killBadges();try{
+ var box=document.getElementById('nx88msgs');if(!box)return;
+ var rows=box.querySelectorAll?box.querySelectorAll('.nx92seed-msg'):[];
+ for(var i=0;i<rows.length;i++)rewriteRow(rows[i]);
+}catch(e){}}
+function boot(){scan();}
+if(document.body)boot();else document.addEventListener('DOMContentLoaded',boot);
+setInterval(scan,400);
+window.NX94={ver:VER,users:USERS,rewriteRow:rewriteRow,scan:scan,
+ state:function(){var counts={};
+  USERS.forEach(function(u){counts[u.region]=(counts[u.region]||0)+1;});
+  return{ver:VER,style:'bubble-screenshot',badgeShown:false,
+   seedUsers:USERS.length,regions:counts,rewritten:rewritten,
+   sample:USERS.slice(0,3),scope:'plaza-only',
+   privateChatTouched:false};}};
+})();
