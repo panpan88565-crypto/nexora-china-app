@@ -7036,7 +7036,7 @@ var R2='https://pub-10124ffe502d48efbfe5c6a143c7a1c3.r2.dev';
 var CN='http://118.178.227.224';
 var GH='https://github.com/panpan88565-crypto/nexora-china-app/releases/download/';
 var M1='https://gh-proxy.org/',M2='https://gh-proxy.com/';
-var WAIT_MS=6000,SWITCH_MS=12000,MAX_SWITCH=3,TICK_MS=400;
+var WAIT_MS=3000,SWITCH_MS=6000,MAX_SWITCH=3,TICK_MS=400; /* NX79:6s切线 */
 try{localStorage.setItem('nx75ver','4.18.75');}catch(e){}
 var logBuf=[];
 function log(ev,info){try{logBuf.push({at:Date.now(),ev:ev,info:String(info||'').slice(0,120)});
@@ -7046,10 +7046,10 @@ function idOf(u){var m=String(u||'').match(/internal-(\d{1,4})/);
  return m?+m[1]:0;}
 function candidates(id){if(!id)return[];
  return [R2+'/media-low-v1/internal-'+id+'-low.mp4',
+  CN+'/media/media-low-v1/internal-'+id+'-low.mp4',
   M1+GH+'media-v1/internal-'+id+'.mp4',
   M2+GH+'media-v1/internal-'+id+'.mp4',
-  CN+'/media/media-low-v1/internal-'+id+'-low.mp4',
-  CN+'/media/media-v1/internal-'+id+'.mp4'];}
+  CN+'/media/media-v1/internal-'+id+'.mp4'];} /* NX79:低码率线优先 */
 /* 纯决策函数(可单测):输入当前条状态,输出唯一动作 */
 function decide(s){
  if(!s||s.userPaused||s.ended||s.hidden||s.detailPlaying)return 'none';
@@ -7090,7 +7090,9 @@ if(proto){try{var d=Object.getOwnPropertyDescriptor(proto,'src');
 function setSrcRaw(v,url){if(rawSrcSet)rawSrcSet.call(v,url);
  else v.setAttribute&&v.setAttribute('src',url);}
 function playRaw(v){try{var p=rawPlay&&rawPlay.call(v);
- if(p&&p.catch)p.catch(function(){});return p;}catch(e){return null;}}
+ if(p&&p.catch)p.catch(function(){try{v.muted=true;
+  var p2=rawPlay.call(v);if(p2&&p2.catch)p2.catch(function(){});
+  }catch(e){}});return p;}catch(e){return null;}} /* NX79静音兜底 */
 function pauseRaw(v){try{if(rawPause)rawPause.call(v);}catch(e){}}
 /* NX75自己切线/起播:唯一入口 */
 function applyLine(v,s,idx,why){
@@ -7204,7 +7206,7 @@ function warmNext(ss,ci,curV){
  try{var nxt=ss[ci+1];if(!nxt||warming)return;
   var ahead=0;try{if(curV.buffered.length)
    ahead=curV.buffered.end(curV.buffered.length-1)-curV.currentTime;}catch(e){}
-  if(curV.paused||curV.readyState<3||ahead<4)return;
+  if(curV.paused||curV.readyState<3||ahead<8)return; /* NX79 */
   var nv=nxt.querySelector('video');if(!nv)return;
   var ns=st(nv),id=(ns&&ns.id)||idOf(nv.getAttribute('src'));
   if(!id||warmed[id])return;warmed[id]=1;warming=true;
@@ -7433,4 +7435,217 @@ function badge(){if(!document.body||document.getElementById('nx78badge'))return;
  d.style.cssText='position:fixed;left:8px;bottom:calc(env(safe-area-inset-bottom,0px) + 64px);z-index:2147483646;color:#fff;background:rgba(0,0,0,.55);padding:2px 7px;border-radius:8px;font-size:11px;pointer-events:none';
  document.body.appendChild(d);setTimeout(function(){d.remove();},8000);}
 if(document.body)badge();else document.addEventListener('DOMContentLoaded',badge);
+})();
+
+/* NX79 (4.18.79) 真机三修:首条大播放键暂停不自动播/播放卡顿/
+   游客提示登录+账号登录同步服务器(所有用户)。
+   证据(41878代码):
+   1) NX75 playRaw 起播被拒(NotAllowedError,无手势带声自动播)
+      只 catch 吞掉,无静音兜底;tick 每400ms重复同一失败起播,
+      首条停在暂停+大播放键。playfix41 的静音起播被 NX75
+      收权后 playRaw 直达下层,不再经过。
+   2) NX75 候选线 R2低->gh-proxy原画:卡12s才切线且切到
+      大原画更卡;NX69 本地仓 fetchHi 原画入仓在当前条暂停/
+      缓冲时照样下载(playingBusy 只拦 !paused&&ready<3),
+      与首播抢带宽;warmNext 预取 blob 用完即弃不入缓存。
+   3) NX70 同步要等本地 me 匹配或 pending 满180s 才 loginSync;
+      游客(无 nexcn.me) boot 直接 done,无任何登录提示;
+      已登录无服务器会话只 toast 一次/天(NX_DIALOG 可能不存在)。
+   NX79:静音自动播+手势/出帧后开声(开声致暂停则回静音续播);
+   大播放键只在真手动暂停时显示;后台原画/预取 fetch 在当前条
+   缓冲不足(<6s)时延后,不抢首播带宽;登录提交立即 loginSync
+   (不等180s),成功提示已同步服务器;游客/未同步显示登录横幅;
+   已登录有会话定期 pushArchive。NX75 段同步改:切线12s->6s,
+   候选低码率线优先(R2低->杭州低->原画...),playRaw 静音兜底,
+   warmNext 缓冲>8s才预取。不清登录。 */
+(function(){'use strict';if(window.NX79)return;window.NX79={ver:'4.18.79'};
+try{localStorage.setItem('nx79ver','4.18.79');}catch(e){}
+var logBuf=[];
+function log(ev,info){try{logBuf.push({at:Date.now(),ev:ev,
+ info:String(info||'').slice(0,100)});if(logBuf.length>20)logBuf.shift();
+ localStorage.setItem('nx79log',JSON.stringify(logBuf));}catch(e){}}
+function ls(k,d){try{var v=localStorage.getItem(k);
+ return v?JSON.parse(v):d;}catch(e){return d;}}
+/* --- 版本标记 4.18.79(替换78标记) --- */
+function badge(){try{var old=document.getElementById('nx78badge');
+ if(old)old.remove();
+ if(!document.body||document.getElementById('nx79badge'))return;
+ var d=document.createElement('div');d.id='nx79badge';
+ d.textContent='4.18.79';
+ d.style.cssText='position:fixed;left:8px;bottom:calc(env(safe-area-inset-bottom,0px) + 64px);z-index:2147483646;color:#fff;background:rgba(0,0,0,.55);padding:2px 7px;border-radius:8px;font-size:11px;pointer-events:none';
+ document.body.appendChild(d);
+ setTimeout(function(){d.remove();},8000);}catch(e){}}
+if(document.body)badge();
+else document.addEventListener('DOMContentLoaded',badge);
+/* --- 大播放键:非手动暂停一律隐藏 --- */
+try{var st=document.createElement('style');st.id='nx79Style';
+ st.textContent=
+  '.videoslide:not([data-nx-user-paused="1"]) .nx-play-badge{display:none!important}'
+ +'.videoslide video::-webkit-media-controls,.videoslide video::-webkit-media-controls-overlay-play-button,.videoslide video::-webkit-media-controls-start-playback-button{display:none!important;opacity:0!important}'
+ +'#nx79banner{position:fixed;left:12px;right:12px;bottom:calc(env(safe-area-inset-bottom,0px) + 118px);z-index:2147483645;background:rgba(20,20,24,.92);color:#fff;border-radius:14px;padding:12px 14px;display:flex;align-items:center;gap:10px;font-size:14px;box-shadow:0 6px 24px rgba(0,0,0,.45)}'
+ +'#nx79banner button{border:0;border-radius:999px;padding:8px 16px;font-weight:800;background:#fe2c55;color:#fff;cursor:pointer;white-space:nowrap}'
+ +'#nx79banner .nx79x{background:transparent;color:#bbb;padding:8px 4px;font-weight:400}';
+ (document.head||document.documentElement).appendChild(st);}catch(e){}
+/* --- 当前条判定(与NX75同口径) --- */
+function slides(){try{return Array.prototype.slice.call(
+ document.querySelectorAll('#videoFeed .videoslide'));}catch(e){return[];}}
+function currentSlide(){var ss=slides(),best=null,bd=1e9;
+ ss.forEach(function(s){try{var r=s.getBoundingClientRect();
+  var d=Math.abs(r.top+r.height/2-(window.innerHeight||0)/2);
+  if(d<bd){bd=d;best=s;}}catch(e){}});return best;}
+function curVideo(){var s=currentSlide();
+ return s?s.querySelector('video'):null;}
+function userPaused(v){try{if(v.__nxUserPaused)return true;
+ var s=v.closest&&v.closest('.videoslide');
+ return !!(s&&s.dataset&&s.dataset.nxUserPaused==='1');}catch(e){return false;}}
+function aheadOf(v){try{if(v&&v.buffered&&v.buffered.length)
+ return v.buffered.end(v.buffered.length-1)-v.currentTime;}catch(e){}
+ return 0;}
+/* --- 静音自动播 + 开声 --- */
+var gestured=false,unmuteTried={};
+document.addEventListener('pointerdown',function(){gestured=true;
+ var v=curVideo();if(v&&v.muted&&!v.paused&&!userPaused(v)){
+  try{v.muted=false;}catch(e){}}},true);
+function tryPlay(v){
+ if(!v||v.srcObject||userPaused(v)||v.ended||document.hidden)return;
+ try{v.playsInline=true;v.setAttribute('playsinline','');
+  v.setAttribute('webkit-playsinline','');
+  v.removeAttribute('controls');v.controls=false;}catch(e){}
+ if(!v.paused)return;
+ var p;
+ try{p=v.play();}catch(e){p=null;}
+ if(p&&p.catch)p.catch(function(err){
+  /* 带声自动播被拒:静音起播,出帧/手势后开声 */
+  try{v.muted=true;var p2=v.play();
+   if(p2&&p2.catch)p2.catch(function(){});
+   log('muted-autoplay',err&&err.name);}catch(e){}});}
+function unmuteTick(v){
+ if(!v||v.muted||v.paused)return;
+ /* 已静音播稳:尝试开声;若开声被系统暂停,回静音续播 */
+ if(!gestured&&v.readyState>=3&&(v.currentTime||0)>1){
+  var key=v.currentSrc||v.src||'';
+  if(unmuteTried[key])return;unmuteTried[key]=1;
+  try{v.muted=false;}catch(e){}
+  setTimeout(function(){try{
+   if(v.paused&&!userPaused(v)&&!document.hidden){
+    v.muted=true;var p=v.play();
+    if(p&&p.catch)p.catch(function(){});
+    log('unmute-revert','paused-after-unmute');}}catch(e){}},600);}}
+/* --- 后台下载让路:当前条缓冲<6s 时延后原画/预取 fetch --- */
+try{var of=window.fetch;
+ if(of&&!of.__nx79){var wf=function(input,init){
+  var u=String((input&&input.url)||input||'');
+  var heavy=/media-v\d+\/internal-\d+\.mp4/.test(u)
+   ||(/media-low-v\d+\//.test(u)&&init&&init.headers
+     &&/Range/i.test(JSON.stringify(init.headers)));
+  if(!heavy)return of.call(this,input,init);
+  var self=this,args=arguments,tries=0;
+  function attempt(){
+   var v=curVideo();
+   var need=v&&!v.ended&&!userPaused(v)
+    &&(v.paused||v.readyState<3||aheadOf(v)<6);
+   if(need&&tries<10){tries++;
+    return new Promise(function(res){
+     setTimeout(function(){res(attempt());},3000);});}
+   return of.apply(self,args);}
+  return attempt();};
+  wf.__nx79=1;window.fetch=wf;}}catch(e){}
+/* --- 账号:游客/未同步横幅 + 立即同步 --- */
+function me(){return ls('nexcn.me',null);}
+function sess(){return ls('nexcn.serverSession',null);}
+function toast(msg){try{if(window.NX_DIALOG&&NX_DIALOG.toast)
+ NX_DIALOG.toast(msg);else if(window.NX_TOAST)NX_TOAST(msg);}catch(e){}}
+function openAuth(){
+ var sels=['#authSubmit','[data-auth]','#loginBtn','.login-btn',
+  '[data-action="login"]','[data-tab="me"]','#tabMe'];
+ for(var i=0;i<sels.length;i++){try{
+  var el=document.querySelector(sels[i]);
+  if(el&&sels[i]!=='#authSubmit'){el.click();return true;}}catch(e){}}
+ try{var els=document.querySelectorAll('button,a,div,span');
+  for(var j=0;j<els.length;j++){
+   var t=(els[j].textContent||'').trim();
+   if(t==='我'||t==='登录'||t==='立即登录'){
+    els[j].click();return true;}}}catch(e){}
+ return false;}
+function banner(){
+ try{
+  var m=me(),s=sess(),old=document.getElementById('nx79banner');
+  var need=!m||!m.email||!(s&&s.token);
+  if(!need){if(old)old.remove();return;}
+  if(ls('nx79bannerOff',0)&&Date.now()-ls('nx79bannerOff',0)<86400000){
+   if(old)old.remove();return;}
+  if(old||!document.body)return;
+  var d=document.createElement('div');d.id='nx79banner';
+  var txt=(!m||!m.email)
+   ?'游客模式:登录后账号存服务器,换机/重装可恢复'
+   :'账号还没同步到服务器:重新登录一次即可同步';
+  d.innerHTML='<span style="flex:1;line-height:1.45">'+txt+'</span>'
+   +'<button type="button" id="nx79login">登录同步</button>'
+   +'<button type="button" class="nx79x" id="nx79close">✕</button>';
+  document.body.appendChild(d);
+  document.getElementById('nx79login').onclick=function(){
+   if(!openAuth())toast('点右下角「我」登录,账号自动同步服务器');};
+  document.getElementById('nx79close').onclick=function(){
+   try{localStorage.setItem('nx79bannerOff',JSON.stringify(Date.now()));}catch(e){}
+   d.remove();};
+ }catch(e){}}
+var syncing={};
+function syncNow(email,password){
+ email=String(email||'').trim().toLowerCase();
+ if(!email||!password||syncing[email])return;
+ if(!window.NX70||!window.NX70.loginSync)return;
+ syncing[email]=1;log('sync-start',email.split('@')[0]+'@…');
+ try{var p=window.NX70.loginSync(email,password);
+  if(p&&p.then)p.then(function(ok){
+   syncing[email]=0;
+   log('sync-result',ok?'ok':'fail');
+   if(ok){toast('账号已同步到服务器');
+    try{localStorage.removeItem('nx79bannerOff');}catch(e){}
+    banner();}
+   else toast('账号同步服务器失败,稍后自动重试');},
+   function(){syncing[email]=0;log('sync-result','err');});
+ }catch(e){syncing[email]=0;}}
+function captureAuth(root){
+ try{var em=(root&&root.querySelector)
+   ?root.querySelector('#authEmail,input[type=email],input[name*=mail i]')
+   :document.getElementById('authEmail');
+  var pw=(root&&root.querySelector)
+   ?root.querySelector('#authPassword,input[type=password]')
+   :document.getElementById('authPassword');
+  if(em&&pw&&em.value&&pw.value)syncNow(em.value,pw.value);
+ }catch(e){}}
+document.addEventListener('submit',function(e){captureAuth(e.target);},true);
+document.addEventListener('click',function(e){try{var t=e.target;
+ if(t&&(t.id==='authSubmit'||(t.closest&&t.closest('#authSubmit'))))
+  captureAuth(document);}catch(err){}},true);
+/* 已登录有会话:定期推档案;无会话:横幅提醒(所有用户) */
+setInterval(function(){try{var m=me(),s=sess();
+ if(m&&m.email&&s&&s.token&&window.NX70&&window.NX70.pushArchive)
+  window.NX70.pushArchive(0);
+ banner();}catch(e){}},60000);
+document.addEventListener('visibilitychange',function(){
+ if(document.visibilityState==='visible'){banner();
+  var v=curVideo();if(v)tryPlay(v);}});
+/* --- 主 tick:当前条必播 --- */
+var lastSlide=null;
+function tick(){try{
+ if(document.hidden)return;
+ var s=currentSlide();if(!s)return;
+ var v=s.querySelector('video');if(!v||v.srcObject)return;
+ if(s!==lastSlide){lastSlide=s;
+  /* 滑到新条清旧手动暂停标记(只管上一条),自动起播 */
+  try{if(s.dataset.nxUserPaused==='1')
+   s.dataset.nxUserPaused='0';}catch(e){}
+  try{v.__nxUserPaused=false;}catch(e){}}
+ if(v.paused&&!v.ended)tryPlay(v);
+ unmuteTick(v);
+}catch(e){}}
+tick();setInterval(tick,500);
+setTimeout(banner,2500);
+window.NX79.state=function(){var v=curVideo(),m=me(),s=sess();
+ return{ver:'4.18.79',paused:v?!!v.paused:null,
+  muted:v?!!v.muted:null,readyState:v?v.readyState:-1,
+  ahead:v?Math.round(aheadOf(v)*10)/10:0,
+  guest:!(m&&m.email),hasSession:!!(s&&s.token),log:logBuf.slice()};};
+log('boot','4.18.79');
 })();
