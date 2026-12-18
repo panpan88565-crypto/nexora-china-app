@@ -1,26 +1,26 @@
 {
-  "apkUrl": "https://github.com/panpan88565-crypto/nexora-china-app/releases/download/v4.18.4/nexora-china-app-v4.18.4.apk",
+  "apkUrl": "https://github.com/panpan88565-crypto/nexora-china-app/releases/download/v4.18.5/nexora-china-app-v4.18.5.apk",
   "app": "nexora-china",
   "files": [
     {
-      "hash": "be065805fdd30e7c77a6c0af6328d3b4f7a6022b1d557e68ba4b076bad72e890",
+      "hash": "a99467bd87a7ec9663c6e6bb468875ee78c61363b998837dfdd51712dc530d86",
       "path": "maint-20261216.js",
-      "size": 355778,
+      "size": 376911,
       "url": "https://gh-proxy.org/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     },
     {
-      "hash": "387cdef3626bacf3b35492e02a41b1155fd1b250d8908386260f7dcf495c7ed9",
+      "hash": "3f1eb909247f6e2792643d59253006951df05bf1ea18892a13fd7da22fe5bb3c",
       "path": "maintenance.json",
-      "size": 316,
+      "size": 315,
       "url": "https://gh-proxy.org/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maintenance.json"
     }
   ],
   "generatedAt": "2026-12-18T01:59:38Z",
   "minShellVersion": 36,
-  "notes": "68紧急修复维护墙误拦(fail-open):根因wall63尾墙+downtime49须连续两次确认active:false才放行且fetch无超时,第一次确认即渲染已过期内嵌墙\"正在确认恢复\",代理挂起则永不放行,新装v4.18.4被误拦。68:任一源(raw直连/gh-proxy/ghfast/Worker API)确认active:false立即放行;拉不到/3.5秒超时不拦;只有明确active:true硬维护且endsAt未过且无源说active:false才拦;过endsAt自动放行;旧模块offStreak改一次确认;维护轮询fetch加4秒超时;清除残留维护遮罩与停机窗键,不清登录。67全部保留:推荐池NX_POOL67/精选41含776-777/单音频/进度条/卡住重试/标识。apkUrl改v4.18.4。部署后重启应用拉68资源;真机待验证,不得称已修好。",
-  "resourceVersion": "4.18.68",
-  "shellVersion": 70,
-  "targetVersion": "4.18.4",
+  "notes": "69大陆播放:本地视频仓保留不清空,批次100刷到50%或预判刷完临近触发后台逐个缓存下一批最高画质原画(并发1不抢播放带宽,缓冲不足暂停),刷完一个换一个逐个替换已刷旧条目(保留精选41/收藏/当前批未刷),本地仓存全库1/3约269条最高画质估算约1.6GB上限1.8GB按手机可用空间自动下调最低300MB不挤爆手机,清理优先删低码率与最旧已刷优先保留高画质;本地播最高画质,低码率仅未缓存到时首播兜底,高画质到仓无缝升级保留进度。API不阻塞(workers.dev /api/ 3.5s短超时,manifest本地缓存先播)。部署前提:原画/低码率已传R2验200。68 fail-open/67推荐池精选41单音频不回归,不清登录。真机待验证。 账号存服务器：本地账号自动同步/恢复，服务器为准，卸载重装登录可恢复。 进度单调守卫NX71:同条视频进度只进不退,stall/重试/切线/画质升级/API慢响应不回拖(恢复误差0.5s内),缓冲只转圈不重载归零,用户拖动可回退。",
+  "resourceVersion": "4.18.69",
+  "shellVersion": 71,
+  "targetVersion": "4.18.5",
   "updatePolicy": {
     "forceBelow": "4.13.0",
     "note": "4.13.0以前强制更新;4.13.0-4.17.15只提示不强制",
