@@ -11282,3 +11282,185 @@ window.NX98={state:function(){
   privateChatTouched:false};
 }};
 })();
+/* NX99 4.18.99 视频无声修复+种子用户多语言(用户要求,同一次维护)
+ 无声根因:旧层(停机46/47等)把video.volume压到0,NX83只开muted、
+ 从不恢复volume,且volume仲裁非手势时拦截、unmute每id只试一次,
+ 结果muted=false但volume=0=无声。99:当前条播放中每250ms巡检,
+ 用NX83保存的下层setter直达恢复volume=1+muted=false(绕仲裁不打架),
+ 任意手势立即开声;开声致暂停则回静音续播+3秒冷却后重试(不再一次定终身);
+ 用户手动暂停/后台/广场打开/详情播放时不开声,非当前条保持静音防串音。
+ 种子多语言:广场种子发言轮换30+语言原句(欧盟/东亚/西亚/南亚/北亚
+ +东南亚等),每条带中文译文块(96自动翻译样式/开关/原文切换兼容),
+ 并写入NX96词典;种子标识已由97隐藏,不恢复;不碰私聊/审核/账号。 */
+(function(){'use strict';
+if(window.__NX41899)return;window.__NX41899=1;
+var VER='4.18.99';
+function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){
+ return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
+
+/* 一、种子多语言原句+中文译文(轮换出现,保证语言覆盖) */
+var LINES=[
+ ['en','The featured videos today are great!','今天的精选视频很好看！'],
+ ['de','Die Videos hier sind wirklich schön.','这里的视频真的很好看。'],
+ ['fr','Bonjour, je regarde depuis Paris !','你好，我在巴黎看！'],
+ ['es','¡Qué bonitos son los vídeos de viajes!','旅行视频真好看！'],
+ ['it','Ciao a tutti, che bella atmosfera!','大家好，氛围真好！'],
+ ['pt','Olá, adoro os vídeos de pôr do sol.','你好，我喜欢日落视频。'],
+ ['pl','Cześć wszystkim, pozdrowienia z Warszawy!','大家好，来自华沙的问候！'],
+ ['nl','Hallo, wat een leuke video’s hier.','你好，这里的视频真有意思。'],
+ ['sv','Hej alla, hälsningar från Stockholm!','大家好，来自斯德哥尔摩的问候！'],
+ ['el','Γεια σας, χαιρετισμούς από την Αθήνα!','你好，来自雅典的问候！'],
+ ['cs','Ahoj všichni, zdravím z Prahy!','大家好，来自布拉格的问候！'],
+ ['ro','Salut tuturor, salutări din București!','大家好，来自布加勒斯特的问候！'],
+ ['hu','Sziasztok, üdvözlet Budapestről!','大家好，来自布达佩斯的问候！'],
+ ['fi','Hei kaikille, terveisiä Helsingistä!','大家好，来自赫尔辛基的问候！'],
+ ['da','Hej alle sammen, hilsen fra København!','大家好，来自哥本哈根的问候！'],
+ ['no','Hei alle, hilsen fra Oslo!','大家好，来自奥斯陆的问候！'],
+ ['ja','こんにちは、東京から見ています！','你好，我在东京看！'],
+ ['ko','안녕하세요, 서울에서 보고 있어요!','你好，我在首尔看！'],
+ ['mn','Сайн байна уу, Улаанбаатараас мэндчилж байна!','你好，来自乌兰巴托的问候！'],
+ ['ar','مرحبًا بالجميع، تحياتي من الرياض!','大家好，来自利雅得的问候！'],
+ ['fa','سلام به همه، از تهران تماشا می‌کنم!','大家好，我在德黑兰看！'],
+ ['tr','Merhaba herkese, İstanbul’dan selamlar!','大家好，来自伊斯坦布尔的问候！'],
+ ['he','שלום לכולם, דרישת שלום מתל אביב!','大家好，来自特拉维夫的问候！'],
+ ['hi','नमस्ते सभी को, दिल्ली से देख रहा हूँ!','大家好，我在德里看！'],
+ ['ur','السلام علیکم، کراچی سے دیکھ رہا ہوں!','你好，我在卡拉奇看！'],
+ ['bn','হ্যালো সবাইকে, ঢাকা থেকে দেখছি!','大家好，我在达卡看！'],
+ ['si','ආයුබෝවන් හැමෝටම, කොළඹ සිට බලනවා!','大家好，我在科伦坡看！'],
+ ['ru','Всем привет, смотрю из Москвы!','大家好，我在莫斯科看！'],
+ ['kk','Сәлем барлығына, Алматыдан қарап отырмын!','大家好，我在阿拉木图看！'],
+ ['uk','Привіт усім, дивлюся з Києва!','大家好，我在基辅看！'],
+ ['th','สวัสดีทุกคน ดูจากกรุงเทพฯ ครับ!','大家好，我在曼谷看！'],
+ ['vi','Xin chào mọi người, mình xem từ Hà Nội!','大家好，我在河内看！'],
+ ['id','Halo semua, menonton dari Jakarta!','大家好，我在雅加达看！'],
+ ['fil','Kumusta sa lahat, nanonood mula Maynila!','大家好，我在马尼拉看！'],
+ ['ms','Hai semua, menonton dari Kuala Lumpur!','大家好，我在吉隆坡看！'],
+ ['zh','广场越来越热闹了，一起聊聊吧','广场越来越热闹了，一起聊聊吧']
+];
+try{if(window.NX96&&NX96.dict)LINES.forEach(function(x){
+ if(x[0]!=='zh')NX96.dict[x[1]]=x[2];});}catch(e){}
+var cursor=Math.floor(Math.random()*LINES.length),rewritten=0;
+function rewriteRow(row){
+ try{
+  if(!row||row.getAttribute('data-nx99seed'))return false;
+  var body=row.querySelector?row.querySelector('.nx94body'):null;
+  if(!body)return false;
+  cursor=(cursor+1)%LINES.length;
+  var item=LINES[cursor];
+  row.setAttribute('data-nx99seed',item[0]);
+  body.textContent=item[1];
+  var old=row.querySelector?row.querySelector('.nx96tr'):null;
+  if(old&&old.remove)old.remove();
+  if(item[0]!=='zh'){
+   var d=document.createElement('div');d.className='nx96tr';
+   d.setAttribute('data-nx96-for',item[1]);
+   d.setAttribute('data-nx96-src','nx99dict');
+   d.innerHTML='<span class="nx96lab">中文译文</span>'+
+    '<span class="nx96txt">'+esc(item[2])+'</span>'+
+    ' <button type="button" data-nx96-toggle="1">隐藏原文</button>';
+   row.appendChild(d);
+  }
+  rewritten++;return true;
+ }catch(e){return false;}
+}
+function seedScan(){try{
+ var box=document.getElementById('nx88msgs');if(!box)return;
+ var rows=box.querySelectorAll?box.querySelectorAll('.nx92seed-msg'):[];
+ for(var i=0;i<rows.length;i++)rewriteRow(rows[i]);
+}catch(e){}}
+
+/* 二、视频有声:恢复volume+反复开声 */
+function decideSound(s){
+ if(!s.current||s.hidden||s.plaza||s.detail)return 'skip';
+ if(s.userPaused||s.paused||s.ended)return 'skip';
+ if(s.readyState<2)return 'wait';
+ if(s.now<s.nextTry&&!s.gestured)return 'cooldown';
+ return (s.muted||s.volume<0.99)?'unmute':'ok';
+}
+function rawSet(v,name,val){
+ var f=window.NX83&&NX83['_raw_'+name];
+ if(f){try{f.call(v,val);return true;}catch(e){}}
+ try{v[name]=val;return true;}catch(e){return false;}
+}
+function slides(){try{return Array.prototype.slice.call(
+ document.querySelectorAll('#videoFeed .videoslide'));}catch(e){return[];}}
+function currentSlide(){
+ var ss=slides(),best=null,bd=1e9;
+ ss.forEach(function(s){try{var r=s.getBoundingClientRect();
+  var d=Math.abs(r.top+r.height/2-(window.innerHeight||0)/2);
+  if(d<bd){bd=d;best=s;}}catch(e){}});
+ return{slide:best,all:ss};
+}
+function userPaused(v,slide){try{
+ return !!(v.__nxUserPaused||
+  (slide&&slide.dataset&&slide.dataset.nxUserPaused==='1'));
+}catch(e){return false;}}
+function plazaOpen(){try{
+ var p=document.getElementById('nx88plaza');
+ return !!(p&&p.offsetParent!==null&&p.style.display!=='none');
+}catch(e){return false;}}
+function detailPlaying(){try{
+ var vs=document.querySelectorAll('video');
+ for(var i=0;i<vs.length;i++){var v=vs[i];
+  if(!v.srcObject&&!(v.closest&&v.closest('.videoslide'))&&
+   !v.paused&&!v.ended)return true;}
+}catch(e){}return false;}
+var gestured=false,nextTry=0,unmutes=0,reverts=0,lastCheck=null;
+function unmute(v){
+ rawSet(v,'volume',1);
+ try{v.removeAttribute('muted');}catch(e){}
+ rawSet(v,'muted',false);
+ unmutes++;
+ setTimeout(function(){try{
+  var c=currentSlide();
+  var slide=v.closest&&v.closest('.videoslide');
+  if(v.paused&&slide===c.slide&&!userPaused(v,slide)&&
+   !document.hidden&&!v.ended){
+   /* 开声致暂停:回静音续播,冷却后重试,不再一次定终身 */
+   rawSet(v,'muted',true);reverts++;nextTry=Date.now()+3000;
+   var p;try{p=v.play();}catch(e){p=null;}
+   if(p&&p.catch)p.catch(function(){});
+  }
+ }catch(e){}},700);
+}
+function soundTick(){try{
+ var c=currentSlide();if(!c.slide)return;
+ var detail=detailPlaying(),plaza=plazaOpen();
+ c.all.forEach(function(slide){
+  var v=slide.querySelector&&slide.querySelector('video');
+  if(!v||v.srcObject)return;
+  if(slide!==c.slide){
+   if(!v.muted)rawSet(v,'muted',true); /* 非当前静音防串音 */
+   return;
+  }
+  var act=decideSound({current:true,hidden:!!document.hidden,
+   plaza:plaza,detail:detail,userPaused:userPaused(v,slide),
+   paused:!!v.paused,ended:!!v.ended,readyState:v.readyState||0,
+   muted:!!v.muted,volume:(typeof v.volume==='number'?v.volume:1),
+   now:Date.now(),nextTry:nextTry,gestured:gestured});
+  lastCheck={act:act,muted:!!v.muted,volume:v.volume,
+   paused:!!v.paused,readyState:v.readyState};
+  if(act==='unmute')unmute(v);
+ });
+}catch(e){}}
+['pointerdown','touchstart','click','keydown'].forEach(function(ev){
+ try{document.addEventListener(ev,function(){
+  gestured=true;nextTry=0;soundTick();
+ },true);}catch(e){}
+});
+function tick(){seedScan();soundTick();}
+tick();setInterval(tick,250);
+window.NX99={ver:VER,lines:LINES,decideSound:decideSound,
+ rewriteRow:rewriteRow,seedScan:seedScan,soundTick:soundTick,
+ state:function(){
+  var langs={};LINES.forEach(function(x){langs[x[0]]=1;});
+  var c=currentSlide();
+  var v=c.slide&&c.slide.querySelector&&c.slide.querySelector('video');
+  return{ver:VER,seedLanguages:Object.keys(langs).length,
+   seedLines:LINES.length,seedRewritten:rewritten,
+   gestured:gestured,unmutes:unmutes,reverts:reverts,
+   current:v?{muted:!!v.muted,volume:v.volume,paused:!!v.paused,
+    readyState:v.readyState}:null,lastCheck:lastCheck,
+   badgeShown:false,privateChatTouched:false};
+ }};
+})();
