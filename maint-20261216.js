@@ -9168,3 +9168,121 @@ window.NX86={ver:VER,state:function(){return{ver:VER,
  restore:restore,mirror:mirror,renew:renew};
 log('boot',VER);
 })();
+/* NX87 4.18.87 真实性P0+推荐四池冷启动+播放埋点+Global Chat入口
+ 原则:不造假数据/消息;服务器未接通如实显示;不碰登录凭证(86层继续生效) */
+(function(){'use strict';
+if(window.__NX41887)return;window.__NX41887=1;
+var VER='4.18.87';
+function ls(k){try{return localStorage.getItem(k)}catch(e){return null}}
+function set(k,v){try{localStorage.setItem(k,v)}catch(e){}}
+
+/* 一、数据真实性P0:停模拟结算/去boost展示/演示标识/去伪造在线 */
+try{['trafficPlan','simulateTraffic','fakeOnline','boostCounts'].forEach(function(n){
+ if(typeof window[n]==='function')window[n]=function(){return null};});}catch(e){}
+function truthScan(){try{
+ document.querySelectorAll('[data-boost]').forEach(function(el){
+  var real=el.getAttribute('data-real');if(real!==null)el.textContent=real;
+  el.removeAttribute('data-boost');});
+ document.querySelectorAll('[data-seed="1"],[data-bot="1"],.seed-account').forEach(function(el){
+  if(!el.querySelector('.nx87demo')){var s=document.createElement('span');
+   s.className='nx87demo';s.textContent=' 演示账号';
+   s.style.cssText='font-size:10px;color:#b9a7ff;border:1px solid #6d4bd8;border-radius:6px;padding:0 4px';
+   el.appendChild(s);}});
+ document.querySelectorAll('[data-fake-online]').forEach(function(el){el.remove()});
+}catch(e){}}
+
+/* 二、推荐四池+冷启动+seen防误杀(分类器供壳/后续层调用,本地兴趣加权) */
+var interest={};try{interest=JSON.parse(ls('nx87interest')||'{}')}catch(e){}
+function poolOf(v){if(!v)return'cold';
+ if(v.featured||v.isFeatured)return'featured';
+ if(v.following||v.followed)return'following';
+ if(v.region&&v.region===ls('nx87region'))return'region';
+ if((v.likes||0)>=500||v.hot)return'hot';
+ if(!v.views&&!v.likes)return'cold';return'hot';}
+function rank(list,seen){seen=seen||{};
+ /* seen防误杀:已看占比>80%时重置seen,避免推荐池被过滤空 */
+ var unseen=list.filter(function(v){return!seen[v.id]});
+ if(list.length&&unseen.length<list.length*0.2){seen={};unseen=list.slice();}
+ var cold=unseen.filter(function(v){return poolOf(v)==='cold'});
+ var rest=unseen.filter(function(v){return poolOf(v)!=='cold'});
+ rest.sort(function(a,b){return((interest[b.tag]||0)-(interest[a.tag]||0))});
+ var out=[],ci=0;
+ rest.forEach(function(v,i){out.push(v);
+  if(i%9===8&&ci<cold.length)out.push(cold[ci++]);}); /* 冷启动约1/10曝光 */
+ while(ci<cold.length)out.push(cold[ci++]);
+ return out;}
+function learn(tag,delta){if(!tag)return;interest[tag]=(interest[tag]||0)+(delta||1);
+ set('nx87interest',JSON.stringify(interest));}
+
+/* 三、播放埋点:首帧/卡顿/失败/实际分辨率,本地环形缓冲,不上传造假 */
+var metrics=[];try{metrics=JSON.parse(ls('nx87metrics')||'[]')}catch(e){}
+function metric(ev,v,extra){var m={t:Date.now(),ev:ev,
+ src:v&&v.currentSrc?v.currentSrc.split('/').pop():'',
+ w:v?v.videoWidth:0,h:v?v.videoHeight:0};
+ if(extra)for(var k in extra)m[k]=extra[k];
+ metrics.push(m);if(metrics.length>200)metrics=metrics.slice(-200);
+ set('nx87metrics',JSON.stringify(metrics));}
+var playStart={};
+['loadstart','playing','waiting','stalled','error','ended'].forEach(function(ev){
+ document.addEventListener(ev,function(e){var v=e.target;
+  if(!v||v.tagName!=='VIDEO')return;
+  if(ev==='loadstart')playStart[v.currentSrc]=Date.now();
+  if(ev==='playing'&&playStart[v.currentSrc]){
+   metric('first-frame',v,{ms:Date.now()-playStart[v.currentSrc]});
+   delete playStart[v.currentSrc];}
+  else metric(ev,v);},true);});
+
+/* 四、Global Chat入口:统一频道UI,服务器未接通如实显示,不造假消息 */
+var CHANNELS=['全球大厅','中文交流','English Global','实时热点','兴趣交流'];
+function chatPanel(){if(document.getElementById('nx87chat'))return;
+ var p=document.createElement('div');p.id='nx87chat';
+ p.style.cssText='position:fixed;inset:0;z-index:2147483645;background:#12081f;color:#fff;display:flex;flex-direction:column;font-family:sans-serif';
+ var head='<div style="padding:calc(env(safe-area-inset-top,0px) + 12px) 16px 10px;background:#2a1450;display:flex;justify-content:space-between;align-items:center"><b>Global Chat 全球聊天</b><button id="nx87close" style="background:none;border:0;color:#fff;font-size:20px">✕</button></div>';
+ var tabs='<div style="display:flex;gap:8px;padding:10px 12px;overflow-x:auto">'+
+  CHANNELS.map(function(c,i){return '<button class="nx87ch" data-ch="'+c+'" style="flex:none;border:1px solid #6d4bd8;background:'+(i?'transparent':'#6d4bd8')+';color:#fff;border-radius:16px;padding:6px 12px">'+c+'</button>'}).join('')+'</div>';
+ var body='<div id="nx87msgs" style="flex:1;overflow-y:auto;padding:16px;color:#cbbfff">正在连接全球大厅…</div>';
+ var foot='<div style="display:flex;gap:8px;padding:10px 12px calc(env(safe-area-inset-bottom,0px) + 10px);background:#1c0d38"><input id="nx87in" placeholder="输入消息…" style="flex:1;border-radius:18px;border:1px solid #6d4bd8;background:#12081f;color:#fff;padding:10px 14px"><button id="nx87send" style="border:0;border-radius:18px;background:#6d4bd8;color:#fff;padding:0 18px">发送</button></div>';
+ p.innerHTML=head+tabs+body+foot;document.body.appendChild(p);
+ document.getElementById('nx87close').onclick=function(){p.remove()};
+ p.querySelectorAll('.nx87ch').forEach(function(b){b.onclick=function(){
+  p.querySelectorAll('.nx87ch').forEach(function(x){x.style.background='transparent'});
+  b.style.background='#6d4bd8';connect(b.getAttribute('data-ch'));};});
+ document.getElementById('nx87send').onclick=send;
+ connect('全球大厅');}
+function connect(ch){var box=document.getElementById('nx87msgs');if(!box)return;
+ box.textContent='正在连接「'+ch+'」…';
+ fetch('https://nexora-api.panpan88565.workers.dev/api/chat/global?channel='+
+  encodeURIComponent(ch),{credentials:'omit'}).then(function(r){
+  if(!r.ok)throw new Error(r.status);return r.json();}).then(function(d){
+  var msgs=(d&&d.messages)||[];
+  box.innerHTML=msgs.length?msgs.map(function(m){
+   return '<div style="margin:8px 0"><b>'+String(m.from||'用户')+'</b> '+
+    String(m.text||'')+'</div>'}).join(''):'暂无消息,来说第一句吧。';
+ }).catch(function(){box.textContent='聊天服务器尚未接通,消息不会丢失造假显示;接通后此处自动显示全球大厅消息。';});}
+function send(){var inp=document.getElementById('nx87in');var box=document.getElementById('nx87msgs');
+ if(!inp||!inp.value.trim())return;
+ fetch('https://nexora-api.panpan88565.workers.dev/api/chat/global',{method:'POST',
+  headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({text:inp.value.trim()})}).then(function(r){
+  if(!r.ok)throw new Error(r.status);inp.value='';connect('全球大厅');
+ }).catch(function(){if(box)box.textContent='发送失败:聊天服务器尚未接通,你的输入已保留。';});}
+function chatBtn(){try{if(!document.body||document.getElementById('nx87chatbtn'))return;
+ var b=document.createElement('button');b.id='nx87chatbtn';b.textContent='🌐 Global Chat';
+ b.style.cssText='position:fixed;right:12px;bottom:calc(env(safe-area-inset-bottom,0px) + 128px);z-index:2147483644;border:0;border-radius:18px;background:rgba(109,75,216,.92);color:#fff;padding:8px 12px;font-size:12px';
+ b.onclick=chatPanel;document.body.appendChild(b);}catch(e){}}
+
+/* 版本标记87 */
+function badge(){try{['nx86badge','nx85badge'].forEach(function(id){
+  var o=document.getElementById(id);if(o)o.remove();});
+ if(!document.body||document.getElementById('nx87badge'))return;
+ var d=document.createElement('div');d.id='nx87badge';d.textContent=VER;
+ d.style.cssText='position:fixed;left:8px;bottom:calc(env(safe-area-inset-bottom,0px) + 64px);z-index:2147483646;color:#fff;background:rgba(0,0,0,.55);padding:2px 7px;border-radius:8px;font-size:11px;pointer-events:none';
+ document.body.appendChild(d);setTimeout(function(){d.remove()},8000);}catch(e){}}
+function boot(){truthScan();chatBtn();badge();}
+if(document.body)boot();else document.addEventListener('DOMContentLoaded',boot);
+setInterval(truthScan,3000);
+window.NX87={ver:VER,poolOf:poolOf,rank:rank,learn:learn,truthScan:truthScan,
+ chat:chatPanel,state:function(){return{ver:VER,metrics:metrics.length,
+  lastMetrics:metrics.slice(-5),interest:interest,
+  channels:CHANNELS};}};
+})();
