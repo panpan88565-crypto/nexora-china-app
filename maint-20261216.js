@@ -8935,3 +8935,108 @@ window.NX84.state=function(){var c=currentInfo(),o=idx();
 log('boot','4.18.84');
 })();
 
+
+/* NX85 (4.18.85) 更新闪退+退登修复。
+ 根因:①loader更新后reload,旧模块(nx45/46/47/49等)各自reload,
+   sessionStorage标记在WebView重建时丢失→反复重载=闪退感;
+ ②登录备份nx82session只在NX82 enter()时写,壳原生登录/更新前
+   已登录用户无备份,更新重载后token/me被壳或清理逻辑清掉→退登;
+ ③removeItem拦截层多层叠加顺序不定。
+ 修复:登录态双备份持续镜像+启动即恢复;受保护键remove/clear
+ 最终拦截(手动退出放行);reload每版本至多1次节流;版本标记85。 */
+(function(){'use strict';if(window.NX85)return;window.NX85={ver:'4.18.85'};
+var logBuf=[];function log(a,b){logBuf.push(a+':'+b);if(logBuf.length>40)logBuf.shift();}
+try{localStorage.setItem('nx85ver','4.18.85');}catch(e){}
+var PROTECT=['nexcn.token','nexcn.me','nexcn.db','nexcn.serverSession','nx82session','nx85session'];
+function ls(k){try{return localStorage.getItem(k);}catch(e){return null;}}
+function rawSet(k,v){try{Storage.prototype.setItem.call(localStorage,k,v);}catch(e){}}
+function loggedOut(){return !!ls('nx82loggedOut');}
+/* 启动恢复:token/me缺失但备份在→立即恢复,不等NX82 breakLoop */
+function restore(){try{
+ if(loggedOut())return false;
+ var t=ls('nexcn.token'),me=ls('nexcn.me');
+ if(t&&me)return true;
+ var bk=null;try{bk=JSON.parse(ls('nx85session')||ls('nx82session')||'null');}catch(e){}
+ if(bk&&bk.token&&bk.me){rawSet('nexcn.token',bk.token);
+  rawSet('nexcn.me',typeof bk.me==='string'?bk.me:JSON.stringify(bk.me));
+  log('restore','ok');return true;}
+ return false;}catch(e){return false;}}
+restore();
+/* 持续镜像:已登录时把token/me镜像到双备份(壳登录也覆盖) */
+function mirror(){try{
+ if(loggedOut())return;
+ var t=ls('nexcn.token'),me=ls('nexcn.me');
+ if(!t||!me)return;
+ var meObj=null;try{meObj=JSON.parse(me);}catch(e){}
+ if(!meObj||!meObj.email)return;
+ var bk=JSON.stringify({token:t,me:meObj,at:Date.now()});
+ if(ls('nx85session')!==bk)rawSet('nx85session',bk);
+ if(!ls('nx82session'))rawSet('nx82session',bk);
+}catch(e){}}
+mirror();setInterval(function(){restore();mirror();},1000);
+document.addEventListener('DOMContentLoaded',function(){restore();mirror();});
+/* 受保护键最终拦截:非手动退出时remove/clear一律忽略 */
+var prevRemove=Storage.prototype.removeItem;
+Storage.prototype.removeItem=function(k){
+ try{if(this===localStorage&&PROTECT.indexOf(k)>=0&&!loggedOut()){
+  log('block-remove',k);return;}}catch(e){}
+ return prevRemove.apply(this,arguments);};
+var prevClear=Storage.prototype.clear;
+Storage.prototype.clear=function(){
+ try{if(this===localStorage&&!loggedOut()){log('block-clear','');return;}}catch(e){}
+ return prevClear.apply(this,arguments);};
+/* reload节流:同版本10分钟至多1次,断更新闪退循环 */
+try{var prevReload=window.location.reload.bind(window.location);
+ window.location.reload=function(){try{
+  var now=Date.now(),last=+ls('nx85reloadAt')||0;
+  if(now-last<600000){log('block-reload','throttle');return;}
+  rawSet('nx85reloadAt',String(now));}catch(e){}
+  return prevReload();};}catch(e){}
+/* 手动退出:清备份,拦截放行 */
+document.addEventListener('click',function(e){try{
+ var t=e.target;
+ if(t&&(t.id==='logoutBtn'||(t.closest&&t.closest('#logoutBtn')))){
+  rawSet('nx82loggedOut','1');
+  try{prevRemove.call(localStorage,'nx85session');}catch(x){}
+  try{prevRemove.call(localStorage,'nx82session');}catch(x){}
+  log('logout','user');}}catch(err){}},true);
+/* 版本标记85 */
+function badge(){try{['nx78badge','nx79badge','nx80badge','nx81badge',
+ 'nx82badge','nx83badge','nx84badge'].forEach(function(id){
+  var o=document.getElementById(id);if(o)o.remove();});
+ if(!document.body||document.getElementById('nx85badge'))return;
+ var d=document.createElement('div');d.id='nx85badge';
+ d.textContent='4.18.85';
+ d.style.cssText='position:fixed;left:8px;bottom:calc(env(safe-area-inset-bottom,0px) + 64px);z-index:2147483646;color:#fff;background:rgba(0,0,0,.55);padding:2px 7px;border-radius:8px;font-size:11px;pointer-events:none';
+ document.body.appendChild(d);
+ setTimeout(function(){d.remove();},8000);}catch(e){}}
+if(document.body)badge();
+else document.addEventListener('DOMContentLoaded',badge);
+window.NX85.state=function(){return{ver:'4.18.85',
+ loggedIn:!!(ls('nexcn.token')&&ls('nexcn.me')),
+ backup:!!ls('nx85session'),log:logBuf.slice()};};
+log('boot','4.18.85');
+})();
+/* NX85b VPN检测仅提示不拦截:地区门不挡人,edition剥离防403 */
+(function(){'use strict';
+var prompted=false;
+function hideRegion(){try{var rg=document.getElementById('regionGate');
+ if(rg&&!rg.hidden){rg.hidden=true;rg.style.display='none';
+  if(!prompted&&document.body){prompted=true;
+   var d=document.createElement('div');d.id='nx85vpnTip';
+   d.textContent='检测到VPN/海外网络，仅提示不拦截，可正常使用';
+   d.style.cssText='position:fixed;top:calc(env(safe-area-inset-top,0px) + 10px);left:50%;transform:translateX(-50%);z-index:2147483646;color:#fff;background:rgba(0,0,0,.6);padding:6px 12px;border-radius:999px;font-size:12px;pointer-events:none;white-space:nowrap';
+   document.body.appendChild(d);
+   setTimeout(function(){d.remove();},4000);}}}catch(e){}}
+hideRegion();setInterval(hideRegion,500);
+document.addEventListener('DOMContentLoaded',hideRegion);
+try{var pf=window.fetch;
+ window.fetch=function(url,opt){try{
+  if(opt&&opt.headers){
+   if(opt.headers instanceof Headers){opt.headers.delete('x-nexora-edition');}
+   else{delete opt.headers['x-nexora-edition'];delete opt.headers['X-Nexora-Edition'];}}
+  if(opt&&typeof opt.body==='string'&&opt.body.indexOf('edition')>=0){
+   try{var j=JSON.parse(opt.body);delete j.edition;opt.body=JSON.stringify(j);}catch(e){}}
+ }catch(e){}
+  return pf.apply(this,arguments);};}catch(e){}
+})();
