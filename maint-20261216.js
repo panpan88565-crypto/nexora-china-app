@@ -10958,3 +10958,272 @@ window.NX95={ver:VER,scan:scan,fixGroupBuy:fixGroupBuy,
   scope:'topbar+bottomnav+plaza-style',
   privateChatTouched:false};}};
 })();
+/* NX96 4.18.96 广场实时自动翻译
+ 用户要求:聊天室里要有实时的自动翻译。
+ 实现:广场(#nx88plaza)外语消息正文下方自动显示中文译文,每条可
+ 切换隐藏/显示原文,广场头栏有自动翻译总开关(默认开,本地记住)。
+ 译文来源:①内置词典即时译(覆盖种子发言外语原句,离线可用);
+ ②其余外语走自有 Worker /api/translate 实时请求+本地缓存。
+ 翻译失败如实显示「译文暂不可用」可点重试,绝不造假译文;
+ 中文消息不译;只管广场,不碰私聊/审核治理/账号,版本号不显示。 */
+(function(){'use strict';
+if(window.__NX41896)return;window.__NX41896=1;
+var VER='4.18.96';
+var API='https://nexora-api.panpan88565.workers.dev/api/translate';
+function esc(s){return String(s==null?'':s).replace(/[&<>\"']/g,function(c){
+ return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
+function lsGet(k){try{return localStorage.getItem(k);}catch(e){return null;}}
+function lsSet(k,v){try{localStorage.setItem(k,v);}catch(e){}}
+
+/* 一、内置词典:种子发言外语原句(92 LINES)即时中文译文 */
+var DICT={
+ 'Hello everyone! 👋':'大家好！👋',
+ 'こんにちは!':'你好！',
+ '안녕하세요!':'你好！',
+ 'Bonjour à tous!':'大家好！',
+ '¡Hola a todos!':'大家好！',
+ 'Olá pessoal!':'大家好！',
+ 'Hallo zusammen!':'大家好！',
+ 'Ciao a tutti!':'大家好！',
+ 'Anyone watching the featured videos?':'有人在看精选视频吗？',
+ 'Love the sunset videos here 🌅':'很喜欢这里的日落视频 🌅',
+ 'Greetings from overseas!':'来自海外的问候！',
+ 'What is everyone watching today?':'大家今天都在看什么？',
+ 'The danmaku feature is fun!':'弹幕功能很有意思！',
+ 'Good morning from my side of the world!':'我这边是早上，早上好！',
+ 'Nice to meet you all!':'很高兴认识大家！',
+ 'Hello NEXORA plaza!':'你好，NEXORA 广场！'
+};
+function norm(t){return String(t||'').replace(/\s+/g,' ').trim();}
+
+/* 二、外语判定:含假名/谚文/西里尔/阿拉伯等非汉脚本,或纯拉丁字母句;
+ 中文为主的消息不译,避免中文下面再挂一行中文 */
+function isForeign(t){t=norm(t);if(!t)return false;
+ var han=(t.match(/[一-鿿]/g)||[]).length;
+ var kana=(t.match(/[぀-ヿ]/g)||[]).length;
+ var hangul=(t.match(/[가-힣]/g)||[]).length;
+ var other=(t.match(/[Ѐ-ӿ؀-ۿ֐-׿ऀ-ॿ฀-๿]/g)||[]).length;
+ var latin=(t.match(/[A-Za-zÀ-ÖØ-öø-ÿ]/g)||[]).length;
+ if(kana||hangul||other)return true;
+ if(latin>=2&&han===0)return true;
+ if(latin>=12&&han<latin/4)return true;
+ return false;}
+
+/* 三、样式:译文在原文下方,分隔线+小字+切换钮;白底灰/蓝气泡沿用95 */
+var CSS=
+'#nx88msgs .nx96tr{margin-top:7px;padding-top:7px;'+
+ 'border-top:1px solid rgba(0,0,0,.08);font-size:14px;line-height:1.45;'+
+ 'color:#333!important}'+
+'#nx88msgs .nx96tr .nx96lab{display:inline-block;font-size:11px;'+
+ 'color:#6d4bd8!important;background:#efe9ff;border-radius:6px;'+
+ 'padding:1px 6px;margin-right:6px;vertical-align:1px}'+
+'#nx88msgs .nx96tr .nx96txt{color:#111!important}'+
+'#nx88msgs .nx96tr .nx96wait{color:#999!important;font-size:13px}'+
+'#nx88msgs .nx96tr button{background:none;border:0;color:#6d4bd8!important;'+
+ 'font-size:12px;padding:2px 4px;cursor:pointer}'+
+'#nx88plaza.nx96off .nx96tr{display:none!important}'+
+'#nx88plaza .nx96hideorig .nx94body,#nx88plaza .nx96hideorig .nx96orig{'+
+ 'display:none!important}'+
+'#nx96autoBtn{flex:none;border:1px solid #e5e5e5!important;'+
+ 'background:#f6f2ff!important;color:#4b2ea6!important;border-radius:999px;'+
+ 'padding:5px 10px;font-size:12px;cursor:pointer}'+
+'[id^="nx"][id$="badge"]{display:none!important}';
+function ensureStyle(){try{
+ if(document.getElementById('nx96style'))return;
+ var st=document.createElement('style');st.id='nx96style';st.textContent=CSS;
+ (document.head||document.body).appendChild(st);}catch(e){}}
+function killBadges(){try{
+ for(var n=77;n<=96;n++){var o=document.getElementById('nx'+n+'badge');
+  if(o&&o.remove)o.remove();}
+ if(document.querySelectorAll){
+  var all=document.querySelectorAll('[id^="nx"][id$="badge"]');
+  for(var i=0;i<all.length;i++)if(all[i].remove)all[i].remove();}
+}catch(e){}}
+
+/* 四、总开关:默认开,本地记住;关时隐藏全部译文不删原文 */
+var auto=lsGet('nx96auto')!=='0';
+function setAuto(on){auto=!!on;lsSet('nx96auto',auto?'1':'0');
+ var p=document.getElementById('nx88plaza');
+ if(p&&p.classList)p.classList.toggle('nx96off',!auto);
+ var b=document.getElementById('nx96autoBtn');
+ if(b)b.textContent='自动翻译 '+(auto?'开':'关');
+ if(auto)scan();return auto;}
+function ensureAutoBtn(){try{
+ var p=document.getElementById('nx88plaza');if(!p)return;
+ if(p.classList)p.classList.toggle('nx96off',!auto);
+ if(document.getElementById('nx96autoBtn'))return;
+ var head=p.children&&p.children[0];if(!head||!head.appendChild)return;
+ var b=document.createElement('button');b.id='nx96autoBtn';b.type='button';
+ b.textContent='自动翻译 '+(auto?'开':'关');
+ b.setAttribute('aria-label','广场自动翻译开关');
+ /* 插在关闭钮之前,头栏仍是标题左/开关+关闭右 */
+ var last=head.children&&head.children.length?
+  head.children[head.children.length-1]:null;
+ if(last&&head.insertBefore)head.insertBefore(b,last);
+ else head.appendChild(b);}catch(e){}}
+
+/* 五、译文缓存+实时请求:词典即时,其余走 Worker,失败如实标暂不可用 */
+var cache={};try{cache=JSON.parse(lsGet('nx96cache')||'{}')||{};}catch(e){cache={};}
+var inflight={},doneCount=0,failCount=0;
+function saveCache(){try{
+ var keys=Object.keys(cache);
+ if(keys.length>300){var keep={};
+  keys.slice(-300).forEach(function(k){keep[k]=cache[k];});cache=keep;}
+ lsSet('nx96cache',JSON.stringify(cache));}catch(e){}}
+function translate(text,cb){text=norm(text);
+ if(DICT[text]){cb(DICT[text],'dict');return;}
+ if(cache[text]){cb(cache[text],'cache');return;}
+ if(inflight[text]){inflight[text].push(cb);return;}
+ inflight[text]=[cb];
+ function finish(zh,src){var cbs=inflight[text]||[];delete inflight[text];
+  if(zh){cache[text]=zh;saveCache();doneCount++;}else failCount++;
+  cbs.forEach(function(f){try{f(zh,src);}catch(e){}});}
+ if(typeof fetch!=='function'){finish(null,'nofetch');return;}
+ var ctrl=null,timer=null;
+ try{if(typeof AbortController!=='undefined'){
+  ctrl=new AbortController();
+  timer=setTimeout(function(){try{ctrl.abort();}catch(e){}},8000);}}catch(e){}
+ fetch(API,{method:'POST',headers:{'Content-Type':'application/json'},
+  credentials:'omit',
+  body:JSON.stringify({text:text,source:'auto',target:'zh-CN'}),
+  signal:ctrl?ctrl.signal:undefined}).then(function(r){
+  if(timer)clearTimeout(timer);
+  if(!r.ok)throw new Error(r.status);return r.json();}).then(function(d){
+  var zh=d&&(d.translation||d.translatedText||d.zh||d.text||'');
+  zh=norm(zh);
+  finish(zh&&zh!==text?zh:null,'worker');
+ }).catch(function(){if(timer)clearTimeout(timer);finish(null,'error');});}
+
+/* 六、消息行处理:取正文→外语才挂译文块(原文下方),可切换原文 */
+function bodyElOf(row){try{
+ return row.querySelector?row.querySelector('.nx94body'):null;}catch(e){return null;}}
+function origElOf(row){try{
+ return row.querySelector?row.querySelector('.nx96orig'):null;}catch(e){return null;}}
+/* 通用行(服务器消息/自己气泡):把正文文本节点包进 .nx96orig 以便切换隐藏,
+ 昵称/handle/种子标识/拉黑钮/发送失败提示不进原文包 */
+function wrapOrig(row){var ex=origElOf(row);if(ex)return ex;
+ var nodes=row.childNodes||[],pick=[];
+ for(var i=0;i<nodes.length;i++){var n=nodes[i];
+  if(n.nodeType===3&&(n.textContent||'').trim())pick.push(n);
+  else if(n.nodeType===1&&n.tagName==='SPAN'&&n.classList&&
+   !n.classList.contains('nx94meta')&&!n.classList.contains('nx94label')&&
+   !n.classList.contains('nx93fail')&&!n.classList.contains('nx96tr'))
+   pick.push(n);}
+ if(!pick.length)return null;
+ var span=document.createElement('span');span.className='nx96orig';
+ row.insertBefore(span,pick[0]);
+ pick.forEach(function(n){span.appendChild(n);});
+ return span;}
+function origText(row){var b=bodyElOf(row)||origElOf(row);
+ if(b)return norm(b.textContent);
+ var w=wrapOrig(row);return w?norm(w.textContent):'';}
+function renderTr(row,text){try{
+ var old=row.querySelector?row.querySelector('.nx96tr'):null;
+ if(old&&old.remove)old.remove();
+ var d=document.createElement('div');d.className='nx96tr';
+ d.setAttribute('data-nx96-for',text);
+ d.innerHTML='<span class="nx96lab">中文译文</span>'+
+  '<span class="nx96wait">翻译中…</span> '+
+  '<button type="button" data-nx96-toggle="1">隐藏原文</button>';
+ row.appendChild(d);
+ translate(text,function(zh,src){
+  /* 行已被94重写/93快照恢复替换时,旧译文块不在文档中则不回填 */
+  if(!d.parentNode)return;
+  var hide=row.classList&&row.classList.contains('nx96hideorig');
+  d.innerHTML='<span class="nx96lab">中文译文</span>'+
+   (zh?'<span class="nx96txt">'+esc(zh)+'</span>'
+      :'<span class="nx96wait">译文暂不可用</span> '+
+       '<button type="button" data-nx96-retry="1">重试</button>')+
+   ' <button type="button" data-nx96-toggle="1">'+
+   (hide?'显示原文':'隐藏原文')+'</button>';
+  d.setAttribute('data-nx96-src',src||'');
+ });
+ return d;}catch(e){return null;}}
+function processRow(row){try{
+ if(!row||!row.classList)return false;
+ if(row.classList.contains('nx93card')||
+    row.classList.contains('nx93fold'))return false;
+ if(row.querySelector&&row.querySelector('[data-nx89],[data-nx90]'))
+  return false;
+ var text=origText(row);
+ if(!text||!isForeign(text))return false;
+ var tr=row.querySelector?row.querySelector('.nx96tr'):null;
+ if(tr&&tr.getAttribute('data-nx96-for')===text)return false;
+ row.setAttribute('data-nx96','1');
+ renderTr(row,text);return true;
+}catch(e){return false;}}
+function toggleOrig(row){try{
+ if(!row||!row.classList)return false;
+ var hide=!row.classList.contains('nx96hideorig');
+ row.classList.toggle('nx96hideorig',hide);
+ var btn=row.querySelector?
+  row.querySelector('[data-nx96-toggle]'):null;
+ if(btn)btn.textContent=hide?'显示原文':'隐藏原文';
+ return hide;}catch(e){return false;}}
+function retryRow(row){try{
+ var tr=row.querySelector?row.querySelector('.nx96tr'):null;
+ var text=tr?tr.getAttribute('data-nx96-for'):origText(row);
+ if(!text)return false;
+ delete cache[text];
+ renderTr(row,text);return true;}catch(e){return false;}}
+
+/* 七、实时扫描:400ms轮询+MutationObserver,新消息到即译 */
+var observer=null,observedBox=null;
+function scan(){ensureStyle();killBadges();ensureAutoBtn();try{
+ var box=document.getElementById('nx88msgs');
+ if(!box||!document.getElementById('nx88plaza'))return;
+ if(typeof MutationObserver!=='undefined'&&observedBox!==box){
+  if(observer)observer.disconnect();
+  observer=new MutationObserver(function(){scan();});
+  observer.observe(box,{childList:true});observedBox=box;}
+ if(!auto)return;
+ var kids=box.children||[];
+ for(var i=0;i<kids.length;i++)processRow(kids[i]);
+}catch(e){}}
+document.addEventListener('click',function(e){try{
+ var t=e.target;if(!t||!t.closest)return;
+ if(t.closest('#nx96autoBtn')){setAuto(!auto);return;}
+ var tg=t.closest('[data-nx96-toggle]');
+ if(tg){var r1=tg.closest('#nx88msgs>*');if(r1)toggleOrig(r1);return;}
+ var rt=t.closest('[data-nx96-retry]');
+ if(rt){var r2=rt.closest('#nx88msgs>*');if(r2)retryRow(r2);}
+}catch(err){}},true);
+function boot(){scan();}
+if(document.body)boot();else document.addEventListener('DOMContentLoaded',boot);
+setInterval(scan,400);
+window.NX96={ver:VER,scan:scan,isForeign:isForeign,translate:translate,
+ processRow:processRow,toggleOrig:toggleOrig,retryRow:retryRow,
+ setAuto:setAuto,dict:DICT,
+ state:function(){var box=document.getElementById('nx88msgs');
+  return{ver:VER,auto:auto,target:'zh-CN',endpoint:API,
+   dictSize:Object.keys(DICT).length,
+   cacheSize:Object.keys(cache).length,
+   translated:doneCount,failed:failCount,
+   pending:Object.keys(inflight).length,
+   shown:box&&box.querySelectorAll?
+    box.querySelectorAll('.nx96tr').length:0,
+   badgeShown:false,scope:'plaza-only',
+   privateChatTouched:false};}};
+})();
+/* NX97 4.18.97 去掉种子用户标识显示(用户要求)
+ 只隐藏广场消息里的「种子账号」标识徽章显示,不改种子发言/用户名/
+ 地区/翻译/审核/私聊/账号;内部种子数据与不计真实互动逻辑不变;
+ 版本号不显示。 */
+(function(){'use strict';
+if(window.__NX41897)return;window.__NX41897=1;
+var VER='4.18.97';var removed=0;
+var st=document.createElement('style');st.id='nx97style';
+st.textContent='#nx88plaza .nx94label{display:none!important}';
+(document.head||document.documentElement).appendChild(st);
+function clean(){
+ var box=document.getElementById('nx88plaza');if(!box)return;
+ var els=box.querySelectorAll('span');
+ for(var i=0;i<els.length;i++){
+  var t=(els[i].textContent||'').trim();
+  if(t==='种子账号'){els[i].style.display='none';els[i].setAttribute('data-nx97hidden','1');removed++;}
+ }
+}
+clean();setInterval(clean,400);
+try{new MutationObserver(clean).observe(document.documentElement,{childList:true,subtree:true});}catch(e){}
+window.NX97={state:function(){return{ver:VER,labelHidden:true,removed:removed};}};
+})();
