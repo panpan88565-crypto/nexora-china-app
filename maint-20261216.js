@@ -7421,3 +7421,16 @@ window.NX76={ver:'4.18.76',sanitize:sanitize,fixA1:fixA1,
 try{localStorage.setItem('nx76log',JSON.stringify(
  {at:Date.now(),fixes:fixes}));}catch(e){}
 })();
+
+/* NX78 (4.18.78): version marker + seen sanitize retained from 77.
+   Root cause: shell 4.18.5 has NO maint loader (index.html no maint script,
+   dex no update URL), so resource deploys 69-77 never executed on device.
+   Fix requires nx78-loader.js inlined in next APK; this maint then self-updates. */
+(function(){'use strict';if(window.NX78)return;window.NX78={ver:'4.18.78'};
+try{localStorage.setItem('nx78ver','4.18.78');}catch(e){}
+function badge(){if(!document.body||document.getElementById('nx78badge'))return;
+ var d=document.createElement('div');d.id='nx78badge';d.textContent='4.18.78';
+ d.style.cssText='position:fixed;left:8px;bottom:calc(env(safe-area-inset-bottom,0px) + 64px);z-index:2147483646;color:#fff;background:rgba(0,0,0,.55);padding:2px 7px;border-radius:8px;font-size:11px;pointer-events:none';
+ document.body.appendChild(d);setTimeout(function(){d.remove();},8000);}
+if(document.body)badge();else document.addEventListener('DOMContentLoaded',badge);
+})();
