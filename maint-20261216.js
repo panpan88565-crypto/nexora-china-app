@@ -7232,3 +7232,138 @@ window.NX75={ver:'4.18.75',decide:decide,candidates:candidates,
    currentTime:v?(v.currentTime||0):0,log:logBuf.slice()};}};
 log('boot','4.18.75');
 })();
+
+
+/* NX76 (4.18.76) 紧急修复:真机「视频加载失败:Cannot read
+   properties of undefined (reading 'seen')」视频全没了。
+   定位(证据见REPORT-76.md):NX75模块本身无.seen引用(全文件
+   grep证实),75=74+尾部追加(diff证实),不是收权破坏feed结构;
+   报错文案来自壳social.js loadVideoFeed的catch。壳内多处对
+   localStorage轮播状态无空值守卫:
+   - social.js:3218-3219 a1round存为"null"时JSON.parse得null,
+     (st.seen||[])直接抛reading 'seen'(与真机文案逐字吻合);
+   - a1.js:14,16 round为null/缺seen时round.seen.indexOf抛;
+   - remote-rotation.js:174,184-185,254-255 state.seen缺失时
+     .map/.indexOf/.push抛;ensureNext的next无seen字段。
+   重启(75下发后)首次走完整loadVideoFeed即触发,feed整屏被
+   catch替换成报错,视频全没。
+   NX76:1)状态净化:启动即修a1round/flowBatch残缺结构
+   (null/非对象/seen非数组/ids非数组/next残缺),只动轮播
+   状态两键,绝不清登录/localdb;2)loadVideoFeed包装:调用前
+   净化,seen类报错净化后自动重试一次;3)报错屏看门狗:feed
+   显示「视频加载失败…seen」时净化+自动重载(限5次防循环);
+   4)NXA1_ROTATION.mark/reset、NX_REMOTE_ROTATION.onSeen
+   try包装防再抛。NX75单一控制器原样保留。 */
+(function(){'use strict';if(window.NX76)return;
+try{localStorage.setItem('nx76ver','4.18.76');}catch(e){}
+function isObj(x){return !!x&&typeof x==='object'&&!Array.isArray(x);}
+function arr(x){return Array.isArray(x)?x.filter(function(v){
+ return v!==null&&v!==undefined;}):[];}
+function read(k){try{var v=localStorage.getItem(k);
+ return v?JSON.parse(v):undefined;}catch(e){return undefined;}}
+function write(k,v){try{localStorage.setItem(k,JSON.stringify(v));
+ return true;}catch(e){return false;}}
+function remove(k){try{localStorage.removeItem(k);}catch(e){}}
+/* 纯净化(可单测):输入解析值,输出修复值或null(应删除) */
+function fixA1(v){
+ if(!isObj(v))return{round:1,seen:[]};
+ return{round:(typeof v.round==='number'&&v.round>0)?v.round:1,
+  seen:arr(v.seen)};}
+function fixFlow(v){
+ if(!isObj(v)||!Array.isArray(v.ids)||!v.ids.length)return null;
+ v.ids=arr(v.ids);if(!v.ids.length)return null;
+ v.seen=arr(v.seen);v.cycleSeen=arr(v.cycleSeen);
+ if(v.next!==undefined){
+  if(!isObj(v.next)||!Array.isArray(v.next.ids)||!v.next.ids.length)
+   delete v.next;
+  else{v.next.ids=arr(v.next.ids);v.next.seen=arr(v.next.seen);
+   v.next.cycleSeen=arr(v.next.cycleSeen);}}
+ return v;}
+var fixes=0;
+function sanitize(){
+ try{
+  var a=read('nexcn.a1round'),fa=fixA1(a);
+  if(JSON.stringify(a)!==JSON.stringify(fa)){
+   write('nexcn.a1round',fa);fixes++;}
+  var f=read('nexcn.flowBatch');
+  if(f!==undefined){var before=JSON.stringify(f),ff=fixFlow(f);
+   if(!ff){remove('nexcn.flowBatch');fixes++;}
+   else if(before!==JSON.stringify(ff)){
+    write('nexcn.flowBatch',ff);fixes++;}}
+  var db=read('nexcn.localdb');
+  if(isObj(db)&&db.flowBatch!==undefined){
+   var dbBefore=JSON.stringify(db.flowBatch),dbFix=fixFlow(db.flowBatch);
+   if(!dbFix){delete db.flowBatch;write('nexcn.localdb',db);fixes++;}
+   else if(dbBefore!==JSON.stringify(dbFix)){
+    db.flowBatch=dbFix;write('nexcn.localdb',db);fixes++;}}
+ }catch(e){}
+ return fixes;}
+sanitize();
+/* 包装loadVideoFeed:前净化,seen报错净化后重试一次 */
+var wrapped=false;
+function wrapFeed(){
+ try{
+  var app=window.NEXORA_APP;
+  if(!app||typeof app.loadVideoFeed!=='function'||wrapped)return;
+  var orig=app.loadVideoFeed;
+  app.loadVideoFeed=function(){
+   sanitize();
+   var r;
+   try{r=orig.apply(this,arguments);}
+   catch(e){
+    if(/seen/.test(String(e&&e.message||e))){
+     sanitize();return orig.apply(this,arguments);}
+    throw e;}
+   if(r&&typeof r.catch==='function'){
+    return r.catch(function(e){
+     if(/seen/.test(String(e&&e.message||e))){
+      sanitize();return orig.call(app);}
+     throw e;});}
+   return r;};
+  wrapped=true;
+ }catch(e){}}
+/* mark/onSeen防再抛(状态已被净化,这里只兜底) */
+function guardFns(){
+ try{var a=window.NXA1_ROTATION;
+  if(a&&!a.__nx76){a.__nx76=1;
+   ['mark','reset'].forEach(function(k){
+    if(typeof a[k]==='function'){var o=a[k];
+     a[k]=function(){sanitize();
+      try{return o.apply(this,arguments);}
+      catch(e){sanitize();try{return o.apply(this,arguments);}
+       catch(x){return undefined;}}};}});}}catch(e){}
+ try{var r=window.NX_REMOTE_ROTATION;
+  if(r&&typeof r.onSeen==='function'&&!r.__nx76){r.__nx76=1;
+   var oo=r.onSeen;
+   r.onSeen=function(){sanitize();
+    try{return oo.apply(this,arguments);}
+    catch(e){sanitize();return false;}};}}catch(e){}}
+/* 报错屏看门狗:已显示seen报错时净化+自动重载,限次防循环 */
+var recoveries=0,lastRecover=0;
+function watchdog(){
+ try{
+  wrapFeed();guardFns();
+  var feed=document.getElementById('videoFeed');if(!feed)return;
+  var t=feed.textContent||'';
+  if(t.indexOf('视频加载失败')<0||t.indexOf('seen')<0)return;
+  if(feed.querySelector('.videoslide video'))return;
+  if(recoveries>=5||Date.now()-lastRecover<4000)return;
+  recoveries++;lastRecover=Date.now();
+  sanitize();
+  try{if(window.NX_REMOTE_ROTATION&&NX_REMOTE_ROTATION.refresh){
+   var pr=NX_REMOTE_ROTATION.refresh();
+   if(pr&&pr.then){pr.then(function(){reload();},function(){reload();});
+    return;}}}catch(e){}
+  reload();
+ }catch(e){}}
+function reload(){
+ try{if(window.NEXORA_APP&&NEXORA_APP.loadVideoFeed)
+  NEXORA_APP.loadVideoFeed();}catch(e){}}
+watchdog();
+setInterval(watchdog,1000);
+window.NX76={ver:'4.18.76',sanitize:sanitize,fixA1:fixA1,
+ fixFlow:fixFlow,state:function(){return{fixes:fixes,
+  recoveries:recoveries,wrapped:wrapped};}};
+try{localStorage.setItem('nx76log',JSON.stringify(
+ {at:Date.now(),fixes:fixes}));}catch(e){}
+})();
