@@ -3,7 +3,7 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "4e8cbf0a7dae474d9566a1c478ab7bfa153bab0ddd0b4ee766d702f8233ac35c",
+      "hash": "51a9c8f44369a6e883fbaeaa8665f5f9d42e2369522eaced2f6f68e683baec45",
       "mirrors": [
         "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
@@ -11,14 +11,14 @@
         "https://fastly.jsdelivr.net/gh/panpan88565-crypto/nexora-china-app@main/maint-20261216.js"
       ],
       "path": "maint-20261216.js",
-      "size": 1204249,
+      "size": 1208799,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     }
   ],
-  "generatedAt": "2026-12-20T01:45:00+08:00",
+  "generatedAt": "2026-12-20T01:50:00+08:00",
   "minShellVersion": 36,
-  "notes": "国际版资源热更新（非APK安装包更新）：唯一国际版，保留大陆用户权利不屏蔽IP不强制VPN，简体中文；APK与资源更新分离，弹幕裁剪，数据原样保留。",
-  "resourceVersion": "4.18.175",
+  "notes": "P0播放器紧急资源热更新（非APK更新）：真实播放状态监控首帧、有声无画去遮挡恢复、单实例门防争抢；数据原样保留。",
+  "resourceVersion": "4.18.176",
   "shellVersion": 72,
   "targetVersion": "4.18.6",
   "updatePolicy": {

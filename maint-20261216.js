@@ -22058,3 +22058,106 @@ window.NX175={ver:'4.18.175',config:CONFIG,guard:guard,
   fetchRewritten:fetchRewritten,dataTouched:false};}};
 })();
 /*NX175_END*/
+/* NX176 4.18.176 P0播放器紧急:真实播放状态监控(请求/接受/
+   缓冲/首帧framed/有声无画/错误分开记,不凭playing宣称正常);
+   m3Play单实例门(同条700ms内重复调用拦截,防多守卫争抢
+   Surface);有声无画>3.5s去遮挡(藏占位/模糊盖层+祖先透明,
+   让原生Surface透出)+微seek恢复一次/条。含113-175,
+   数据零触碰,不升版本,无新interval。暂缓非必要功能。 */
+(function(){'use strict';if(window.__NX176)return;window.__NX176=1;
+var log=[],requests=0,framedCount=0,anomalies=0,recoveries=0,
+    blockedDup=0,errors=0,firstFrameMs=[],lastPlay=null,
+    pending={},recovered={};
+function now(){return Date.now();}
+function push(e){log.push(e);if(log.length>100)log.shift();}
+function classify(ev,elapsedMs){
+ if(!ev||!ev.type)return 'unknown';
+ if(ev.type==='framed')return 'framed';
+ if(ev.type==='fail'||ev.type==='error')return 'error';
+ if(ev.type==='buffering')return 'buffering';
+ if(ev.type==='ended')return 'ended';
+ if(ev.type==='progress'||ev.type==='line'){
+  return (elapsedMs>3500)?'playing-no-frame':'playing';}
+ return ev.type;}
+function isAudioNoFrame(pos,framed,elapsedMs){
+ return pos>0&&!framed&&elapsedMs>3500;}
+function shouldBlock(last,id,t){
+ return !!(last&&last.id===id&&(t-last.t)<700);}
+function firstFrameRate(){
+ return requests?Math.round(framedCount/requests*1000)/10:null;}
+function revealSurface(root){var n=0;try{root=root||document;
+ if(!root.querySelectorAll)return 0;
+ var sels='.nx174-placeholder,.nx171-cover,.videocover,'+
+  '.nx-blur-fill,.blur-fill,[class*="letterbox"]';
+ var els=root.querySelectorAll(sels);
+ for(var i=0;i<els.length;i++){var el=els[i];
+  var slide=el.closest?el.closest('.videoslide'):null;
+  var active=!slide||(slide.classList&&
+   (slide.classList.contains('nx170-active')||
+    slide.classList.contains('active')));
+  if(active&&el.style&&el.style.display!=='none'){
+   el.style.display='none';n++;}
+  var p=slide;while(p&&p.style){
+   if(p.style.backgroundColor!=='transparent'){
+    p.style.backgroundColor='transparent';}
+   p=p.parentElement;if(p&&p.tagName==='BODY')break;}}
+ }catch(e){}return n;}
+function checkAnomaly(id){try{
+ var st=(window.NX145&&NX145.state)?NX145.state():null;
+ var p=pending[id];if(!p||!st)return;
+ var framed=(st.framedId===id);
+ var pos=st.pos||0;
+ if(isAudioNoFrame(pos,framed,now()-p.t)){
+  anomalies++;push({t:now(),id:id,stage:'audio-no-frame',
+   pos:pos,framed:false});
+  var revealed=revealSurface(document);
+  if(!recovered[id]){recovered[id]=1;recoveries++;
+   try{var b=window.NexoraNative;
+    if(b&&typeof b.m3Seek==='function')b.m3Seek(pos+0.01);
+   }catch(e){}
+   push({t:now(),id:id,stage:'recovery',revealed:revealed});}
+ }else if(framed){push({t:now(),id:id,stage:'framed-ok'});}
+}catch(e){}}
+try{var prevEv=window.__nxM3Event;
+ window.__nxM3Event=function(ev){try{
+  var p=ev&&pending[ev.id];
+  var stage=classify(ev,p?now()-p.t:0);
+  push({t:now(),id:ev&&ev.id,stage:stage,
+   pos:ev&&ev.pos,info:ev&&ev.info});
+  if(stage==='framed'&&p&&!p.framed){p.framed=true;
+   framedCount++;firstFrameMs.push(now()-p.t);}
+  if(stage==='error')errors++;
+ }catch(e){}
+  if(prevEv)try{return prevEv(ev);}catch(e){}};}catch(e){}
+try{var b0=window.NexoraNative;
+ if(b0&&typeof b0.m3Play==='function'&&!b0.__nx176){
+  var origPlay=b0.m3Play;
+  b0.m3Play=function(id,cands,fit,loop,pos){
+   var t=now();
+   if(shouldBlock(lastPlay,id,t)){blockedDup++;
+    push({t:t,id:id,stage:'dup-blocked'});return true;}
+   lastPlay={id:id,t:t};requests++;
+   pending[id]={t:t,framed:false};
+   push({t:t,id:id,stage:'requested'});
+   var ok=false;
+   try{ok=!!origPlay.call(b0,id,cands,'contain',loop,pos);}
+   catch(e){errors++;push({t:t,id:id,stage:'error',
+    info:String(e&&e.message||e)});}
+   push({t:now(),id:id,stage:ok?'accepted':'rejected'});
+   try{setTimeout(function(){checkAnomaly(id);},3600);}catch(e){}
+   return ok;};
+  b0.__nx176=1;}}catch(e){}
+window.NX176={ver:'4.18.176',classify:classify,
+ isAudioNoFrame:isAudioNoFrame,shouldBlock:shouldBlock,
+ revealSurface:revealSurface,checkAnomaly:checkAnomaly,
+ state:function(){var avg=firstFrameMs.length?
+   Math.round(firstFrameMs.reduce(function(a,b){return a+b;},0)/
+    firstFrameMs.length):null;
+  return{ver:'4.18.176',monitor:true,singleOwnerGate:true,
+   requests:requests,framed:framedCount,
+   firstFrameRatePct:firstFrameRate(),avgFirstFrameMs:avg,
+   anomalies:anomalies,recoveries:recoveries,
+   blockedDup:blockedDup,errors:errors,
+   log:log.slice(-20),dataTouched:false};}};
+})();
+/*NX176_END*/
