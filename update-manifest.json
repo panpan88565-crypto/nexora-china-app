@@ -3,18 +3,18 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "361f408803cb9ba5f81eeccf98a8c49a50cbb21adb48ebb75fb586050131dd0b",
+      "hash": "d886ab9c7fead5c8f0da443aa550101a7a172ef6bc8a9a0d7cca13acbc465501",
       "mirrors": [
         "https://gh-proxy.org/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
       ],
       "path": "maint-20261216.js",
-      "size": 684681,
+      "size": 690494,
       "url": "https://gh-proxy.org/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     },
     {
-      "hash": "c79472e088a589c5a11b9e88040594cb98715006e6229dfb00e4eb5bd57a9c1d",
+      "hash": "40a64b09c9a2c09cbe20e7ad932687ff51743b4fbda715697e91ad22051ca492",
       "mirrors": [
         "https://gh-proxy.org/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maintenance.json",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maintenance.json",
@@ -25,10 +25,10 @@
       "url": "https://gh-proxy.org/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maintenance.json"
     }
   ],
-  "generatedAt": "2026-12-19T00:17:27Z",
+  "generatedAt": "2026-12-19T01:11:18Z",
   "minShellVersion": 36,
-  "notes": "105 精选慢/无法播修(精选板块播放器blob/R2低码率/低重试/gh-proxy原画有限切线+封面,不再直连大原画单源;NX75候选>586低重试提前到原画前;首帧零增长12s->7s;未出帧涓流不重置计时超阈切线);104精选标识+103注册重试/加载失败自动重试/预加载加速+102低码率优先杭州后备+101耐心+100-86保留,版本号不显示",
-  "resourceVersion": "4.18.105",
+  "notes": "106 seen崩修(全新安装flowBatch与本地池匹配<10时壳flow=null后读flow.seen必崩整屏黑;启动预防删失配批次+seen报错屏删批次直载推荐不先refresh+loadVideoFeed包装落定重试,只动轮播不清登录);105精选播放+104精选标识+103注册重试/加载失败自动重试/预加载加速+102低码率优先杭州后备+101耐心+100-86保留,版本号不显示",
+  "resourceVersion": "4.18.106",
   "shellVersion": 72,
   "targetVersion": "4.18.6",
   "updatePolicy": {

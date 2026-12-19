@@ -11970,3 +11970,139 @@ window.NX105={ver:VER,featured:FEAT.slice(),chain:chain105,
    featChain625:chain105(625,'',null),current:cur,
    badgeShown:false,privateChatTouched:false};}};
 })();
+/* NX106 4.18.106 seen崩修(用户2026-12-19 09:09全新重装截图:
+   「视频加载失败:Cannot read properties of undefined/null
+   (reading 'seen')」整屏黑,无视频)。
+   根因(壳social.js:3223-3232逐行核实):flowBatch存在但与本地
+   池匹配<10条时壳执行 else flow=null,紧接着仍读 flow.seen
+   ->必抛seen,catch把feed整屏换成报错。全新安装清单批次
+   已建、本地池只有starter/未合并时正中此路。旧NX76/77只
+   净化残缺结构(flowBatch结构合法,净化无事可做),看门狗
+   refresh+重载又走同一崩溃,次数耗尽后永久黑屏。
+   106:①启动预防:flowBatch与localdb远程帖重叠<10且feed
+   无视频时删失配批次(flowBatch+db.flowBatch),a1round
+   残缺重置;②报错屏看门狗:seen报错且无视频slide时删
+   失配批次后直接loadVideoFeed(不先refresh,避免重建失配
+   批次再崩),2.5s节流,成功出slide清计数;③包装
+   loadVideoFeed:落定后若仍seen报错屏,删批次重试至多2次。
+   只动轮播两键,绝不清登录/账号/广场/私聊,版本号不显示。 */
+(function(){'use strict';
+if(window.__NX418106)return;window.__NX418106=1;
+var VER='4.18.106';
+function isObj(x){return !!x&&typeof x==='object'&&!Array.isArray(x);}
+function read(k){try{var v=localStorage.getItem(k);
+ return v===null?undefined:JSON.parse(v);}catch(e){return '__bad__';}}
+function norm(id){return String(id||'').replace(/^p-remote-/,'');}
+function overlap106(flowIds,postIds){var set={},n=0;
+ (postIds||[]).forEach(function(id){set[norm(id)]=1;});
+ (flowIds||[]).forEach(function(id){if(set[norm(id)])n++;});
+ return n;}
+function mismatch106(flow,postIds){
+ if(!isObj(flow)||!Array.isArray(flow.ids)||!flow.ids.length)
+  return false;
+ return overlap106(flow.ids,postIds)<Math.min(10,flow.ids.length);}
+function isSeenCrash106(text,hasVideo){
+ return !hasVideo&&String(text||'').indexOf('视频加载失败')>=0
+  &&String(text||'').indexOf('seen')>=0;}
+var nukes=0,recovers=0,lastRecover=0,wrapped=false;
+function dbPostIds(db){var out=[];
+ if(isObj(db)&&Array.isArray(db.posts))db.posts.forEach(function(p){
+  if(p&&p.id)out.push(p.id);});
+ return out;}
+function nukeFlow(){var did=0;
+ try{if(localStorage.getItem('nexcn.flowBatch')!==null){
+  localStorage.removeItem('nexcn.flowBatch');did++;}}catch(e){}
+ try{var db=read('nexcn.localdb');
+  if(isObj(db)&&db.flowBatch!==undefined){delete db.flowBatch;
+   localStorage.setItem('nexcn.localdb',JSON.stringify(db));did++;}}
+ catch(e){}
+ try{var a=read('nexcn.a1round');
+  if(!isObj(a)||!Array.isArray(a.seen)){
+   localStorage.setItem('nexcn.a1round',
+    JSON.stringify({round:1,seen:[]}));did++;}}catch(e){}
+ if(did)nukes++;
+ return did;}
+function feedState(){try{
+  var feed=document.getElementById('videoFeed');
+  if(!feed)return{text:'',hasVideo:false};
+  return{text:feed.textContent||'',
+   hasVideo:!!feed.querySelector('.videoslide video')};
+ }catch(e){return{text:'',hasVideo:false};}}
+function preventive(){try{
+  var flow=read('nexcn.flowBatch');
+  if(!isObj(flow))return false;
+  var db=read('nexcn.localdb');
+  if(mismatch106(flow,dbPostIds(db))&&!feedState().hasVideo){
+   nukeFlow();return true;}
+ }catch(e){}
+ return false;}
+function reloadFeed(){try{
+  if(window.NEXORA_APP&&NEXORA_APP.loadVideoFeed)
+   return NEXORA_APP.loadVideoFeed();
+ }catch(e){}
+ return null;}
+function recover(){try{
+  var st=feedState();
+  if(st.hasVideo){recovers=0;return false;}
+  if(!isSeenCrash106(st.text,st.hasVideo))return false;
+  if(Date.now()-lastRecover<2500||recovers>=30)return false;
+  recovers++;lastRecover=Date.now();
+  nukeFlow();
+  try{var feed=document.getElementById('videoFeed');
+   if(feed)feed.innerHTML="<p class='muted'>正在恢复推荐…</p>";}
+  catch(e){}
+  reloadFeed();
+  return true;
+ }catch(e){return false;}}
+function wrapFeed(){try{
+  var app=window.NEXORA_APP;
+  if(!app||typeof app.loadVideoFeed!=='function'||wrapped)
+   return false;
+  var orig=app.loadVideoFeed;
+  app.loadVideoFeed=function(){
+   var self=this,args=arguments;
+   function settle(retries){
+    var st=feedState();
+    if(retries<2&&isSeenCrash106(st.text,st.hasVideo)){
+     nukeFlow();recovers++;
+     var r2;try{r2=orig.apply(self,args);}catch(e){return r2;}
+     if(r2&&typeof r2.then==='function')
+      return r2.then(function(){return settle(retries+1);},
+       function(){return settle(retries+1);});
+     return settle(retries+1);}
+    return undefined;}
+   var r;try{r=orig.apply(self,args);}catch(e){
+    if(/seen/.test(String(e&&e.message||e))){
+     nukeFlow();return orig.apply(self,args);}
+    throw e;}
+   if(r&&typeof r.then==='function')
+    return r.then(function(v){
+     var s=settle(0);return s===undefined?v:s;},
+     function(e){
+      if(/seen/.test(String(e&&e.message||e))){
+       nukeFlow();return orig.apply(self,args);}
+      throw e;});
+   settle(0);
+   return r;};
+  wrapped=true;return true;
+ }catch(e){return false;}}
+preventive();
+wrapFeed();
+setInterval(function(){wrapFeed();recover();},700);
+try{new MutationObserver(function(){recover();})
+ .observe(document.documentElement,{childList:true,subtree:true});}
+catch(e){}
+window.NX106={ver:VER,nukeFlow:nukeFlow,preventive:preventive,
+ recover:recover,mismatch:mismatch106,overlap:overlap106,
+ isSeenCrash:isSeenCrash106,
+ state:function(){var flow=read('nexcn.flowBatch');
+  var db=read('nexcn.localdb');var st=feedState();
+  return{ver:VER,nukes:nukes,recovers:recovers,wrapped:wrapped,
+   flowPresent:isObj(flow),
+   flowIds:isObj(flow)&&Array.isArray(flow.ids)?flow.ids.length:0,
+   overlap:isObj(flow)?overlap106(flow.ids,dbPostIds(db)):0,
+   mismatch:isObj(flow)?mismatch106(flow,dbPostIds(db)):false,
+   seenCrash:isSeenCrash106(st.text,st.hasVideo),
+   hasVideo:st.hasVideo,badgeShown:false,
+   privateChatTouched:false};}};
+})();
