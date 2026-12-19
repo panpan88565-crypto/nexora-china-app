@@ -3,32 +3,22 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "dba15f269f649466ebc372e5524b39d48505736a23bd260096ef3a4a9f287d53",
+      "hash": "4dc3274d1bdf83ea981ed9339b8215e3baa54b91a04f32bc3478d427f40738d9",
       "mirrors": [
         "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
-        "https://gh-proxy.org/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
+        "https://gh-proxy.org/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
+        "https://fastly.jsdelivr.net/gh/panpan88565-crypto/nexora-china-app@main/maint-20261216.js"
       ],
       "path": "maint-20261216.js",
-      "size": 893505,
+      "size": 896984,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
-    },
-    {
-      "hash": "4df05b2164aa08e890010f28513f586d2d6bbd035e2e5ceaa063c53ae366393e",
-      "mirrors": [
-        "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maintenance.json",
-        "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maintenance.json",
-        "https://gh-proxy.org/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maintenance.json"
-      ],
-      "path": "maintenance.json",
-      "size": 306,
-      "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maintenance.json"
     }
   ],
-  "generatedAt": "2026-12-19T22:20:00+08:00",
+  "generatedAt": "2026-12-19T22:25:00+08:00",
   "minShellVersion": 36,
-  "notes": "149弹幕出入场恢复:原生播放期DOM paused导致原tick清层停发,守卫清层+同节奏补发,原spawnDanmaku右入左出三车道动画不变;含113-148全部",
-  "resourceVersion": "4.18.149",
+  "notes": "150下载更新临时维护插件:清单只留maint单文件绕开旧NX68对maintenance.json的4s竞速误杀,更新四线容错+点更新暂停视频让带宽;含113-149全部",
+  "resourceVersion": "4.18.150",
   "shellVersion": 72,
   "targetVersion": "4.18.6",
   "updatePolicy": {

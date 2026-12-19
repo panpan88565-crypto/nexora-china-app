@@ -16131,3 +16131,72 @@ window.NX149={ver:'4.18.149',state:function(){
   diagForeground:false};}};
 })();
 /*NX149_END*/
+
+
+/* NX150 4.18.150 下载更新临时维护插件(用户2026-12-19
+   22:12「这个版本我没法下载更新资源,换哪个场景都没办法,
+   这个你临时维护插件插进去,然后再下发资源更新;检查一下
+   究竟是哪里出了问题」)。实查:148清单url已改raw首线后
+   真机仍失败,鸡生蛋在已装旧代码里——NX68 guard对
+   maintenance.json的4s超时竞速在148包内才源头收窄,
+   而增量第二文件正是maintenance.json,视频在弹窗后继续
+   下载抢带宽时小文件排队>4s即被旧guard误杀整包catch;
+   148/149本身下不来,修复永远装不上。150临时插件:
+   清单files只留maint一个文件(maintenance.json仍在仓库
+   供轮询,只退出增量清单),旧更新器单文件raw直连下载,
+   不再触发4s竞速;本模块最外层更新文件四线顺序试
+   (raw/gh-proxy.com/gh-proxy.org/fastly jsdelivr,每线
+   30s)走NX80.rawFetch旁路NX144后台闸误判(blur误触发
+   bg时旧闸对更新fetch回503),点更新时暂停DOM视频让
+   带宽。无interval,不清登录,不显版本号,诊断不回前台。 */
+(function(){'use strict';if(window.__NX150)return;window.__NX150=1;
+try{localStorage.setItem('nx150ver','4.18.150');}catch(e){}
+var RAW='https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/';
+var LINES=[RAW,'https://gh-proxy.com/'+RAW,'https://gh-proxy.org/'+RAW,
+ 'https://fastly.jsdelivr.net/gh/panpan88565-crypto/nexora-china-app@main/'];
+var FILES=['maint-20261216.js','maintenance.json','update-manifest.json'];
+var tries=0,oks=0,fails=0,last=null,pausedForUpdate=0;
+function fileOf(u){u=String(u||'');
+ for(var i=0;i<FILES.length;i++){
+  if(u.indexOf('nexora-china-app')>=0&&u.indexOf(FILES[i])>=0)return FILES[i];}
+ return null;}
+function withTimeout(p,ms){return Promise.race([p,
+ new Promise(function(_,rej){setTimeout(function(){
+  rej(new Error('nx150-line-timeout'));},ms);})]);}
+try{document.addEventListener('click',function(e){
+ var b=e.target&&e.target.closest&&e.target.closest('#nx415IncGo');
+ if(!b)return;
+ document.querySelectorAll('video,audio').forEach(function(v){
+  try{if(!v.paused){v.pause();pausedForUpdate++;}}catch(x){}});
+},true);}catch(e){}
+try{if(window.fetch&&!window.fetch.__nx150){
+ var inner150=window.fetch;
+ var transport=(window.NX80&&NX80.rawFetch)||inner150;
+ var wf150=function(input,init){
+  var u=String((input&&input.url)||input||'');
+  var f=fileOf(u);
+  if(!f)return inner150.call(this,input,init);
+  tries++;var errs=[];
+  var chain=Promise.reject(new Error('nx150-start'));
+  LINES.forEach(function(base){
+   chain=chain.catch(function(){
+    var url=base+f+'?nx150='+Date.now();
+    var opts={cache:'no-store'};
+    if(init)for(var k in init)opts[k]=init[k];
+    opts.cache='no-store';delete opts.signal;
+    return withTimeout(transport.call(window,url,opts),30000)
+     .then(function(r){
+      if(!r||!r.ok)throw new Error('http-'+(r&&r.status));
+      oks++;last={file:f,line:base,ok:true,at:Date.now()};
+      return r;})
+     .catch(function(e){errs.push(base+':'+String(e&&e.message||e));throw e;});
+   });});
+  return chain.catch(function(e){fails++;
+   last={file:f,ok:false,errs:errs,at:Date.now()};throw e;});
+ };
+ wf150.__nx150=1;window.fetch=wf150;}}catch(e){}
+window.NX150={ver:'4.18.150',state:function(){
+ return{ver:'4.18.150',tries:tries,oks:oks,fails:fails,last:last,
+  lines:LINES,pausedForUpdate:pausedForUpdate,diagForeground:false};}};
+})();
+/*NX150_END*/
