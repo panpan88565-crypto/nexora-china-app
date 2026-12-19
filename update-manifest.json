@@ -3,18 +3,18 @@
  "app": "nexora-china",
  "files": [
   {
-   "hash": "34addc4281a80b3eb69be2345db26e6593345f1d4d862d8e56ab8e57187f5b90",
+   "hash": "21d362905943c42b9b02a3e1d2776c4239434ac18968fae76251a1f9751ea9fb",
    "mirrors": [
     "https://gh-proxy.org/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
     "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
     "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
    ],
    "path": "maint-20261216.js",
-   "size": 827327,
+   "size": 831568,
    "url": "https://gh-proxy.org/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
   },
   {
-   "hash": "73a604a8018282672af8cfbee2f90f299f24f5dd7a9c1aafc67a564d94c87b6f",
+   "hash": "aa5a78c26461134e495b02f27617b7785875f7331834dea3c56a059b4cf4185e",
    "mirrors": [
     "https://gh-proxy.org/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maintenance.json",
     "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maintenance.json",
@@ -25,10 +25,10 @@
    "url": "https://gh-proxy.org/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maintenance.json"
   }
  ],
- "generatedAt": "2026-12-19T18:15:00+08:00",
+ "generatedAt": "2026-12-19T18:25:00+08:00",
  "minShellVersion": 36,
- "notes": "136服务器分发85%少量预加载:统一库服务器分发/停整条入仓扩仓/当前条85%后只预加载下一条360首段单并发滑走取消,版本号不显示",
- "resourceVersion": "4.18.136",
+ "notes": "137公益精选原比例不放大:公益条+精选42条信息流/精选封面播放器统一contain居中黑底不裁不放大,普通推荐cover不变,版本号不显示",
+ "resourceVersion": "4.18.137",
  "shellVersion": 72,
  "targetVersion": "4.18.6",
  "updatePolicy": {

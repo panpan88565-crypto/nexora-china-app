@@ -14845,3 +14845,84 @@ window.NX135={ver:'4.18.135',state:function(){
 
 /* NX136 服务器分发+85%少量预加载:统一R2库服务器分发为唯一源,停本地仓扩仓(NX69/NX72队列此前已停,NX84 whole停),当前条>=85%才单并发预加载下一条360首段+封面,滑走取消(NX84 tick已有),不叠看门狗无interval,不清登录不显版本号 */
 (function(){'use strict';if(window.NX136)return;window.NX136={ver:'4.18.136',state:function(){return{policy:'server-distribution',preloadAt:0.85,nextOnly:true,concurrency:1,wholeWarehouse:false,nx84:window.NX84&&NX84.state?NX84.state():null};}};})();
+
+/*NX137_START*/
+/* NX137 4.18.137 公益+精选原比例不放大(用户2026-12-19 18:23
+   「公益广告比例大小你是不是调大了,展示在首页的精选视频也是」):
+   根因:公益127只管[data-psa]且样式在文件靠前,精选条在首页信息流
+   仍走全站.videoslide video{object-fit:cover},非竖屏源被放大裁切
+   填满竖屏;精选板块封面.nx-feat-cover img同为cover放大裁切。
+   137文件末尾最高序高特异性统一:公益条+精选42条(白名单id打标
+   .nx137-feat,slide复用换条摘标)+精选封面/播放器,一律
+   object-fit:contain居中黑底transform:none,不裁不拉伸不放大;
+   普通推荐条cover全屏不变。MutationObserver防抖100ms打标,
+   无interval不叠看门狗,不清登录,不显版本号。 */
+(function(){'use strict';
+if(window.__NX137)return;window.__NX137=1;
+var FEAT={622:1,623:1,624:1,625:1,626:1,629:1,633:1,641:1,643:1,
+ 651:1,653:1,655:1,656:1,657:1,658:1,659:1,660:1,661:1,663:1,
+ 664:1,665:1,666:1,667:1,668:1,669:1,670:1,671:1,672:1,673:1,
+ 674:1,675:1,676:1,677:1,678:1,679:1,681:1,682:1,683:1,684:1,
+ 776:1,777:1,810:1};
+function parseId(sources){var list=Array.isArray(sources)?sources:[sources];
+ for(var i=0;i<list.length;i++){
+  var m=String(list[i]==null?'':list[i]).match(/internal-(\d{1,4})/);
+  if(m)return +m[1];}
+ return 0;}
+function decide137(o){o=o||{};if(o.psa)return false;
+ var n=typeof o.id==='number'?o.id:parseId(o.id);return !!FEAT[n];}
+try{var st=document.createElement('style');st.id='nx137Style';
+st.textContent=
+ '.videoslide.nx-psa-slide[data-psa],'
+ +'.videoslide.nx137-feat{background:#000!important}'
+ +'.videoslide.nx-psa-slide[data-psa] video,'
+ +'.videoslide.nx137-feat video{'
+ +'position:absolute!important;inset:0!important;'
+ +'width:100%!important;height:100%!important;'
+ +'max-width:100%!important;max-height:100%!important;'
+ +'object-fit:contain!important;object-position:center center!important;'
+ +'background:#000!important;transform:none!important}'
+ +'.videoslide.nx-psa-slide[data-psa] img.nx-poster,'
+ +'.videoslide.nx-psa-slide[data-psa] img.nx-slide-img,'
+ +'.videoslide.nx137-feat img.nx-poster,'
+ +'.videoslide.nx137-feat img.nx-slide-img{'
+ +'object-fit:contain!important;object-position:center center!important;'
+ +'background:#000!important;transform:none!important}'
+ +'.nx-feat-cover{background:#000!important}'
+ +'.nx-feat-cover img{object-fit:contain!important;'
+ +'object-position:center center!important;background:#000!important;'
+ +'transform:none!important}'
+ +'#nxFeatPlayer video,#nxFeatVideo,#nxFeatVideo55{'
+ +'object-fit:contain!important;object-position:center center!important;'
+ +'background:#000!important;transform:none!important}';
+(document.head||document.documentElement).appendChild(st);}catch(e){}
+function slideId(slide){var v=slide.querySelector('video');
+ return parseId([slide.getAttribute('data-vslide'),
+  slide.getAttribute('data-video-id'),slide.getAttribute('data-id'),
+  v?v.getAttribute('poster'):'',
+  v?(v.currentSrc||v.getAttribute('src')||''):'']);}
+function scan(){try{
+ document.querySelectorAll('#videoFeed .videoslide').forEach(function(sl){
+  var on=decide137({id:slideId(sl),psa:!!sl.getAttribute('data-psa')});
+  if(on&&!sl.classList.contains('nx137-feat'))sl.classList.add('nx137-feat');
+  if(!on&&sl.classList.contains('nx137-feat'))sl.classList.remove('nx137-feat');
+ });}catch(e){}}
+var timer=0;
+function schedule(){if(timer)return;
+ timer=setTimeout(function(){timer=0;scan();},100);}
+try{scan();
+ if(window.MutationObserver){
+  new MutationObserver(schedule).observe(document.documentElement,{
+   childList:true,subtree:true,attributes:true,
+   attributeFilter:['data-vslide','data-video-id','data-id','src','poster']});}
+}catch(e){}
+window.NX137={ver:'4.18.137',decide:decide137,parseId:parseId,scan:scan,
+ state:function(){var f=document.querySelectorAll('.videoslide.nx137-feat');
+  var p=document.querySelector('.nx-psa-slide[data-psa]');
+  function fit(el){var v=el?el.querySelector('video'):null;
+   return v?getComputedStyle(v).objectFit:null;}
+  return{ver:'4.18.137',featTagged:f.length,featFit:fit(f[0]),
+   psaPresent:!!p,psaFit:fit(p),badgeShown:false,
+   privateChatTouched:false};}};
+})();
+/*NX137_END*/
