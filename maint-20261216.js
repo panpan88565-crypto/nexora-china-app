@@ -7488,7 +7488,7 @@ function coverTick(slide,v,s){
  try{var img=slide.querySelector('img.nx-poster,img.nx-slide-img');
   if(img){var cover=img.getAttribute('src');
    if(cover&&!v.getAttribute('poster'))v.setAttribute('poster',cover);
-   img.style.display=s.framed?'none':'block';}
+   img.style.display=(v.readyState>=2&&(v.currentTime||0)>0.1)?'none':'block'; /* NX134:实帧才藏封面,防黑屏 */}
   if(s.framed)v.classList.add('nx75-live');}catch(e){}}
 function autoRetry103(slide,v,s){
  /* NX103:不显示加载失败,只转圈+封面,退避自动重试一轮 */
@@ -7536,6 +7536,14 @@ function tick(){
     if(!v.paused)pauseRaw(v);
     try{v.muted=true;
      v.preload=(i===ci+1)?'metadata':'none';}catch(e){}
+    /* NX134:远条(非prev/cur/next)释放src。旧逻辑只pause+preload=none,
+       已访问条src全保留,后台下载/解码器/同host连接随滑动累积,
+       首条完整、第二条黑灰、其后全黑与此吻合。pending登记后
+       滑回由pending-current/src-missing重新adopt,不丢条目。 */
+    if((i<ci-1||i>ci+1)&&v.getAttribute('src')){
+     if(!s.pending)s.pending=v.getAttribute('src');
+     s.framed=false;s.idx=0;s.switches=0;s.stallSince=0;s.lineAt123=0;
+     try{v.src='';}catch(e){}}
     return;}
    /* 当前条 */
    if(detail){if(!v.paused)pauseRaw(v);return;}
@@ -14758,6 +14766,7 @@ function tick(){try{
  bar.textContent='加载诊断 id'+id+' '+tier(v.currentSrc||v.src)
   +' rs'+v.readyState+' ns'+v.networkState
   +' buf'+buf.toFixed(1)+'s 切'+(st.switches==null?'?':st.switches)
+  +' 源'+document.querySelectorAll('#videoFeed video[src]').length /* NX134 */
   +(v.error?' err'+v.error.code:'')+(v.paused?' 暂停':'');
 }catch(e){}}
 setInterval(tick,1000);
@@ -14769,3 +14778,26 @@ window.NX133={ver:'4.18.133',state:function(){
   diag:!!document.getElementById('nx133diag')};}};
 })();
 /*NX133_END*/
+
+/* NX134 4.18.134 黑屏深查:133后用户16:53「才完整加载一条,
+   第二条黑灰屏,其他全部黑屏」。与此前封面卡住不同,黑=封面
+   已藏而video未出帧。深查:①NX75 coverTick用s.framed藏封面,
+   framed只在adopt/playing置位、滑走不复位,过期framed可藏封面
+   露黑video;②非当前条旧逻辑只pause+preload=none,src全保留,
+   已访问条后台下载/解码器/同host连接累积抢当前条(133停的
+   是fetch预取,没停已访问video本身)。134:封面改实帧
+   (rs>=2且t>0.1)才藏;远条释放src只留prev/cur/next有源,
+   pending登记滑回重adopt;诊断条加有源数(应<=3)。
+   不叠看门狗(NX134无interval),不清登录,不显版本号。 */
+(function(){'use strict';if(window.__NX418134)return;window.__NX418134=1;
+window.NX134={ver:'4.18.134',state:function(){
+ var vs=Array.prototype.slice.call(
+  document.querySelectorAll('#videoFeed .videoslide video'));
+ return{ver:'4.18.134',
+  slides:vs.length,
+  withSrc:vs.filter(function(v){return !!v.getAttribute('src');}).length,
+  rs:vs.map(function(v){return v.readyState;}),
+  paused:vs.map(function(v){return !!v.paused;}),
+  nx133:window.NX133&&NX133.state?NX133.state():null};}};
+})();
+/*NX134_END*/
