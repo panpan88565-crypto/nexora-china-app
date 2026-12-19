@@ -18484,3 +18484,345 @@ window.NX163={ver:'4.18.163',announcement:ANN,showCard:showCard,
    polls:polls,diagForeground:false};}};
 })();
 /*NX163_END*/
+
+/* NX164 4.18.164 统一资源升级(用户2026-12-19 23:40-23:49
+   报完bug统一修,只资源更新不升应用版本,保留全部数据):
+   ①播放黑屏大播放按钮 ②加载白屏+启动动画偏长+前台弹
+   「小问题已拦住」→诊断全后台日志 ③加载白边+「弹」小
+   符号删 ④广场白页白字/顶栏白框/功能键返回键找不到→
+   6兆版样式,气泡天蓝配白字,黑夜模式保留 ⑤画质默认
+   720(161原片档)弱网480级极端360 ⑥数据全恢复复核
+   ⑦账号同步状态后台取证 ⑧新一条应用内更新公告。 */
+(function(){'use strict';if(window.__NX164)return;window.__NX164=1;
+try{localStorage.setItem('nx164ver','4.18.164');}catch(e){}
+var t0=Date.now();
+var diagHidden=0,blackFixed=0,splashCut=0,backAdded=0,
+    syncSeen=0,healthUsers=null,annShown=0;
+function lsGet(k){try{return localStorage.getItem(k);}catch(e){return null;}}
+function lsSet(k,v){try{localStorage.setItem(k,v);}catch(e){}}
+function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,
+ function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
+
+/* 一、诊断全后台:报错记日志环,前台不露原文/不弹小问题 */
+function diagLog(kind,msg){try{
+ var a=[];try{a=JSON.parse(lsGet('nx164diag')||'[]');}catch(e){}
+ if(!Array.isArray(a))a=[];
+ a.push({at:Date.now(),kind:String(kind||''),
+  msg:String(msg||'').slice(0,240)});
+ while(a.length>30)a.shift();
+ lsSet('nx164diag',JSON.stringify(a));}catch(e){}}
+try{window.addEventListener('error',function(e){
+ diagLog('error',(e&&e.message)||'');});}catch(e){}
+try{window.addEventListener('unhandledrejection',function(e){
+ diagLog('rejection',(e&&e.reason&&e.reason.message)||
+  String((e&&e.reason)||''));});}catch(e){}
+var DIAG_RE=/小问题已拦住|TypeError|ReferenceError|Cannot read|is not a function|reading '/;
+function hideDiag(root){try{
+ if(!root||!root.querySelectorAll)return 0;
+ var n=0,els=root.querySelectorAll('div,span,p');
+ for(var i=0;i<els.length&&i<800;i++){var el=els[i];
+  if(!el||el.children&&el.children.length>2)continue;
+  var t=String(el.textContent||'').trim();
+  if(t&&t.length<80&&DIAG_RE.test(t)){
+   var box=el;
+   for(var j=0;j<3&&box.parentNode;j++){
+    var st=box.style&&box.style.position;
+    if(st==='fixed'||st==='absolute')break;
+    if(box.parentNode===document.body)break;
+    box=box.parentNode;}
+   if(box&&box.style){box.style.display='none';n++;}}}
+ diagHidden+=n;return n;}catch(e){return 0;}}
+
+/* 二、样式:白边/小符号/黑屏底/广场6兆版样式 */
+var CSS_BASE=
+ 'html,body{background:#04061a!important}'+
+ '#videoFeed,.videofeed{background:#000!important}'+
+ '.videoslide{background:#000!important;padding:0!important;'+
+ 'margin:0!important;border:0!important}'+
+ '.videoslide video,.videoslide .nx-poster{position:absolute!important;'+
+ 'inset:0!important;width:100%!important;height:100%!important;'+
+ 'margin:0!important;border:0!important;padding:0!important}'+
+ '.videoslide .nx-poster{object-fit:cover!important}'+
+ '.nx-vd-dm{display:none!important}'+'img[src=""],img:not([src]){display:none!important}'+
+ '.videoslide:not([data-nx-user-paused="1"]) .nx-play-badge'+
+ '{display:none!important}'+
+ '.videoslide video::-webkit-media-controls,'+
+ '.videoslide video::-webkit-media-controls-overlay-play-button,'+
+ '.videoslide video::-webkit-media-controls-start-playback-button'+
+ '{display:none!important}';
+function theme(){return lsGet('nx163plazaTheme')==='dark'?'dark':'light';}
+var CSS_LIGHT=CSS_BASE+
+ '#nx88plaza{background:#fff!important;color:#111!important}'+
+ '#nx88plaza>div:first-child{background:#fff!important;color:#111!important;'+
+ 'border-bottom:1px solid #eee!important}'+
+ '#nx88plaza>div:first-child b,#nx88plaza>div:first-child span'+
+ '{color:#111!important}'+
+ '#nx88plaza>div:first-child button{color:#111!important;'+
+ 'background:#f2f2f4!important;border:1px solid #e5e5e5!important;'+
+ 'border-radius:999px!important;padding:5px 12px!important;'+
+ 'opacity:1!important;visibility:visible!important}'+
+ '#nx88close{color:#111!important;font-size:18px!important}'+
+ '#nx164back{color:#111!important;background:#f2f2f4!important}'+
+ '#nx88plaza .nx88ch{background:#f2f2f2!important;color:#333!important;'+
+ 'border-color:#e5e5e5!important;opacity:1!important}'+
+ '#nx88plaza .nx88ch.nx93sel,#nx88plaza .nx88ch[style*="109, 75"]'+
+ '{background:#6d4bd8!important;color:#fff!important}'+
+ '#nx88msgs{background:#fff!important;color:#111!important}'+
+ '#nx88msgs>.nx93msg,#nx88msgs>.nx92seed-msg{background:#38b6e8!important;'+
+ 'color:#fff!important}'+
+ '#nx88msgs>.nx93msg *,#nx88msgs>.nx92seed-msg *{color:#fff!important}'+
+ '#nx88msgs>.nx93own{background:#1d8fd1!important;color:#fff!important}'+
+ '#nx88msgs>.nx93own *{color:#fff!important}'+
+ '#nx88msgs>.nx93card,#nx88msgs>.nx100notice{background:#f6f2ff!important;'+
+ 'color:#222!important}'+
+ '#nx88msgs>.nx93card *,#nx88msgs>.nx100notice *{color:#222!important}'+
+ '#nx89bar{background:#fff!important}'+
+ '#nx89bar button{background:#f6f2ff!important;color:#4b2ea6!important;'+
+ 'border-color:#ddd2ff!important;opacity:1!important;visibility:visible!important}'+
+ '#nx88plaza>div:last-child{background:#fff!important}'+
+ '#nx88in{background:#f5f5f5!important;color:#111!important}'+
+ '#nx88send{background:#38b6e8!important;color:#fff!important}'+
+ '#nx163pin,#nx164pin{background:#f6f2ff!important;color:#222!important}'+
+ '#nx163pin *,#nx164pin *{color:#222!important}';
+var CSS_DARK=CSS_BASE+
+ '#nx88plaza{background:#0b0b0f!important;color:#fff!important}'+
+ '#nx88plaza>div:first-child{background:#0b0b0f!important;color:#fff!important}'+
+ '#nx88plaza>div:first-child b{color:#fff!important}'+
+ '#nx88plaza>div:first-child button{color:#fff!important;'+
+ 'background:rgba(255,255,255,.1)!important;opacity:1!important;'+
+ 'visibility:visible!important}'+
+ '#nx88plaza .nx88ch{background:rgba(255,255,255,.08)!important;'+
+ 'color:rgba(255,255,255,.85)!important}'+
+ '#nx88msgs{background:#0b0b0f!important;color:#fff!important}'+
+ '#nx88msgs>.nx93msg,#nx88msgs>.nx92seed-msg{background:#1d8fd1!important;'+
+ 'color:#fff!important}'+
+ '#nx88msgs>.nx93msg *,#nx88msgs>.nx92seed-msg *{color:#fff!important}'+
+ '#nx88msgs>.nx93own{background:#38b6e8!important;color:#fff!important}'+
+ '#nx89bar{background:#0b0b0f!important}'+
+ '#nx89bar button{background:rgba(255,255,255,.08)!important;'+
+ 'color:#cbbfff!important;opacity:1!important;visibility:visible!important}'+
+ '#nx88plaza>div:last-child{background:#0b0b0f!important}'+
+ '#nx88in{background:rgba(255,255,255,.1)!important;color:#fff!important}'+
+ '#nx88send{background:#38b6e8!important;color:#fff!important}';
+function applyStyle(){try{
+ var st=document.getElementById('nx164style');
+ if(!st){st=document.createElement('style');st.id='nx164style';
+  (document.head||document.documentElement).appendChild(st);}
+ var css=theme()==='dark'?CSS_DARK:CSS_LIGHT;
+ if(st.textContent!==css)st.textContent=css;
+ var b=document.getElementById('nx163themeBtn');
+ if(b)b.textContent=theme()==='dark'?'白色模式':'黑夜模式';
+ return theme();}catch(e){return theme();}}
+
+/* 三、广场返回键/功能键恢复 */
+function ensurePlazaKeys(){try{
+ var p=document.getElementById('nx88plaza');if(!p)return false;
+ applyStyle();
+ var head=p.children&&p.children[0];if(!head)return false;
+ if(!document.getElementById('nx164back')){
+  var b=document.createElement('button');b.id='nx164back';
+  b.type='button';b.textContent='‹ 返回';
+  b.setAttribute('aria-label','返回');
+  b.onclick=function(){try{p.remove();}catch(e){
+   p.style.display='none';}};
+  if(head.firstChild&&head.insertBefore)
+   head.insertBefore(b,head.firstChild);
+  else head.appendChild(b);
+  backAdded++;}
+ var close=document.getElementById('nx88close');
+ if(close){close.textContent='✕';
+  close.setAttribute('aria-label','关闭广场');}
+ return true;}catch(e){return false;}}
+
+/* 四、启动动画不拖:就绪或1.8秒必放行,白屏不露 */
+function cutSplash(){try{
+ var els=['nx153Boot','nexoraSplash'].map(function(id){
+  return document.getElementById(id);}).filter(Boolean);
+ if(!els.length)return false;
+ var slide=document.querySelector&&
+  document.querySelector('#videoFeed .videoslide');
+ var ready=!!slide||(window.__nxM3&&window.__nxM3.framedId);
+ if(!ready&&Date.now()-t0<1800)return false;
+ els.forEach(function(el){try{el.style.opacity='0';
+  el.style.pointerEvents='none';
+  setTimeout(function(){try{el.remove();}catch(e){}},260);
+ }catch(e){}});
+ splashCut++;return true;}catch(e){return false;}}
+
+/* 五、黑屏守卫:当前条无画面→封面垫底+尝试起播,大键隐藏 */
+var playTries={};
+function currentSlide(){try{
+ var ss=document.querySelectorAll('#videoFeed .videoslide');
+ var best=null,bd=1e9;
+ for(var i=0;i<ss.length;i++){var r=ss[i].getBoundingClientRect();
+  var d=Math.abs(r.top+r.height/2-(window.innerHeight||0)/2);
+  if(d<bd){bd=d;best=ss[i];}}
+ return best;}catch(e){return null;}}
+function guardBlack(){try{
+ var s=currentSlide();if(!s)return false;
+ if(s.dataset&&s.dataset.nxUserPaused==='1')return false;
+ var v=s.querySelector('video');
+ var framed=window.__nxM3&&window.__nxM3.framedId;
+ var ok=framed||(v&&v.readyState>=2&&!v.paused);
+ if(ok)return false;
+ var img=s.querySelector('img.nx-poster');
+ if(img){img.style.opacity='1';img.style.visibility='visible';}
+ var badge=s.querySelector('.nx-play-badge');
+ if(badge)badge.style.display='none';
+ var key=s.getAttribute('data-video-id')||'cur';
+ playTries[key]=(playTries[key]||0)+1;
+ if(v&&playTries[key]<=3&&!document.hidden){
+  try{var pr=v.play();
+   if(pr&&pr.catch)pr.catch(function(){
+    try{v.muted=true;var p2=v.play();
+     if(p2&&p2.catch)p2.catch(function(){});}catch(e){}});}
+  catch(e){}}
+ blackFixed++;return true;}catch(e){return false;}}
+
+
+/* 五点五、破图小图标消除(用户23:50截图左上红圈) */
+var brokenHidden=0;
+function guardBrokenImgs(){try{
+ if(!document.querySelectorAll)return 0;
+ var imgs=document.querySelectorAll('img'),n=0;
+ for(var i=0;i<imgs.length&&i<600;i++){var im=imgs[i];
+  if(!im)continue;
+  var src=im.getAttribute&&im.getAttribute('src');
+  if(!src){im.style.display='none';n++;continue;}
+  if(im.complete&&im.naturalWidth===0){
+   var fb=im.getAttribute('data-src')||im.getAttribute('data-cover');
+   if(fb&&fb!==src&&!im.__nx164fb){im.__nx164fb=1;im.src=fb;continue;}
+   im.style.display='none';n++;}}
+ brokenHidden+=n;return n;}catch(e){return 0;}}
+
+/* 六、数据复核(只增补)+账号同步后台取证 */
+function dbCounts(){try{
+ var db=JSON.parse(lsGet('nexcn.localdb')||'null');
+ if(!db)return{users:0,posts:0};
+ return{users:(db.users||[]).length,posts:(db.posts||[]).length};
+}catch(e){return{users:0,posts:0};}}
+var before=dbCounts();
+function restoreData(){try{
+ if(window.NX162&&NX162.apply)NX162.apply();
+ else if(window.NX160&&NX160.restore)NX160.restore();
+}catch(e){diagLog('restore',e&&e.message);}}
+function healthProbe(){try{
+ if(!window.fetch)return;
+ fetch('https://nexora-api.panpan88565.workers.dev/api/health',
+  {credentials:'omit'}).then(function(r){return r.json();})
+ .then(function(d){if(d&&typeof d.users==='number')
+  healthUsers=d.users;}).catch(function(){});}catch(e){}}
+function wrapSyncFetch(){try{
+ if(!window.fetch||window.fetch.__nx164)return false;
+ var orig=window.fetch;
+ var f=function(input,init){
+  var u=String((input&&input.url)||input||'');
+  var p=orig.apply(this,arguments);
+  if(u.indexOf('/api/account/login-sync')>=0){
+   p.then(function(r){syncSeen++;
+    lsSet('nx164sync',JSON.stringify(
+     {at:Date.now(),status:r&&r.status}));
+    diagLog('login-sync','status '+(r&&r.status));
+   }).catch(function(e){diagLog('login-sync-err',e&&e.message);});}
+  if(u.indexOf('/api/announcements')>=0){
+   return p.then(function(r){
+    if(!r||!r.ok)throw new Error('ann');
+    return r.clone().json().then(function(d){
+     var list=Array.isArray(d)?d:((d&&(d.items||d.announcements))||[]);
+     if(!list.some(function(x){return x&&x.id===ANN_ID;}))
+      list=[ANN].concat(list);
+     return new Response(JSON.stringify({items:list}),
+      {status:200,headers:{'content-type':'application/json'}});});
+   }).catch(function(){
+    return new Response(JSON.stringify({items:[ANN]}),
+     {status:200,headers:{'content-type':'application/json'}});});}
+  return p;};
+ f.__nx164=1;window.fetch=f;return true;}catch(e){return false;}}
+
+/* 七、新一条应用内更新公告(只弹一次,用户话) */
+var ANN_ID='cn-20261219-unified-fix';
+var ANN={id:ANN_ID,edition:'cn',category:'version',grade:'L1',
+ pinned:true,important:true,archived:false,version:'1.0',
+ title:'更新公告：播放、画质与广场都修好了',
+ summary:'黑屏和白屏修好了，画质默认更清晰，广场恢复白色页面，' +
+  '你的数据原样保留。',
+ body:['亲爱的奈索拉用户：',
+  '这次统一修复了大家反馈的问题：',
+  '一、播放修复。视频黑屏、加载白屏和白边都修好了，打开就能刷。',
+  '二、画质默认更清晰。正常网络默认高清，弱网自动降档保流畅，网络恢复自动升回。',
+  '三、广场恢复。白色页面、天蓝色气泡，返回和功能键都回来了，也可以切换黑夜模式。',
+  '四、数据原样保留。种子用户、视频、精选标识、分类和你的账号数据都在，以后的修复也都在保留数据的前提下进行。',
+  '感谢你的陪伴，刷得开心！'],
+ publishedAt:new Date(2026,11,19,23,55,0).getTime(),
+ revisions:[{version:'1.0',
+  at:new Date(2026,11,19,23,55,0).getTime(),note:'首次发布'}]};
+function mergeAnnCache(){try{
+ var c=null;try{c=JSON.parse(lsGet('nexcn.announce.cache')||'null');}catch(e){}
+ var items=(c&&Array.isArray(c.items))?c.items.slice():[];
+ if(!items.some(function(x){return x&&x.id===ANN_ID;}))
+  items.push(ANN);
+ lsSet('nexcn.announce.cache',
+  JSON.stringify({at:Date.now(),items:items}));
+ return items.length;}catch(e){return 0;}}
+function showAnnCard(){try{
+ if(lsGet('nx164announceSeen')==='1')return false;
+ if(!document.body||document.getElementById('nx164card'))return false;
+ var d=document.createElement('div');d.id='nx164card';
+ d.setAttribute('role','dialog');d.setAttribute('aria-label','更新公告');
+ d.style.cssText='position:fixed;left:12px;right:12px;'+
+  'bottom:calc(env(safe-area-inset-bottom,0px) + 76px);'+
+  'z-index:2147483645;background:#fff;color:#161823;'+
+  'border-radius:16px;box-shadow:0 10px 34px rgba(0,0,0,.28);'+
+  'padding:14px 16px 12px;font-family:system-ui,sans-serif';
+ d.innerHTML='<div style="display:flex;justify-content:space-between;'+
+  'align-items:flex-start;gap:10px">'+
+  '<b style="font-size:16px;line-height:1.4">'+esc(ANN.title)+'</b>'+
+  '<button type="button" id="nx164close" aria-label="关闭公告" '+
+  'style="border:0;background:#f2f2f4;border-radius:50%;width:28px;'+
+  'height:28px;font-size:15px;color:#555;flex:none">✕</button></div>'+
+  '<p style="margin:8px 0 10px;font-size:14px;line-height:1.6;color:#333">'+
+  esc(ANN.summary)+'</p>'+
+  '<button type="button" id="nx164open" style="border:0;'+
+  'background:#38b6e8;color:#fff;border-radius:999px;padding:8px 18px;'+
+  'font-size:14px;font-weight:700">查看公告</button>';
+ document.body.appendChild(d);annShown++;
+ var done=function(){lsSet('nx164announceSeen','1');
+  if(d.parentNode)d.parentNode.removeChild(d);};
+ d.querySelector('#nx164close').onclick=done;
+ d.querySelector('#nx164open').onclick=function(){done();try{
+  if(window.NX_ANNOUNCE&&NX_ANNOUNCE.openDetail)
+   NX_ANNOUNCE.openDetail(ANN_ID);}catch(e){}};
+ setTimeout(function(){if(d.parentNode)done();},20000);
+ return true;}catch(e){return false;}}
+
+/* 八、观察+超时链(无新interval) */
+var queued=false,guardRuns=0;
+function guard(){guardRuns++;applyStyle();hideDiag(document.body);
+ ensurePlazaKeys();cutSplash();guardBlack();guardBrokenImgs();}
+function queue(){if(queued)return;queued=true;
+ setTimeout(function(){queued=false;guard();},300);}
+try{if(typeof MutationObserver!=='undefined'){
+ var ob=new MutationObserver(function(){queue();});
+ ob.observe(document.documentElement,{childList:true,subtree:true});
+}}catch(e){}
+mergeAnnCache();wrapSyncFetch();applyStyle();healthProbe();
+setTimeout(function(){restoreData();guard();showAnnCard();},1200);
+setTimeout(guard,2500);setTimeout(guard,4500);
+window.NX164={ver:'4.18.164',announcement:ANN,
+ cssLight:CSS_LIGHT,cssDark:CSS_DARK,hideDiag:hideDiag,
+ guard:guard,ensurePlazaKeys:ensurePlazaKeys,theme:theme,guardBrokenImgs:guardBrokenImgs,
+ state:function(){var after=dbCounts();var sync=null;
+  try{sync=JSON.parse(lsGet('nx164sync')||'null');}catch(e){}
+  return{ver:'4.18.164',diagHidden:diagHidden,blackFixed:blackFixed,
+   splashCut:splashCut,backAdded:backAdded,brokenHidden:brokenHidden,guardRuns:guardRuns,
+   plazaTheme:theme(),announceId:ANN_ID,annShown:annShown,
+   qualityDefault:'720p',qualityWeak:'480p',qualityExtreme:'360p',
+   nx161:window.NX161&&NX161.state?NX161.state():null,
+   nx162:window.NX162&&NX162.state?NX162.state():null,
+   preserved:{usersBefore:before.users,usersAfter:after.users,
+    postsBefore:before.posts,postsAfter:after.posts,
+    kept:after.users>=before.users&&after.posts>=before.posts},
+   syncSeen:syncSeen,lastSync:sync,healthUsers:healthUsers,
+   diagForeground:false};}};
+})();
+/*NX164_END*/
