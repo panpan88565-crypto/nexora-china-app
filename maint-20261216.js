@@ -7304,6 +7304,7 @@ var R2='https://pub-10124ffe502d48efbfe5c6a143c7a1c3.r2.dev';
 var CN='http://118.178.227.224';
 var GH='https://github.com/panpan88565-crypto/nexora-china-app/releases/download/';
 var M1='https://gh-proxy.org/',M2='https://gh-proxy.com/';
+var CDN139='https://cdn.wanglingyouwelcomeyou.xyz'; /* NX139:R2自定义域名生产线路(r2.dev是开发域名:限流+无边缘缓存,Cloudflare明示非生产);绑定前探针不通过则只作第二候选,不拖首播 */
 var WAIT_MS=3000,SWITCH_MS=4000,MAX_SWITCH=7/*NX121卡顿4s*/,TICK_MS=400; /* NX102:低码率优先杭州后备,首帧12s耐心/卡顿9s,最多切7次 */
 try{localStorage.setItem('nx75ver','4.18.75');}catch(e){}
 var logBuf=[];
@@ -7332,7 +7333,10 @@ function candidates(id){if(!id)return[];var p=pad81(id);
  var cn102=(+id>=1&&+id<=586)?CN+'/media/media-v1/internal-'+p+'.mp4':null;
  var s360=null;try{if(+id>=1&&+id<=827)s360=R2+'/media-low-v2/internal-'+p+'-360.mp4';}catch(e){}
  var weak117=false;try{var c117=navigator.connection||{};var et117=String(c117.effectiveType||'');var t117=+localStorage.getItem('nx117weak')||0;weak117=et117==='slow-2g'||et117==='2g'||et117==='3g'||(c117.downlink>0&&c117.downlink<1.2)||(t117>0&&(Date.now()-t117)<600000);}catch(e){}
- var head117=s360?[s360,low102]:[low102]; /* NX133:单线优先,不做同档重置(重置=丢连接重等TTFB) */
+ var cdnOk139=false;try{cdnOk139=localStorage.getItem('nx139cdn')==='1';}catch(e){}
+ var c360=s360?CDN139+'/media-low-v2/internal-'+p+'-360.mp4':null;
+ var cLow=CDN139+'/media-low-v1/internal-'+p+'-low.mp4';
+ var head117=s360?(cdnOk139?[c360,s360,cLow,low102]:[s360,c360,low102,cLow]):(cdnOk139?[cLow,low102]:[low102,cLow]); /* NX139:探针通过自定义域名360首线;未通过r2.dev首线、自定义域名第二候选(绑定后8s零字节切线即达,下次启动探针通过自动升首线);同档跨host不重置同host连接 */
  var all=head117.concat(cn102?[cn102]:[],hls92?[hls92]:[],[M1+GH+'media-v1/internal-'+p+'.mp4']); /* NX138:链尾跨host兜底gh-proxy原画,R2同host两线全死时不再原地循环 */ /* NX102:R2低码率优先,<=586杭州原画后备,其后HLS样本/gh-proxy原画镜像/低重试/github原画 */
  return bl?[bl].concat(all):all;} /* NX102:本地仓blob(低码率)首位秒开,R2低码率次之,杭州后备,失败有限切线 */
 /* 纯决策函数(可单测):输入当前条状态,输出唯一动作 */
@@ -14956,3 +14960,47 @@ window.NX138={ver:'4.18.138',firstFrameMs:firstFrameMs138,
   badgeShown:false,privateChatTouched:false};}};
 })();
 /*NX138_END*/
+
+/* NX139 4.18.139 GitHub找稳定播放器/线路(用户18:33-18:34:大陆国际
+   通用,播放器和线路不行就在GitHub找)。
+   调研结论:①播放器换库救不了零字节——现库是渐进MP4,hls.js/
+   Shaka/dash.js/Video.js都是MSE分片播放器,没有全库HLS分片时
+   换上也只是包一层原生video;全库转HLS存储超R2免费档(既有
+   结论)。长期稳定播放器=原生Media3 ExoPlayer(Google官方,
+   GitHub androidx/media),但要改壳重装+真机验,单独立项,不塞
+   资源补丁。②线路真问题:r2.dev是Cloudflare明示的开发域名,
+   限流+无边缘缓存,非生产;生产正解=给R2绑自定义域名走
+   Cloudflare CDN缓存。域名wanglingyouwelcomeyou.xyz的NS已在
+   Cloudflare(实查DoH),cdn子域未绑(实查NXDOMAIN)。
+   139:链加cdn.wanglingyouwelcomeyou.xyz同档360/low候选;
+   启动探针1KB Range测自定义域名(3s超时,结果缓存1h),通过
+   则自定义域名升首线,未通过只作第二候选不拖首播——父级在
+   Cloudflare把cdn子域绑到R2桶后自动生效,无需再发版。
+   jsDelivr/GitHub仓不作视频线:单文件20MB上限且非视频CDN,
+   gh-proxy原画已在链尾。单owner不变,不叠看门狗,不清登录。 */
+(function(){'use strict';if(window.__NX139)return;window.__NX139=1;
+var CDN='https://cdn.wanglingyouwelcomeyou.xyz';
+var probeState='unknown';
+try{var ts=+localStorage.getItem('nx139cdnAt')||0;
+ if(Date.now()-ts<3600000)probeState=localStorage.getItem('nx139cdn')==='1'?'ok':'fail';}catch(e){}
+function probe139(){if(probeState!=='unknown')return;
+ probeState='probing';
+ var done=false;var to=setTimeout(function(){finish(false);},3000);
+ function finish(ok){if(done)return;done=true;clearTimeout(to);
+  probeState=ok?'ok':'fail';
+  try{localStorage.setItem('nx139cdn',ok?'1':'0');
+   localStorage.setItem('nx139cdnAt',String(Date.now()));}catch(e){}}
+ try{fetch(CDN+'/media-low-v2/internal-700-360.mp4',
+   {headers:{Range:'bytes=0-1023'},cache:'no-store'})
+  .then(function(r){finish(r&&(r.status===206||r.status===200));})
+  .catch(function(){finish(false);});}catch(e){finish(false);}}
+try{if(document.readyState==='complete')setTimeout(probe139,1500);
+ else window.addEventListener('load',function(){setTimeout(probe139,1500);});}catch(e){}
+window.NX139={ver:'4.18.139',cdn:CDN,probe:probe139,
+ state:function(){return{ver:'4.18.139',cdn:CDN,probe:probeState,
+  cdnFirst:probeState==='ok',
+  cand700:window.NX75&&NX75.candidates?NX75.candidates(700):[],
+  nx138:window.NX138&&NX138.state?NX138.state():null,
+  badgeShown:false,privateChatTouched:false};}};
+})();
+/*NX139_END*/
