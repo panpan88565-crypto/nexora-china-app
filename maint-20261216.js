@@ -9053,7 +9053,7 @@ function prio(dist,kind){
 function decideGate(s){ /* NX108:不偷跑,当前条优先 */
  if(!s||s.hidden||s.detail||s.userPaused||s.paused)return 'pause';
  if(!s.framed)return 'pause';
- if(s.ahead<8)return 'pause';/*NX131当前缓冲<8s预取全让路,不抢首播带宽*/
+ if((s.progress||0)<0.85)return 'pause';/*NX136当前条播到85%才预加载下一条,不抢带宽*/
  return 'run';}
 function decideConc(s){return 1;} /* NX108单并发 */
 /* 淘汰:最旧优先,精选/保护集不淘汰 */
@@ -9167,7 +9167,7 @@ function currentInfo(){
  var up=false;
  try{up=!!(v&&(v.__nxUserPaused
   ||(best.dataset&&best.dataset.nxUserPaused==='1')));}catch(e){}
- return{ss:ss,idx:bi,slide:best,video:v,ahead:ahead,
+ return{ss:ss,idx:bi,slide:best,video:v,ahead:ahead,progress:(v&&v.duration>0&&isFinite(v.duration))?(v.currentTime||0)/v.duration:0,/*NX136*/
   framed:!!(v&&v.readyState>=2&&(v.currentTime||0)>0.1),
   paused:!!(v&&v.paused),userPaused:up,detail:detail,
   hidden:!!document.hidden};}
@@ -9181,9 +9181,7 @@ function scan(){
   var id=slideId(sl);if(!id)continue;
   protectIds[id]=1;prepareBlob(id); /* NX108当前+下一条 */
   if(d===0)continue;
-  enqueue(id,d,'cover');
-  enqueue(id,d,'head');
-  if(d===1&&c.ahead>=10&&!cn.saveData&&!cn.slow)enqueue(id,d,'whole');} /* NX108整条仅下一条+缓冲>=10s */
+  if((c.progress||0)>=0.85&&!cn.saveData){enqueue(id,d,'cover');enqueue(id,d,'head');}} /* NX136服务器分发:85%后只预加载下一条360首段,不整条入仓 */
  /* NX108 P4整仓补货删除,不后台偷跑流量 */
  /* NX135:blob只留当前+下一条,其余revoke防内存随滑动累积 */
  Object.keys(blobs).forEach(function(id){
@@ -9216,7 +9214,8 @@ function runTask(t){
   .then(function(){doneHead[t.id]=1;log('head',t.id);})
   .catch(function(){failAt[key]=Date.now();})
   .then(done);return;}
- /* whole:低码率整条入仓 */
+ /* NX136 whole整条入仓停用:统一库服务器分发,本地只读命中不再扩仓 */
+ done();return;
  if(!window.caches){done();return;}
  rawFetch(lowUrl(t.id),{credentials:'omit',
   signal:ctl?ctl.signal:undefined})
@@ -14843,3 +14842,6 @@ window.NX135={ver:'4.18.135',state:function(){
   nx119:window.NX119&&NX119.state?NX119.state():null};}};
 })();
 /*NX135_END*/
+
+/* NX136 服务器分发+85%少量预加载:统一R2库服务器分发为唯一源,停本地仓扩仓(NX69/NX72队列此前已停,NX84 whole停),当前条>=85%才单并发预加载下一条360首段+封面,滑走取消(NX84 tick已有),不叠看门狗无interval,不清登录不显版本号 */
+(function(){'use strict';if(window.NX136)return;window.NX136={ver:'4.18.136',state:function(){return{policy:'server-distribution',preloadAt:0.85,nextOnly:true,concurrency:1,wholeWarehouse:false,nx84:window.NX84&&NX84.state?NX84.state():null};}};})();
