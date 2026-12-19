@@ -14324,3 +14324,35 @@ window.NX125={ver:VER,loginSync:loginSync125,
   badgeShown:false,privateChatTouched:false};}};
 })();
 /*NX125_END*/
+/*NX127_START*/
+/* NX127 4.18.127 公益广告原比例(用户2026-12-19 15:10「公益广告
+可不可以按照原比例放」):10条公益片全横屏(1280x720等16:9为主),
+66原有.nx-psa-slide video{object-fit:contain}被后置
+.videoslide:not(.nx-image-slide) video{object-fit:cover!important}
+(特异性更高)及3139/3757同级后置cover压掉,contain从未生效,
+横屏被竖屏cover裁左右。127末尾高特异性contain+居中,视频与
+封面poster/nx-poster同原比例,黑边垫底,不裁不拉伸;只作用
+[data-psa]公益条,普通视频cover全屏不变。不叠看门狗。 */
+(function(){'use strict';
+if(window.__NX127)return;window.__NX127=1;
+try{var st=document.createElement('style');st.id='nx127Style';
+st.textContent=
+ '.videoslide.nx-psa-slide[data-psa]{background:#000!important}'
+ +'.videoslide.nx-psa-slide[data-psa] video{'
+ +'object-fit:contain!important;object-position:center center!important;'
+ +'background:#000!important;transform:none!important}'
+ +'.videoslide.nx-psa-slide[data-psa] img.nx-poster,'
+ +'.videoslide.nx-psa-slide[data-psa] img.nx-slide-img{'
+ +'object-fit:contain!important;object-position:center center!important;'
+ +'background:#000!important}';
+(document.head||document.documentElement).appendChild(st);}catch(e){}
+window.NX127={ver:'4.18.127',state:function(){
+ var s=document.querySelector('.nx-psa-slide[data-psa]');
+ var v=s?s.querySelector('video'):null;
+ var cs=v?getComputedStyle(v):null;
+ return{ver:'4.18.127',psaPresent:!!s,
+  objectFit:cs?cs.objectFit:null,
+  videoW:v?v.videoWidth:0,videoH:v?v.videoHeight:0,
+  badgeShown:false,privateChatTouched:false};}};
+})();
+/*NX127_END*/
