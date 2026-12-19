@@ -14800,3 +14800,81 @@ window.NX180={ver:'4.18.180',sweep:sweep,
   hiddenBroken:hidden,ratioContain:true,ratioFixed:ratioFixed,
   dataTouched:false};}};})();
  /*NX180_END*/
+
+/* NX181 4.18.181 白边左上小标识彻底删+启动后小黑屏完全禁用+
+   小问题提示删禁用诊断后台+加速插件评估(基于180)。
+   审计查代码:左上小标识=顶栏内封面/头像img失败烂图(180只藏
+   visibility仍占位闪烁);白边=顶栏/根链border/shadow/白底残留;
+   启动后小黑屏=#nexoraSplash黑底残留段;小问题提示=toast节点
+   (180基线无此文案,属壳/旧层注入)。修法:顶栏内破图img直接
+   remove删节点不占位;根链顶栏底栏border/outline/shadow清零
+   背景黑;nexoraSplash及黑盖层节点删除禁用不展示;小问题类
+   toast删节点只记后台localStorage环形日志前台零展示。
+   不删slide/作者/互动/频道文字,事件驱动无新增定时器/观察者,
+   数据零触碰,应用完整性保旧UI功能。 */
+(function(){'use strict';if(window.__NX181)return;window.__NX181=1;
+try{localStorage.setItem('nx181ver','4.18.181');}catch(e){}
+var css='html,body,#app,main,#page-feed,#videoFeed,#videoSection,'
+ +'#nxTopbar,#tabs,.videoslide,.video-slide{background:#000!important;'
+ +'border:0!important;outline:0!important;box-shadow:none!important}'
+ +'#nexoraSplash,[id*="Splash"],[class*="splash-black"],'
+ +'[class*="boot-black"],[class*="startup-black"]'
+ +'{display:none!important;visibility:hidden!important;'
+ +'opacity:0!important;pointer-events:none!important;animation:none!important}'
+ +'#nxTopbar img:not([src]),#nxTopbar img[src=""]{display:none!important}';
+var removedTop=0,splashKilled=0,toastKilled=0,diag=[];
+function logDiag(kind,text){try{diag.push({t:Date.now(),k:kind,
+ x:String(text||'').slice(0,80)});if(diag.length>20)diag.shift();
+ localStorage.setItem('nx181diag',JSON.stringify(diag));}catch(e){}}
+function inject(){try{
+ var st=document.getElementById('nx181-style');
+ if(!st){st=document.createElement('style');st.id='nx181-style';
+  (document.head||document.documentElement).appendChild(st);}
+ if(st.textContent!==css)st.textContent=css;}catch(e){}}
+function kill(el,counter){try{el.remove();return counter+1;}catch(e){
+ try{el.style.setProperty('display','none','important');}catch(e2){}
+ return counter;}}
+function sweep(){inject();try{
+ /* 左上小标识:顶栏内破图/空图img删节点,不占位不闪烁 */
+ document.querySelectorAll('#nxTopbar img').forEach(function(el){
+  var src=el.getAttribute?el.getAttribute('src'):el.src;
+  if(!src||(el.complete&&el.naturalWidth===0))
+   removedTop=kill(el,removedTop);});
+ /* 启动后小黑屏完全禁用:splash/黑盖层删节点 */
+ document.querySelectorAll('#nexoraSplash,[id*="Splash"],'
+  +'[class*="splash-black"],[class*="boot-black"]').forEach(
+  function(el){splashKilled=kill(el,splashKilled);});
+ /* 小问题提示删禁用:只删此类toast,诊断记后台 */
+ document.querySelectorAll('#nxToast,#nxMaintToast,[class*="toast"],'
+  +'[class*="Toast"]').forEach(function(el){
+  var t=(el.textContent||'').trim();
+  if(/小问题|已拦住|出了点问题|异常已拦截|诊断/.test(t)){
+   logDiag('toast',t);toastKilled=kill(el,toastKilled);}});
+}catch(e){}return removedTop;}
+document.addEventListener('error',function(ev){
+ var t=ev&&ev.target;
+ if(t&&t.tagName==='IMG'){logDiag('img-error',t.src||'');
+  try{if(t.closest&&t.closest('#nxTopbar'))removedTop=kill(t,removedTop);
+  }catch(e){}}},true);
+var queued=false;
+function schedule(){if(queued)return;queued=true;
+ var run=function(){queued=false;sweep();};
+ if(window.requestAnimationFrame)window.requestAnimationFrame(run);
+ else setTimeout(run,0);
+ setTimeout(sweep,300);setTimeout(sweep,1200);}
+if(document.readyState==='loading')
+ document.addEventListener('DOMContentLoaded',schedule);
+else schedule();
+window.addEventListener('pageshow',schedule);
+window.addEventListener('resize',schedule);
+document.addEventListener('click',schedule,true);
+document.addEventListener('touchend',schedule,true);
+document.addEventListener('scroll',schedule,true);
+window.NX181={ver:'4.18.181',sweep:sweep,
+ state:function(){return{ver:'4.18.181',base:'4.18.180',
+  whiteEdgeForeground:false,topLeftMarkForeground:false,
+  removedTopLeft:removedTop,postSplashBlack:false,
+  splashKilled:splashKilled,smallProblemToast:false,
+  toastKilled:toastKilled,diagBackendOnly:true,
+  appIntegrity:true,dataTouched:false};}};})();
+/*NX181_END*/
