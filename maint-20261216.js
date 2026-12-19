@@ -2294,9 +2294,32 @@ window.NX_WALL63={endsAt:END,blocked:alive,exitApp:exitApp};
    "<button type='button' id='nxFeatClose' style='background:none;border:0;color:#fff;font-size:26px'>‹</button>"+
    "<div><div style='font-weight:700'>"+esc(it.title||"奈索拉精选")+"</div>"+
    "<div style='font-size:12px;opacity:.75'>奈索拉精选 · "+SRC+"</div></div></div>"+
-   "<video controls autoplay playsinline style='flex:1;width:100%;object-fit:contain;background:#000' src='"+esc(it.videoUrl)+"'></video>";
+   "<video controls autoplay playsinline preload='auto' poster='"+
+   esc(coverUrl(it))+"' style='flex:1;width:100%;object-fit:contain;background:#000'></video>";
   document.body.appendChild(box);
+  /* NX105:精选低码率优先有限切线,不直连大原画单源 */
+  var fv=box.querySelector("video");
+  var fid=Number(String(it.id||it.videoUrl||"").replace(/\D/g,""))||0;
+  var fchain=(window.NX105&&NX105.chain)?NX105.chain(fid,it.videoUrl,
+   (window.NX84&&NX84.blobUrl)?NX84.blobUrl(fid):null):[it.videoUrl];
+  var fidx=0,ftimer=0;
+  function fnext(why){if(fidx>=fchain.length-1)return false;
+   fidx++;try{fv.src=fchain[fidx];var fp=fv.play();
+    if(fp&&fp.catch)fp.catch(function(){});}catch(e){}
+   farm();return true;}
+  function farm(){if(ftimer)clearTimeout(ftimer);
+   ftimer=setTimeout(function(){
+    if(!document.body.contains(box))return;
+    if(fv.readyState>=2&&!fv.paused)return;
+    if(fv.readyState<2)fnext("stall8s");else farm();},8000);}
+  fv.addEventListener("error",function(){fnext("error");},true);
+  fv.addEventListener("playing",function(){
+   if(ftimer){clearTimeout(ftimer);ftimer=0;}});
+  try{fv.src=fchain[0];var fp0=fv.play();
+   if(fp0&&fp0.catch)fp0.catch(function(){});}catch(e){}
+  farm();
   box.querySelector("#nxFeatClose").onclick=function(){
+   if(ftimer)clearTimeout(ftimer);
    var v=box.querySelector("video");try{v.pause();v.removeAttribute("src");v.load();}catch(e){}
    box.remove();};
  }
@@ -7067,7 +7090,11 @@ function pad81(n){n=String(n);while(n.length<3)n='0'+n;return n;}
 function candidates(id){if(!id)return[];var p=pad81(id);
  var bl=(window.NX84&&NX84.blobUrl)?NX84.blobUrl(id):null;
  var low102=R2+'/media-low-v1/internal-'+p+'-low.mp4';
- var net=[M1+GH+'media-v1/internal-'+p+'.mp4',
+ var net=(+id>586)?[R2+'/media-low-v1/internal-'+p+'-low.mp4?r=105',
+  M1+GH+'media-v1/internal-'+p+'.mp4',
+  M2+GH+'media-v1/internal-'+p+'.mp4',
+  GH+'media-v1/internal-'+p+'.mp4'] /* NX105:>586无杭州,低重试先于大原画 */
+  :[M1+GH+'media-v1/internal-'+p+'.mp4',
   M2+GH+'media-v1/internal-'+p+'.mp4',
   R2+'/media-low-v1/internal-'+p+'-low.mp4?r=81',
   GH+'media-v1/internal-'+p+'.mp4'];
@@ -7085,7 +7112,7 @@ function decide(s){
  if(s.error||s.noSource)return s.switches<MAX_SWITCH?'switch':'retry';
  if(s.playing)return 'none';
  if(s.bufferedAhead>1&&s.paused&&s.readyState>=2)return 'play';
- if(s.bufferedGrowth>0)return 'wait'; /* NX101:缓冲涨不切线 */
+ if(s.bufferedGrowth>0&&s.stallMs<(s.switchMs||SWITCH_MS))return 'wait'; /* NX105:阈值内缓冲涨不切,超阈切线 */
  if(s.stallMs<(s.switchMs||SWITCH_MS))return 'wait';
  return s.switches<MAX_SWITCH?'switch':'retry';}
 function slides(){try{return Array.prototype.slice.call(
@@ -7287,7 +7314,7 @@ function tick(){
       计时并报decide wait;去掉81涓流判定,慢网涓流也是在下,
       切线丢弃已缓冲数据只会更慢。零增长满阈值才切下一线。 */
    var growth101=bufEnd-(s.prevBufEnd101||0);
-   if(growth101>0.05){s.stallSince=0;s.winT=now;s.winEnd=bufEnd;}
+   if(growth101>0.05&&(s.framed||ahead>=1||v.readyState>=2)){s.stallSince=0;s.winT=now;s.winEnd=bufEnd;} /* NX105未出帧涓流不重置 */
    else growth101=0;
    s.prevBufEnd101=bufEnd;
    s.lastBufEnd=bufEnd;
@@ -7305,7 +7332,7 @@ function tick(){
    var act=decide({userPaused:false,ended:v.ended,hidden:false,
     detailPlaying:false,error:!!v.error,noSource:v.networkState===3,
     playing:false,bufferedAhead:ahead,paused:v.paused,
-    readyState:v.readyState,switchMs:v.readyState<2?12000:SWITCH_MS,
+    readyState:v.readyState,switchMs:v.readyState<2?7000:SWITCH_MS, /* NX105首帧7s */
     bufferedGrowth:growth101,
     stallMs:now-s.stallSince,switches:s.switches}); /* NX101:首帧12s耐心,缓冲涨不切,NO_SOURCE/error立即切 */
    if(act==='play'){playRaw(v);}
@@ -11892,4 +11919,54 @@ window.NX104={ver:VER,decide:decide,decorate:decorate,
    '.videoslide .nx66-feat').length;}catch(e){}
   return{ver:VER,badgesInDom:n,badgeShown:false,
    privateChatTouched:false};}};
+})();
+/* NX105 4.18.105 精选慢/无法播修(用户2026-12-19:精选视频加载缓慢
+   延迟高很多无法播放)。实测2026-12-19:41条精选R2低码率41/41活;
+   GH原画40/41(625原画404),R2原画39/41(776/777 404),原画6-26MB。
+   根因:①精选板块playFeatured直连it.videoUrl原画单源无兜底,
+   大文件慢、625必死;②信息流精选全>586无杭州后备,NX75切线
+   先切gh-proxy大原画两条才轮到低码率重试,每线等9-12s;
+   ③未出帧涓流增长>0.05s就重置计时+decide growth恒wait,
+   慢线可无限等不出帧。
+   105原地修(build105.py):playFeatured改本地仓blob->R2低->
+   低新鲜重试->gh-proxy原画->原videoUrl,error/8s无帧有限切线,
+   封面poster;NX75候选>586低重试提前到原画前;首帧零增长
+   12s->7s;未出帧且ahead<1s涓流不重置计时,decide growth只在
+   阈值内wait,超阈切下一线。出帧后缓冲涨不切线(101)保留。
+   本模块只暴露NX105.state()取证,不装巡检,不碰账号/广场/私聊,
+   版本号不显示。边界:海外源大陆不保证秒开;真机待验。 */
+(function(){'use strict';
+if(window.__NX418105)return;window.__NX418105=1;
+var VER='4.18.105';
+var FEAT=[622,623,624,625,626,629,633,641,643,651,653,655,656,657,
+ 658,659,660,661,663,664,665,666,667,668,669,670,671,672,673,674,
+ 675,676,677,678,679,681,682,683,684,776,777];
+function chain105(id,origUrl,blobUrl){ /* 纯函数,桩测:与playFeatured同口径 */
+ var p=String(id);while(p.length<3)p='0'+p;
+ var R2='https://pub-10124ffe502d48efbfe5c6a143c7a1c3.r2.dev';
+ var GH='https://github.com/panpan88565-crypto/nexora-china-app'
+  +'/releases/download/media-v1/internal-'+p+'.mp4';
+ var out=[];
+ [blobUrl,R2+'/media-low-v1/internal-'+p+'-low.mp4',
+  R2+'/media-low-v1/internal-'+p+'-low.mp4?r=105',
+  'https://gh-proxy.org/'+GH,origUrl,GH].forEach(function(u){
+   if(u&&out.indexOf(u)<0)out.push(u);});
+ return out;}
+window.NX105={ver:VER,featured:FEAT.slice(),chain:chain105,
+ state:function(){var c622=[],c625=[],c776=[],cur=null;
+  try{if(window.NX75&&NX75.candidates){
+   c622=NX75.candidates(622);c625=NX75.candidates(625);
+   c776=NX75.candidates(776);}}catch(e){}
+  try{if(window.NX75&&NX75.state)cur=NX75.state();}catch(e){}
+  function lowRetryIdx(c){for(var i=0;i<c.length;i++)
+   if(String(c[i]).indexOf('-low.mp4?r=')>0)return i;return -1;}
+  function origIdx(c){for(var i=0;i<c.length;i++)
+   if(/media-v1\/internal-\d+\.mp4/.test(String(c[i])))return i;
+   return -1;}
+  return{ver:VER,featuredCount:FEAT.length,
+   candidates622:c622,candidates625:c625,candidates776:c776,
+   lowRetryBeforeOrig622:lowRetryIdx(c622)>=0
+    &&(origIdx(c622)<0||lowRetryIdx(c622)<origIdx(c622)),
+   featChain625:chain105(625,'',null),current:cur,
+   badgeShown:false,privateChatTouched:false};}};
 })();
