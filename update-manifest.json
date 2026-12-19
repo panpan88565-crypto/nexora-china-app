@@ -3,7 +3,7 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "7778c9076fbaa058cbd3d5b8c43e54cd296d50ae12e36abd1f671de88bfcbee3",
+      "hash": "507fd7109f7e61bb762c7226c6e08fc9599833c56e74c3935fc53a292a31f3fc",
       "mirrors": [
         "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
@@ -11,14 +11,14 @@
         "https://fastly.jsdelivr.net/gh/panpan88565-crypto/nexora-china-app@main/maint-20261216.js"
       ],
       "path": "maint-20261216.js",
-      "size": 1190762,
+      "size": 1199076,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     }
   ],
-  "generatedAt": "2026-12-20T01:30:00+08:00",
+  "generatedAt": "2026-12-20T01:35:00+08:00",
   "minShellVersion": 36,
-  "notes": "按抖音样式规整，加号端正、头像不重叠、不乱闪，数据原样保留。",
-  "resourceVersion": "4.18.173",
+  "notes": "修好我们自己：黑屏垫底、状态协调、更新弹窗只弹一次、页面切换、发布键单加号，数据原样保留。",
+  "resourceVersion": "4.18.174",
   "shellVersion": 72,
   "targetVersion": "4.18.6",
   "updatePolicy": {
