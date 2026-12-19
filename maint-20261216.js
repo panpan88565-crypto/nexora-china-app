@@ -13393,3 +13393,30 @@ window.NX117={ver:'4.18.117',sample:SAMPLE.slice(),
  state:function(){return{weakConn:weakConn(),weakFlag:weakFlag(),
   weak:weakConn()||weakFlag()};}};
 })();
+/* NX118 广场UI与其它板块统一:深色底+白/灰字色,不扎眼,版本号不显示 */
+;(function(){try{
+ if(window.__NX418118)return;window.__NX418118=1;
+ var css=[
+ '#nx88plaza{background:#0b0b0f!important;color:#fff!important}',
+ '#nx88plaza .nx93head{background:#0b0b0f!important;color:#fff!important;border-bottom:1px solid rgba(255,255,255,.08)!important}',
+ '#nx88plaza .nx93head button{color:#fff!important;background:transparent!important}',
+ '#nx88plaza .nx93tabs{background:#0b0b0f!important;border-bottom:1px solid rgba(255,255,255,.08)!important}',
+ '#nx88plaza .nx88ch{background:rgba(255,255,255,.08)!important;color:rgba(255,255,255,.75)!important;border-color:transparent!important}',
+ '#nx88plaza .nx88ch.nx93sel{background:transparent!important;color:#fff!important;border-color:transparent!important;font-weight:700;border-bottom:2px solid #fff!important;border-radius:0!important}',
+ '#nx88plaza .nx93foot,#nx88plaza>div:last-child{background:#0b0b0f!important;border-top:1px solid rgba(255,255,255,.08)!important;color:#fff!important}',
+ '#nx88plaza .nx93msg,#nx88plaza .nx94body,#nx88plaza .nx96txt{color:#fff!important}',
+ '#nx88plaza .nx93card{background:rgba(255,255,255,.06)!important;color:rgba(255,255,255,.85)!important;border-color:rgba(255,255,255,.08)!important}',
+ '#nx88plaza input,#nx88plaza textarea{background:rgba(255,255,255,.1)!important;color:#fff!important;border-color:transparent!important}',
+ '#nx88plaza input::placeholder,#nx88plaza textarea::placeholder{color:rgba(255,255,255,.45)!important}',
+ '#nx88plaza .nx94meta,#nx88plaza .nx96lab{color:rgba(255,255,255,.55)!important}',
+ '#nx88plaza .nx93msg{background:rgba(255,255,255,.1)!important;color:#fff!important}',
+ '#nx88plaza .nx93own{background:rgba(255,255,255,.22)!important;color:#fff!important}',
+ '#nx88plaza .nx93msg>b{color:rgba(255,255,255,.6)!important}',
+ '#nx88plaza .nx93msg>span:first-of-type{color:rgba(255,255,255,.75)!important}',
+ '#nx88plazaBtn{color:inherit!important;background:transparent!important;box-shadow:none!important}'
+ ].join('\n');
+ function apply(){var s=document.getElementById('nx118style');if(!s){s=document.createElement('style');s.id='nx118style';document.head.appendChild(s);}if(s.textContent!==css)s.textContent=css;
+  var p=document.getElementById('nx88plaza');if(p){p.querySelectorAll('*').forEach(function(el){var c=getComputedStyle(el).color;if(c==='rgb(17, 17, 17)'||c==='rgb(51, 51, 51)'||c==='rgb(0, 0, 0)')el.style.setProperty('color','#fff','important');});}}
+ apply();setInterval(apply,1500);
+ window.NX118={state:function(){return{ver:'4.18.118',dark:!!document.getElementById('nx118style')}}};
+}catch(e){}})();
