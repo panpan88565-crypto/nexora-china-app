@@ -2297,6 +2297,9 @@ window.NX_WALL63={endsAt:END,blocked:alive,exitApp:exitApp};
    "<video controls autoplay playsinline preload='auto' poster='"+
    esc(coverUrl(it))+"' style='flex:1;width:100%;object-fit:contain;background:#000'></video>";
   document.body.appendChild(box);
+  /* NX122:精选打开暂停信息流,不抢带宽/解码(PPT卡帧) */
+  document.querySelectorAll("#videoFeed video").forEach(function(v){
+   try{v.muted=true;v.pause();}catch(e){}});
   /* NX105:精选低码率优先有限切线,不直连大原画单源 */
   var fv=box.querySelector("video");
   var fid=Number(String(it.id||it.videoUrl||"").replace(/\D/g,""))||0;
@@ -2307,19 +2310,26 @@ window.NX_WALL63={endsAt:END,blocked:alive,exitApp:exitApp};
    fidx++;try{fv.src=fchain[fidx];var fp=fv.play();
     if(fp&&fp.catch)fp.catch(function(){});}catch(e){}
    farm();return true;}
-  function farm(){if(ftimer)clearTimeout(ftimer);
-   ftimer=setTimeout(function(){
-    if(!document.body.contains(box))return;
-    if(fv.readyState>=2&&!fv.paused)return;
-    if(fv.readyState<2)fnext("stall8s");else farm();},8000);}
+  /* NX122:精选卡帧看门狗(单owner内,非新层):进度2.5s不前进
+     切下一线(360弱网档在链内),保位;播中也巡检,不再PPT */
+  var flastT=-1,flastAt=Date.now();
+  function farm(){if(ftimer)clearInterval(ftimer);
+   ftimer=setInterval(function(){
+    if(!document.body.contains(box)){clearInterval(ftimer);return;}
+    var now=Date.now(),t=fv.currentTime||0;
+    if(Math.abs(t-flastT)>0.05){flastT=t;flastAt=now;return;}
+    if(fv.paused||fv.ended){flastAt=now;return;}
+    if(now-flastAt>2500){flastAt=now;
+     var pos=t;if(fnext("ppt-stall")){
+      fv.addEventListener("loadedmetadata",function h(){
+       fv.removeEventListener("loadedmetadata",h);
+       try{if(pos>0.5)fv.currentTime=pos;}catch(e){}});}}},500);}
   fv.addEventListener("error",function(){fnext("error");},true);
-  fv.addEventListener("playing",function(){
-   if(ftimer){clearTimeout(ftimer);ftimer=0;}});
   try{fv.src=fchain[0];var fp0=fv.play();
    if(fp0&&fp0.catch)fp0.catch(function(){});}catch(e){}
   farm();
   box.querySelector("#nxFeatClose").onclick=function(){
-   if(ftimer)clearTimeout(ftimer);
+   if(ftimer)clearInterval(ftimer);
    var v=box.querySelector("video");try{v.pause();v.removeAttribute("src");v.load();}catch(e){}
    box.remove();};
  }
@@ -11959,6 +11969,7 @@ function chain105(id,origUrl,blobUrl){ /* 纯函数,桩测:与playFeatured同口
   +'/releases/download/media-v1/internal-'+p+'.mp4';
  var out=[];
  [blobUrl,R2+'/media-low-v1/internal-'+p+'-low.mp4',
+  R2+'/media-low-v2/internal-'+p+'-360.mp4',
   R2+'/media-low-v1/internal-'+p+'-low.mp4?r=105',
   'https://gh-proxy.org/'+GH,origUrl,GH].forEach(function(u){
    if(u&&out.indexOf(u)<0)out.push(u);});
@@ -13960,3 +13971,6 @@ window.NX121={ver:VER,decide:decide121,switchMs:switchMs121,
   nx75:window.NX75&&NX75.state?NX75.state():null,
   badgeShown:false,privateChatTouched:false};}};
 })();
+
+/* NX122 4.18.122 精选PPT卡帧修:777源30fps正常,精选播时信息流后台抢带宽/解码+播中卡帧无切线救援。打开精选暂停信息流;chain加360档;进度2.5s不前进切线保位。 */
+window.NX122={ver:'4.18.122',state:function(){return{ver:'4.18.122',featOpen:!!document.getElementById('nxFeatPlayer')};}};

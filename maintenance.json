@@ -1,13 +1,13 @@
 {
-  "active": false,
-  "endsAt": "2026-12-17T08:00:00+08:00",
-  "enforce": false,
-  "etaText": "",
-  "hardBlock": false,
-  "id": "none",
-  "mode": "temporary",
-  "reason": "数据保护功能维护已结束",
-  "resourceVersion": "4.18.121",
-  "title": "维护已结束",
-  "updatedAt": "2026-12-19T13:43:06+08:00"
+ "active": false,
+ "endsAt": "2026-12-17T08:00:00+08:00",
+ "enforce": false,
+ "etaText": "",
+ "hardBlock": false,
+ "id": "none",
+ "mode": "temporary",
+ "reason": "数据保护功能维护已结束",
+ "resourceVersion": "4.18.122",
+ "title": "维护已结束",
+ "updatedAt": "2026-12-19T13:43:06+08:00"
 }
