@@ -3,7 +3,7 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "51a9c8f44369a6e883fbaeaa8665f5f9d42e2369522eaced2f6f68e683baec45",
+      "hash": "85e406dc8aa31a5ce8e6b8facf3b51ad948bf26cec8c38d0754f16a2b70409e6",
       "mirrors": [
         "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
@@ -11,14 +11,14 @@
         "https://fastly.jsdelivr.net/gh/panpan88565-crypto/nexora-china-app@main/maint-20261216.js"
       ],
       "path": "maint-20261216.js",
-      "size": 1208799,
+      "size": 831599,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     }
   ],
-  "generatedAt": "2026-12-20T01:50:00+08:00",
+  "generatedAt": "2026-12-20T02:30:00+08:00",
   "minShellVersion": 36,
-  "notes": "P0播放器紧急资源热更新（非APK更新）：真实播放状态监控首帧、有声无画去遮挡恢复、单实例门防争抢；数据原样保留。",
-  "resourceVersion": "4.18.176",
+  "notes": "清洁资源热更新（非APK更新）：回到六兆基线，视频/精选/种子/广场/账号数据原样保留。",
+  "resourceVersion": "4.18.177",
   "shellVersion": 72,
   "targetVersion": "4.18.6",
   "updatePolicy": {
