@@ -691,7 +691,7 @@ window.NX_WALL63={endsAt:END,blocked:alive,exitApp:exitApp};
  document.addEventListener("pointerdown",function(ev){
   var b=ev.target.closest&&ev.target.closest(".nx-kb-voice-btn");
   if(!b)return;
-  if(window.__NX124)return;/* NX124单owner,旧原生让位 */
+  return;/*NX128旧原生永久让位,语音归NX128*/
   ev.preventDefault();ev.stopPropagation();ev.stopImmediatePropagation();
   if(busy){
    try{window.NexoraNative&&NexoraNative.stopVoiceInput&&NexoraNative.stopVoiceInput();}catch(e){}
@@ -915,13 +915,193 @@ window.NX_WALL63={endsAt:END,blocked:alive,exitApp:exitApp};
  document.addEventListener("pointerdown",function(e){
   var btn=e.target&&e.target.closest?e.target.closest(".nx-kb-voice-btn"):null;
   if(!btn)return;
-  if(window.__NX124)return;/* NX124单owner,旧ASR让位 */
+  return;/*NX128旧ASR永久让位,语音归NX128*/
   e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();
   if(busy)return;
   if(recording&&rec&&rec.state!=="inactive"){rec.stop();return;}
   start();
  },true);
 })();
+
+/*NX128_START*/
+/* NX128 4.18.128 语音没听清修复(前置单owner):
+   15:12录屏文案「正在重新连接语音识别…」只在4.18.14旧原生handler里,
+   NX124无此文案=>真机旧handler仍在跑(124资源未拉到/未执行到末尾段)。
+   ASR服务器实测活(webm/mp4/wav均200出文本),坏的是客户端路径。
+   128把语音owner前置到此处(旧模块之后、主体之前),旧handler无条件
+   让位;录音ASR优先+VAD说完自动停,ASR空/失败切原生一次,原生报错
+   切录音一次,双向兜底无死路;失败带人话+http码。 */
+(function(){
+ if(window.__NX128)return;window.__NX128=1;window.__NX124=1;
+ var ASR="https://nexora-api.panpan88565.workers.dev/api/asr";
+ var rec=null,chunks=[],stream=null,recording=false,busy=false,mode="",
+     lastError="",lastInput=null,nativeTimer=null,stopTimer=null,
+     recStart=0,triedNative=false,triedRecord=false,analyser=null,vadTimer=null;
+ function statusEl(){return document.querySelector(".nx-kb-voice-status");}
+ function setStatus(t){var el=statusEl();if(el){el.textContent=t;return;}
+  try{if(window.NX_DIALOG&&NX_DIALOG.toast)NX_DIALOG.toast(t);}catch(e){}}
+ function setOn(on){var bs=document.querySelectorAll(".nx-kb-voice-btn");
+  for(var i=0;i<bs.length;i++){if(on)bs[i].classList.add("on");else bs[i].classList.remove("on");}}
+ function remember(el){if(el&&(el.tagName==="INPUT"||el.tagName==="TEXTAREA"||el.isContentEditable))lastInput=el;}
+ document.addEventListener("focusin",function(e){remember(e.target);},true);
+ document.addEventListener("pointerdown",function(e){
+  var el=e.target&&e.target.closest?e.target.closest("input,textarea,[contenteditable='true']"):null;
+  if(el)remember(el);},true);
+ function target(){
+  if(lastInput&&document.contains(lastInput))return lastInput;
+  remember(document.activeElement);
+  if(lastInput)return lastInput;
+  return document.querySelector("textarea,input[type='text'],input:not([type])");
+ }
+ function insertText(text){
+  if(!text)return false;var inp=target();if(!inp){setStatus("识别完成："+text);return false;}
+  try{inp.focus();}catch(e){}
+  if(inp.isContentEditable){
+   var ok=false;try{ok=document.execCommand("insertText",false,text);}catch(e){}
+   if(!ok)inp.textContent=(inp.textContent||"")+text;
+  }else{
+   var a=(typeof inp.selectionStart==="number")?inp.selectionStart:inp.value.length;
+   var b=(typeof inp.selectionEnd==="number")?inp.selectionEnd:a;
+   inp.value=inp.value.slice(0,a)+text+inp.value.slice(b);
+   try{inp.setSelectionRange(a+text.length,a+text.length);}catch(e){}
+  }
+  inp.dispatchEvent(new Event("input",{bubbles:true}));
+  inp.dispatchEvent(new Event("change",{bubbles:true}));
+  return true;
+ }
+ function cleanup(){
+  if(vadTimer){clearInterval(vadTimer);vadTimer=null;}
+  if(stopTimer){clearTimeout(stopTimer);stopTimer=null;}
+  if(stream){try{stream.getTracks().forEach(function(t){t.stop();});}catch(e){}stream=null;}
+  rec=null;recording=false;analyser=null;
+ }
+ function done(msg){busy=false;mode="";setOn(false);cleanup();
+  triedNative=false;triedRecord=false;if(msg)setStatus(msg);}
+ function hasRecorder(){return !!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia&&window.MediaRecorder);}
+ function hasNative(){return !!(window.NexoraNative&&NexoraNative.startVoiceInput);}
+ function failToNative(why){
+  if(!triedNative&&hasNative()){triedNative=true;cleanup();
+   setStatus(why+"，切换系统语音…");startNative();return true;}
+  return false;
+ }
+ async function upload(blob){
+  busy=true;mode="asr-upload";setStatus("正在识别…");
+  for(var attempt=0;attempt<2;attempt++){
+   try{
+    var ctl=window.AbortController?new AbortController():null;
+    var timer=ctl?setTimeout(function(){try{ctl.abort();}catch(e){}},25000):null;
+    var r=await fetch(ASR,{method:"POST",headers:{"Content-Type":blob.type||"audio/webm"},body:blob,signal:ctl?ctl.signal:undefined});
+    if(timer)clearTimeout(timer);
+    var j=await r.json().catch(function(){return{};});
+    if(j&&j.text){insertText(j.text);done("识别完成，可继续点麦克风");return;}
+    lastError="asr-"+r.status+"-"+(j&&j.code||"empty");
+    if((r.status>=500||r.status===403||r.status===429)&&attempt===0){
+     setStatus("识别服务忙（"+r.status+"），正在重试…");
+     await new Promise(function(res){setTimeout(res,3000);});continue;}
+    if(failToNative("没听清"))return;
+    done("没听清，请靠近麦克风再点一次（"+r.status+"）");return;
+   }catch(e){lastError="asr-net-"+(e&&e.name||e);
+    if(attempt===0){setStatus("网络慢，正在重试识别…");
+     await new Promise(function(res){setTimeout(res,2000);});continue;}
+    if(failToNative("识别连不上"))return;
+    done("识别失败，请检查网络再点一次");return;}
+  }
+ }
+ function startVad(){
+  try{
+   var AC=window.AudioContext||window.webkitAudioContext;
+   if(!AC||!stream)return;
+   var ctx=new AC(),src=ctx.createMediaStreamSource(stream);
+   analyser=ctx.createAnalyser();analyser.fftSize=512;src.connect(analyser);
+   var buf=new Uint8Array(analyser.frequencyBinCount);
+   var spoke=false,silentSince=0;
+   vadTimer=setInterval(function(){
+    if(!recording||!analyser)return;
+    analyser.getByteTimeDomainData(buf);
+    var sum=0;for(var i=0;i<buf.length;i++){var d=(buf[i]-128)/128;sum+=d*d;}
+    var rms=Math.sqrt(sum/buf.length),now=Date.now();
+    if(rms>0.03){spoke=true;silentSince=0;}
+    else if(spoke){if(!silentSince)silentSince=now;
+     else if(now-silentSince>1600&&rec&&rec.state!=="inactive")rec.stop();}
+    else if(now-recStart>8000&&rec&&rec.state!=="inactive")rec.stop();
+   },200);
+  }catch(e){}
+ }
+ async function startRecord(){
+  triedRecord=true;mode="asr-record";busy=true;setStatus("正在打开麦克风…");
+  try{stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}});}
+  catch(e){lastError="mic-"+(e&&e.name||e);
+   if(failToNative("录音不可用"))return;
+   done(e&&e.name==="NotAllowedError"?"麦克风未授权，请在系统设置允许奈索拉使用麦克风":"麦克风打开失败，请检查系统权限后重试");return;}
+  chunks=[];var mime="";
+  ["audio/webm;codecs=opus","audio/webm","audio/mp4","audio/ogg"].forEach(function(m){
+   if(!mime&&MediaRecorder.isTypeSupported&&MediaRecorder.isTypeSupported(m))mime=m;});
+  try{rec=new MediaRecorder(stream,mime?{mimeType:mime}:undefined);}
+  catch(e){lastError="recorder-"+(e&&e.name||e);cleanup();
+   if(failToNative("录音不可用"))return;
+   done("此设备不支持录音识别");return;}
+  rec.ondataavailable=function(e){if(e.data&&e.data.size)chunks.push(e.data);};
+  rec.onerror=function(){lastError="rec-error";cleanup();
+   if(failToNative("录音失败"))return;done("录音失败，请再点一次");};
+  rec.onstop=function(){
+   var blob=new Blob(chunks,{type:(rec&&rec.mimeType)||mime||"audio/webm"});
+   cleanup();
+   if(blob.size<800){
+    if(failToNative("说话太短"))return;
+    done("说话太短，没听清，再点一次");return;}
+   upload(blob);};
+  rec.start(200);recording=true;recStart=Date.now();setOn(true);
+  setStatus("正在听…说完自动识别");
+  startVad();
+  stopTimer=setTimeout(function(){if(recording&&rec&&rec.state!=="inactive")rec.stop();},30000);
+ }
+ function startNative(){
+  triedNative=true;mode="native";busy=true;setOn(true);
+  setStatus("正在听…再点一次停止");
+  window.__nxVoiceResult=function(text){
+   if(nativeTimer)clearTimeout(nativeTimer);
+   if(text){insertText(text);done("识别完成，可继续点麦克风");}
+   else if(!triedRecord&&hasRecorder()){cleanup();setStatus("没听清，切换录音识别…");startRecord();}
+   else done("没听清，请靠近麦克风再点一次");};
+  window.__nxVoiceError=function(err){
+   if(nativeTimer)clearTimeout(nativeTimer);lastError="native-"+(err||"error");
+   cleanup();
+   if(!triedRecord&&hasRecorder()){setStatus("系统语音不可用，切换录音识别…");startRecord();}
+   else done("系统语音识别不可用，请检查麦克风权限后重试");};
+  var ok=false;
+  try{ok=NexoraNative.startVoiceInput("zh-CN");}catch(e){lastError="native-throw";}
+  if(!ok){lastError="native-start-false";cleanup();
+   if(!triedRecord&&hasRecorder()){startRecord();return;}
+   done("系统语音识别启动失败，请检查麦克风权限");return;}
+  nativeTimer=setTimeout(function(){lastError="native-timeout";
+   try{NexoraNative.stopVoiceInput&&NexoraNative.stopVoiceInput();}catch(e){}
+   cleanup();
+   if(!triedRecord&&hasRecorder()){setStatus("系统语音无响应，切换录音识别…");startRecord();}
+   else done("系统语音无响应，请再点一次");},12000);
+ }
+ document.addEventListener("pointerdown",function(e){
+  var btn=e.target&&e.target.closest?e.target.closest(".nx-kb-voice-btn"):null;
+  if(!btn)return;
+  e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();
+  if(recording&&rec&&rec.state!=="inactive"){
+   if(Date.now()-recStart<800)return; /* 误点不停止 */
+   rec.stop();return;}
+  if(mode==="native"&&busy){
+   try{NexoraNative.stopVoiceInput&&NexoraNative.stopVoiceInput();}catch(err){}
+   if(nativeTimer)clearTimeout(nativeTimer);done("已停止");return;}
+  if(busy)return;
+  triedNative=false;triedRecord=false;
+  if(hasRecorder())startRecord();
+  else if(hasNative())startNative();
+  else{lastError="no-recorder-no-native";setStatus("此设备语音输入不可用：无录音与系统识别");}
+ },true);
+ window.NX128={ver:"4.18.128",state:function(){return{ver:"4.18.128",mode:mode,busy:busy,
+  recording:recording,lastError:lastError,hasRecorder:hasRecorder(),hasNative:hasNative(),
+  lastInput:lastInput?(lastInput.tagName+(lastInput.id?"#"+lastInput.id:"")):null};}};
+ window.NX124=window.NX128;
+})();
+/*NX128_END*/
+
 /* 4.18.18 chat input too high: composer sticks directly above safe keyboard */
 (function(){if(window.__NX_MAINT_CHATKB__)return;window.__NX_MAINT_CHATKB__=1;
  var s=document.createElement("style");s.textContent=
@@ -5317,9 +5497,9 @@ st.textContent=
  'box-shadow:0 1px 4px rgba(0,0,0,.45);pointer-events:none}'+
  '.nx-seek66.dragging .nx-seek66-knob{width:16px;height:16px}'+
  '.nx-seek66.dragging .nx-seek66-track{height:3px}'+
- '.nx-seek66-time{position:absolute;bottom:20px;left:50%;'+
+ '.nx-seek66-time{position:absolute;bottom:26px;left:50%;'+
  'transform:translateX(-50%);padding:3px 10px;border-radius:999px;'+
- 'background:rgba(0,0,0,.72);color:#fff;font-size:13px;line-height:1.4;'+
+ 'background:rgba(0,0,0,.78);color:#fff;font-size:15px;font-weight:600;line-height:1.4;'+
  'white-space:nowrap;pointer-events:none;display:none}'+
  '.nx-seek66.dragging .nx-seek66-time{display:block}'+
  /* detail page: reuse its existing static progress slot in-flow */
@@ -5355,13 +5535,34 @@ function bind(slide,host){
  var knob=bar.querySelector('.nx-seek66-knob');
  var label=bar.querySelector('.nx-seek66-time');
  var dragging=false,dragRatio=0,wasPlaying=false,srcKey='';
- function dur(){var d=v.duration;
-  return (isFinite(d)&&d>0)?d:0;}
+ var pendingRatio=-1,pendingPlay=false; /* NX129 */
+ var knownDur=0,knownId='';
+ function vidId(){var k=v.currentSrc||v.src||'';
+  var m=k.match(/internal-(\d+)/);if(m)return m[1];
+  try{return ((slide.dataset&&slide.dataset.vslide)||'')
+   .replace(/\D/g,'')||'';}catch(e){return '';}}
+ function dur(){var d=v.duration,id=vidId();
+  if(id&&id!==knownId){knownId=id;knownDur=0;}
+  if(isFinite(d)&&d>0){
+   if(Math.abs(knownDur-d)>0.6){knownDur=d;
+    if(id){try{var c=JSON.parse(
+      localStorage.getItem('nx129dur')||'{}');
+     c[id]=Math.round(d*10)/10;
+     localStorage.setItem('nx129dur',JSON.stringify(c));}catch(e){}}}
+   return d;}
+  if(knownDur>0)return knownDur;
+  if(id){try{var c2=JSON.parse(
+    localStorage.getItem('nx129dur')||'{}');
+   if(c2[id]>0){knownDur=c2[id];return knownDur;}}catch(e){}}
+  return 0;} /* NX129:时长未加载用缓存,不再0:00/0:00 */
  function render(ratio){
   ratio=Math.max(0,Math.min(1,ratio||0));
   fill.style.width=(ratio*100)+'%';
   knob.style.left=(ratio*100)+'%';
-  label.textContent=fmt(ratio*dur())+' / '+fmt(dur());}
+  var dd=dur();
+  label.textContent=dd?(fmt(ratio*dd)+' / '+fmt(dd))
+   :(Math.round(ratio*100)+'% \u00b7 \u65f6\u957f\u52a0\u8f7d\u4e2d');
+  label.style.left=Math.max(9,Math.min(91,ratio*100))+'%';}
  function renderNow(){
   if(dragging)return;
   var d=dur();render(d?(v.currentTime||0)/d:0);}
@@ -5379,6 +5580,7 @@ function bind(slide,host){
   wasPlaying=!v.paused&&!v.ended;
   bar.classList.add('dragging');
   try{v.pause();}catch(err){}
+  if(!dur()){try{v.preload='metadata';}catch(err){}} /* NX129 */
   render(dragRatio);}
  function move(clientX,e){
   if(!dragging)return;stop(e);
@@ -5391,6 +5593,9 @@ function bind(slide,host){
    try{v.currentTime=dragRatio*d;}catch(err){}
    if(wasPlaying&&v.isConnected){
     var p=v.play();if(p&&p.catch)p.catch(function(){});}}
+  else if(isActive(v,slide)){pendingRatio=dragRatio;
+   pendingPlay=wasPlaying;
+   try{v.preload='metadata';}catch(err){}} /* NX129:元数据到后补seek */
   wasPlaying=false;renderNow();}
  /* capture phase + stopPropagation: drag must not trigger the
     feed swipe (up/down switch) or tap-to-pause handlers */
@@ -5412,9 +5617,17 @@ function bind(slide,host){
  bar.addEventListener('touchcancel',up,{capture:true,passive:false});
  bar.addEventListener('click',stop,true);
  bar.addEventListener('dblclick',stop,true);
- ['timeupdate','loadedmetadata','durationchange','play','pause',
-  'ended','seeked'].forEach(function(ev){
+ ['timeupdate','play','pause','ended','seeked'].forEach(function(ev){
   v.addEventListener(ev,renderNow);});
+ ['loadedmetadata','durationchange','canplay'].forEach(function(ev){
+  v.addEventListener(ev,function(){ /* NX129 */
+   if(pendingRatio>=0&&dur()>0){var pr=pendingRatio;
+    pendingRatio=-1;
+    try{v.currentTime=pr*dur();}catch(e){}
+    if(pendingPlay&&v.isConnected){var p=v.play();
+     if(p&&p.catch)p.catch(function(){});}
+    pendingPlay=false;}
+   if(dragging)render(dragRatio);else renderNow();});});
  /* NX71:重载/切线不把进度条视觉拖回0,保持已播位置 */
  v.addEventListener('emptied',function(){renderNow();});
  v.addEventListener('loadstart',function(){renderNow();});
@@ -14356,3 +14569,33 @@ window.NX127={ver:'4.18.127',state:function(){
   badgeShown:false,privateChatTouched:false};}};
 })();
 /*NX127_END*/
+
+/* NX129 (4.18.129):进度条拉动显示具体时间。根因:seek66标签
+fmt(ratio*dur())/fmt(dur()),冷条duration未加载=0,拉动只显
+0:00/0:00(真机截图),且松手d=0直接不seek。修:时长按
+internal-id缓存localStorage nx129dur,未加载用缓存算具体
+时间;无缓存显百分比+时长加载中并preload=metadata催元数据;
+元数据到达拖动中即刷新标签,松手待seek补执行;标签跟随
+圆点(9%-91%钳位)字号15。含113-127全部。不叠看门狗。 */
+(function(){'use strict';if(window.__NX129)return;window.__NX129=1;
+window.NX129={ver:'4.18.129',state:function(){
+ var n=0;try{n=Object.keys(JSON.parse(
+  localStorage.getItem('nx129dur')||'{}')).length;}catch(e){}
+ var lab=document.querySelector('.nx-seek66.dragging .nx-seek66-time');
+ return{ver:'4.18.129',cachedDurations:n,
+  draggingLabel:lab?lab.textContent:null,
+  badgeShown:false,privateChatTouched:false};}};
+})();
+/*NX129_END*/
+
+/* NX130 (4.18.130):合并128语音+129进度条。128:NX128 owner前置,
+旧handler无条件让位,录音ASR优先+VAD说完自动停,双向兜底。
+129:seek66时长缓存nx129dur,拉动显具体时间,pending seek。
+含113-127全部。不叠看门狗,不清登录,版本号不显示。 */
+(function(){'use strict';if(window.__NX130)return;window.__NX130=1;
+window.NX130={ver:'4.18.130',state:function(){return{ver:'4.18.130',
+ voice:window.NX128?NX128.state():null,
+ seek:window.NX129?NX129.state():null,
+ badgeShown:false,privateChatTouched:false};}};
+})();
+/*NX130_END*/
