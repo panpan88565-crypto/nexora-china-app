@@ -16488,6 +16488,9 @@ function buildItems(){
    it.notForMinors=true;it.contentRating='18+';}
   out.push(it);}
  return out;}
+/* NX155:817索引导出共用(全量入库+精选归位),不复制第二份 */
+window.__NX152_INDEX={titles:TITLES,topics:TOPICS,atype:ATYPE,
+ feat:FEAT,gated:GATED,buildItems:buildItems};
 function lsJson(k){try{return JSON.parse(
  localStorage.getItem(k)||'null');}catch(e){return null;}}
 function seed(){
@@ -16709,3 +16712,199 @@ window.NX154={ver:'4.18.154',norm:norm154,valid:valid154,
   diagForeground:false};}};
 })();
 /*NX154_END*/
+
+
+/* NX155 4.18.155 817全入APP+精选42归位(用户2026-12-19 22:54
+   「817条全都往APP里弄啊,标记了让你放在精选区域的就放回去」;
+   当时推荐仍只循环6条、精选视频不见)。
+   实查根因(桩测复现):①壳refresh清单拉不到时用STARTER 6条
+   merge,pool=6,validInBatch<50触发pickBatch把100批覆盖成6条,
+   且merge删掉不在批内的全部远程帖(107->6)——152种好的池
+   被下一次失败刷新整池冲掉,真机永远只剩6条starter循环;
+   ②merge只保留本批100+年龄门7入db,精选42不在本批的
+   (实测批内仅8条)根本不在APP里,精选网格又靠fetchManifests
+   网络拉清单,拉不到就空/旧;③152种完调NEXORA_APP.refresh
+   被手动刷新守卫拦(starter slide计真实条>2不算恢复)。
+   155:①包装RR.merge,任何清单都与内嵌817并集(清单在前
+   优先,starter本地文件保留),小清单/失败清单再也冲不掉池,
+   pool恒810(817-7年龄门搜索专属),批100周期轮播不重复;
+   ②merge后ensureAll把817条全量帖补回db(已有帖保留
+   点赞/收藏/评论,只补缺+归类),精选42恒featured/
+   featuredBoard/奈索拉精选/来源标记/sections含featured,
+   非精选清精选标记,年龄门7只搜索不进流;③启动时远程
+   <817则全量入库后markManual放行刷新一次(已全量不打扰);
+   ④精选网格离线补齐缺卡(含810,真实标题/封面),点卡走
+   NX_FEAT_R2_55.play原播放器,不等网络清单。
+   无interval,不清登录,不显版本号,诊断不回前台。 */
+(function(){'use strict';if(window.__NX155)return;window.__NX155=1;
+try{localStorage.setItem('nx155ver','4.18.155');}catch(e){}
+var SRC='视频来源于站外，侵权删除';
+var ensured=0,addedTotal=0,mergeWrapped=0,starterBlocked=0,
+    bootRefreshed=0,featCardsAdded=0,quotaFallback=0,tries=0;
+function idx(){return window.__NX152_INDEX||null;}
+function pad(n){return ('00'+n).slice(-3);}
+function lsJson(k){try{return JSON.parse(
+ localStorage.getItem(k)||'null');}catch(e){return null;}}
+function coverOf(n){return 'https://gh-proxy.org/https://github.com/'
+ +'panpan88565-crypto/nexora-china-app/releases/download/'
+ +'covers-v1/internal-'+pad(n)+'.jpg';}
+function ensureAll(db){
+ var I=idx(),RR=window.NX_REMOTE_ROTATION;
+ if(!I||!RR||!RR.toPost||!db||!db.posts)return 0;
+ var fset={},gset={};
+ I.feat.forEach(function(n){fset[n]=1;});
+ I.gated.forEach(function(n){gset[n]=1;});
+ var have={};
+ db.posts.forEach(function(p){if(p&&p.id)have[p.id]=p;});
+ var items=I.buildItems(),added=0;
+ items.forEach(function(it,i){
+  var n=i+1,p=have['p-remote-'+it.id];
+  if(!p){p=RR.toPost(it,Date.now(),null);
+   if([499,319,147,349,184,109].indexOf(n)>=0){
+    p.videoUrl='assets/starter/internal-'+n+'.mp4';
+    p.images=['assets/starter/internal-'+n+'.jpg'];}
+   else if(!p.images||!p.images.length)p.images=[coverOf(n)];
+   db.posts.push(p);have[p.id]=p;added++;}
+  p.remoteVideo=true;p.internalNo=n;
+  if(gset[n]){p.ageGate=true;p.searchOnly=true;
+   p.notForMinors=true;p.contentRating='18+';
+   p.sections=[];p.featured=false;p.featuredBoard=false;
+   p.daily=false;p.discover=false;p.internalPush=false;}
+  else if(fset[n]){p.featured=true;p.featuredBoard=true;
+   p.authorId='bot-jingxuan';p.author='奈索拉精选';
+   p.sourceLabel=SRC;p.flowArchived=false;
+   p.sections=p.sections||[];
+   ['recommend','featured'].forEach(function(sec){
+    if(p.sections.indexOf(sec)<0)p.sections.push(sec);});}
+  else{p.featured=false;p.featuredBoard=false;
+   if(p.sections)p.sections=p.sections.filter(function(sec){
+    return sec!=='featured';});
+   if(p.authorId==='bot-jingxuan'){p.authorId='nexora-official';
+    p.author='奈索拉';}
+   if(!p.flowArchived){p.sections=p.sections||[];
+    if(p.sections.indexOf('recommend')<0)
+     p.sections.push('recommend');}}
+ });
+ ensured++;addedTotal+=added;
+ return added;}
+function saveDb(db){
+ try{localStorage.setItem('nexcn.localdb',JSON.stringify(db));
+  return true;}catch(e){}
+ /* 配额不足兜底:只留本批+精选42+年龄门+非远程帖再存,
+    池/批次状态(flowBatch/flowPool)不动,下批仍可轮播 */
+ try{var I=idx(),keep={};
+  var flow=lsJson('nexcn.flowBatch');
+  ((flow&&flow.ids)||[]).forEach(function(id){keep[id]=1;});
+  if(I){I.feat.concat(I.gated).forEach(function(n){
+   keep['internal-'+pad(n)]=1;});}
+  db.posts=db.posts.filter(function(p){
+   if(!p||!p.remoteVideo)return true;
+   return !!keep[String(p.id).replace(/^p-remote-/,'')];});
+  localStorage.setItem('nexcn.localdb',JSON.stringify(db));
+  quotaFallback++;return true;}catch(e){return false;}}
+function wrapMerge(){
+ var RR=window.NX_REMOTE_ROTATION,I=idx();
+ if(!RR||!RR.merge||!I)return false;
+ if(RR.merge.__nx155)return true;
+ var orig=RR.merge;
+ var f=function(db,manifests,now,rng){
+  var total=0;
+  (manifests||[]).forEach(function(m){
+   try{total+=RR.approvedItems(m).length;}catch(e){}});
+  if(total<50)starterBlocked++;
+  /* 清单在前优先(starter本地文件/网络新标题),817并集补齐:
+     失败清单的6条starter再也冲不掉810池与100批 */
+  var res=orig.call(this,db,(manifests||[]).concat(
+   [{items:I.buildItems()}]),now,rng);
+  ensureAll(db);
+  if(res){res.library=817;res.featuredCount=I.feat.length;}
+  return res;};
+ f.__nx155=1;RR.merge=f;mergeWrapped=1;return true;}
+function counts(db){
+ var remote=0,feat=0;
+ ((db&&db.posts)||[]).forEach(function(p){
+  if(p&&p.remoteVideo){remote++;
+   if(p.featuredBoard)feat++;}});
+ return{remote:remote,feat:feat};}
+function boot(){
+ tries++;
+ if(!wrapMerge()){if(tries<12)setTimeout(boot,500);return;}
+ try{
+  var db=lsJson('nexcn.localdb');
+  if(!db||!db.posts){if(tries<12)setTimeout(boot,500);return;}
+  var before=counts(db);
+  if(before.remote>=817&&before.feat>=42)return;
+  var RR=window.NX_REMOTE_ROTATION,I=idx();
+  RR.merge(db,[{items:I.buildItems()}]);
+  saveDb(db);
+  /* 种完换新批:markManual放行手动刷新守卫,只此一次,
+     已全量时上面直接返回不打扰正在刷的视频 */
+  setTimeout(function(){try{
+   if(window.NX_MANUAL_REFRESH&&NX_MANUAL_REFRESH.markManual)
+    NX_MANUAL_REFRESH.markManual();
+   if(window.NEXORA_APP&&NEXORA_APP.refresh){
+    bootRefreshed++;NEXORA_APP.refresh();}
+  }catch(e){}},600);
+ }catch(e){if(tries<12)setTimeout(boot,500);}}
+function esc(s){return String(s||'').replace(/[&<>"']/g,function(c){
+ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',
+  "'":'&#39;'}[c];});}
+function augmentFeatured(){
+ var I=idx();if(!I)return;
+ var grid=document.getElementById('nxFeatGrid');
+ if(!grid)return;
+ var present={};
+ grid.querySelectorAll('[data-nx-feat55],[data-nx-feat],'
+  +'[data-feat-post],[data-nx-feat155]').forEach(function(c){
+  var raw=c.getAttribute('data-nx-feat55')
+   ||c.getAttribute('data-nx-feat')
+   ||c.getAttribute('data-feat-post')
+   ||c.getAttribute('data-nx-feat155')||'';
+  var m=String(raw).match(/(\d+)\s*$/);
+  if(m)present[+m[1]]=1;});
+ var missing=I.feat.filter(function(n){return !present[n];});
+ if(!missing.length)return;
+ var html=missing.map(function(n){
+  return "<button type='button' class='nx-feat-card' "
+   +"data-nx-feat155='"+n+"'>"
+   +"<span class='nx-feat-cover'><img loading='lazy' "
+   +"decoding='async' src='"+esc(coverOf(n))+"' alt='封面'>"
+   +"<span class='nx-feat-play'>▶</span></span>"
+   +"<span class='nx-feat-title'>"
+   +esc(I.titles[n-1]||'精选视频')+"</span>"
+   +"<span class='nx-feat-meta'><span>奈索拉精选</span>"
+   +"<span>精选</span></span></button>";}).join('');
+ grid.insertAdjacentHTML('beforeend',html);
+ featCardsAdded+=missing.length;
+ grid.querySelectorAll('[data-nx-feat155]').forEach(function(b){
+  if(b.__nx155bound)return;b.__nx155bound=1;
+  b.onclick=function(ev){ev.stopPropagation();
+   var n=+b.getAttribute('data-nx-feat155');
+   if(window.NX_FEAT_R2_55&&NX_FEAT_R2_55.play)
+    NX_FEAT_R2_55.play(n);};});}
+try{document.addEventListener('click',function(e){
+ var t=e.target;
+ if(t&&t.closest&&t.closest('[data-channel="featured"],'
+  +'#tabs [data-tab="featured"]')){
+  setTimeout(augmentFeatured,400);
+  setTimeout(augmentFeatured,1200);}
+},true);}catch(e){}
+wrapMerge();
+if(document.readyState==='loading')
+ document.addEventListener('DOMContentLoaded',function(){
+  setTimeout(boot,50);});
+else setTimeout(boot,50);
+window.NX155={ver:'4.18.155',ensureAll:ensureAll,
+ augmentFeatured:augmentFeatured,
+ state:function(){
+  var db=lsJson('nexcn.localdb'),c=counts(db);
+  var flow=lsJson('nexcn.flowBatch');
+  return{ver:'4.18.155',library:817,remotePosts:c.remote,
+   featuredBoard:c.feat,ensured:ensured,addedTotal:addedTotal,
+   mergeWrapped:mergeWrapped,starterBlocked:starterBlocked,
+   bootRefreshed:bootRefreshed,featCardsAdded:featCardsAdded,
+   quotaFallback:quotaFallback,
+   batchIds:flow&&flow.ids?flow.ids.length:0,
+   poolSize:flow?flow.poolSize:0,diagForeground:false};}};
+})();
+/*NX155_END*/

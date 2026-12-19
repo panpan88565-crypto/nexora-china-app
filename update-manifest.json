@@ -3,7 +3,7 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "c7b736cd7522c76bb78bceeeef12aac8bda9c3d021be09fcfdc2a716b639b790",
+      "hash": "08abbf0b5d33d2d325470503cc17f491cc8381c38b3eea08370723b335b95ea6",
       "mirrors": [
         "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
@@ -11,14 +11,14 @@
         "https://fastly.jsdelivr.net/gh/panpan88565-crypto/nexora-china-app@main/maint-20261216.js"
       ],
       "path": "maint-20261216.js",
-      "size": 948324,
+      "size": 957394,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     }
   ],
-  "generatedAt": "2026-12-19T22:55:00+08:00",
+  "generatedAt": "2026-12-19T23:05:00+08:00",
   "minShellVersion": 36,
-  "notes": "154账号同步误报误杀:无效邮箱不再抢发同步弹失败toast,全角邮箱归一+回填;后台流量闸豁免login-sync/archive小JSON;已同步不重复POST防限流;清单保持单文件;含113-153全部",
-  "resourceVersion": "4.18.154",
+  "notes": "155:817全入APP+精选42归位:失败清单starter6条再也冲不掉810池/100批,817帖全量入db(年龄门7只搜索),精选42恒在精选区离线补卡含810;清单保持单文件;含113-154全部",
+  "resourceVersion": "4.18.155",
   "shellVersion": 72,
   "targetVersion": "4.18.6",
   "updatePolicy": {
