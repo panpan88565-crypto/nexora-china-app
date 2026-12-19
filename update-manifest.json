@@ -3,7 +3,7 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "2ed956195fcb580a656c62ea7687e698d845270f1ddc970179d103f7c4d678f8",
+      "hash": "0efbeec73360e336038a5bc0b33cf60105454562894b24a3d567e0c1b892a06b",
       "mirrors": [
         "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
@@ -11,14 +11,14 @@
         "https://fastly.jsdelivr.net/gh/panpan88565-crypto/nexora-china-app@main/maint-20261216.js"
       ],
       "path": "maint-20261216.js",
-      "size": 1105604,
+      "size": 1138120,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     }
   ],
-  "generatedAt": "2026-12-20T00:20:00+08:00",
+  "generatedAt": "2026-12-20T00:30:00+08:00",
   "minShellVersion": 36,
-  "notes": "所有视频都按原比例完整显示，不放大不裁切，有声无画和广场按钮也规整了，数据原样保留。",
-  "resourceVersion": "4.18.167",
+  "notes": "主页作品点开能正常播放了，画面和作者标题不再乱跳轮换，白边破图和报错提示也清掉了，数据原样保留。",
+  "resourceVersion": "4.18.168",
   "shellVersion": 72,
   "targetVersion": "4.18.6",
   "updatePolicy": {
