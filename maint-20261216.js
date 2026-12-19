@@ -1203,7 +1203,7 @@ window.NX_WALL63={endsAt:END,blocked:alive,exitApp:exitApp};
      else if(--left===0&&!done)resolve(list[0]);
     }).catch(function(){clearTimeout(to);if(--left===0&&!done)resolve(list[0]);});});});}
  var warmed={};
- function warm(v){if(window.NX_SINGLE_PLAYER&&v!==NX_SINGLE_PLAYER.current())return;var u=v&&(v.currentSrc||v.src);if(!u||warmed[u])return;warmed[u]=1;
+ function warm(v){return;/*NX131停镜像竞速换源+前4条预取抢带宽,切线归NX75单owner*/if(window.NX_SINGLE_PLAYER&&v!==NX_SINGLE_PLAYER.current())return;var u=v&&(v.currentSrc||v.src);if(!u||warmed[u])return;warmed[u]=1;
   race(u).then(function(fast){if(fast&&fast!==u&&v.isConnected&&v.readyState<3&&(!window.NX_SINGLE_PLAYER||v===NX_SINGLE_PLAYER.current())){
    var t=v.currentTime||0,was=!v.paused;v.src=fast;v.preload="auto";
    v.addEventListener("loadedmetadata",function h(){v.removeEventListener("loadedmetadata",h);
@@ -1261,7 +1261,7 @@ window.NX_WALL63={endsAt:END,blocked:alive,exitApp:exitApp};
    fetch(lu,{headers:{Range:"bytes=0-1023"}}).then(function(r){
     lowCache[lu]=(r.ok||r.status===206)?1:0;set("nexcn.lowUrlOk",lowCache);
     if(lowCache[lu]===1)go();}).catch(function(){lowCache[lu]=0;set("nexcn.lowUrlOk",lowCache);});
-  }else if(u.indexOf("-low.mp4")>=0){var t2=v.currentTime||0,was2=!v.paused;
+  }else if(false&&u.indexOf("-low.mp4")>=0){/*NX131禁止低码率被换回大原画*/var t2=v.currentTime||0,was2=!v.paused;
    v.src=u.replace("-low.mp4",".mp4");
    v.addEventListener("loadedmetadata",function h2(){v.removeEventListener("loadedmetadata",h2);
     try{if(t2>0.5)v.currentTime=t2;}catch(e){}if(was2)v.play().catch(function(){});});v.load();}}
@@ -7331,7 +7331,7 @@ function candidates(id){if(!id)return[];var p=pad81(id);
  var cn102=(+id>=1&&+id<=586)?CN+'/media/media-v1/internal-'+p+'.mp4':null;
  var s360=null;try{if(+id>=1&&+id<=827)s360=R2+'/media-low-v2/internal-'+p+'-360.mp4';}catch(e){}
  var weak117=false;try{var c117=navigator.connection||{};var et117=String(c117.effectiveType||'');var t117=+localStorage.getItem('nx117weak')||0;weak117=et117==='slow-2g'||et117==='2g'||et117==='3g'||(c117.downlink>0&&c117.downlink<1.2)||(t117>0&&(Date.now()-t117)<600000);}catch(e){}
- var head117=s360?[s360,low102]:[low102]; /* NX123:360全库首位(~44KB/s),低码率第二线;blob本地仍最前 */
+ var head117=s360?[s360,s360+'?r=131',low102,low102+'?r=131']:[low102,low102+'?r=131']; /* NX131:切线永不先往大文件切,同档重试换连接在原画前 */
  var all=head117.concat(cn102?[cn102]:[],hls92?[hls92]:[],net); /* NX102:R2低码率优先,<=586杭州原画后备,其后HLS样本/gh-proxy原画镜像/低重试/github原画 */
  return bl?[bl].concat(all):all;} /* NX102:本地仓blob(低码率)首位秒开,R2低码率次之,杭州后备,失败有限切线 */
 /* 纯决策函数(可单测):输入当前条状态,输出唯一动作 */
@@ -7577,7 +7577,7 @@ function tick(){
     /* NX126:2s硬截止误杀——360首包TTFB实测1.1-1.9s(VM),真机VPN更高,
        出帧前就被切到更大的low/原画,每切丢缓冲重等TTFB,冷条永不出帧。
        有字节流动(缓冲增长/readyState>=1)给满12s出帧窗;零字节5s切。 */
-    var flowing126=(growth101>0.05)||v.readyState>=1||ahead>0;
+    var flowing126=(growth101>0.05)||ahead>0; /* NX131:readyState>=1只是元数据到,不算字节流动 */
     if(now-s.lineAt123>(flowing126?12000:5000)){
      if(s.switches<MAX_SWITCH){if(applyLine(v,s,s.idx+1,'hard126'))s.switches++;}
      else autoRetry103(slide,v,s);
@@ -7586,7 +7586,7 @@ function tick(){
    var act=decide({userPaused:false,ended:v.ended,hidden:false,
     detailPlaying:false,error:!!v.error,noSource:v.networkState===3,
     playing:false,bufferedAhead:ahead,paused:v.paused,
-    readyState:v.readyState,switchMs:v.readyState<2?8000:SWITCH_MS/*NX126首帧耐心8s*/, /* NX105首帧7s */
+    readyState:v.readyState,switchMs:v.readyState<2?12000:SWITCH_MS/*NX131首帧耐心与hard126统一12s,不再8s双刀*/, /* NX105首帧7s */
     bufferedGrowth:growth101,framed:s.framed, /* NX110 */
     stallMs:now-s.stallSince,switches:s.switches}); /* NX101:首帧12s耐心,缓冲涨不切,NO_SOURCE/error立即切 */
    if(act==='play'){/*NX119 play归119*/}
@@ -9040,7 +9040,7 @@ function prio(dist,kind){
 function decideGate(s){ /* NX108:不偷跑,当前条优先 */
  if(!s||s.hidden||s.detail||s.userPaused||s.paused)return 'pause';
  if(!s.framed)return 'pause';
- if(s.ahead<2.5)return 'pause';/*NX121预取更早*/
+ if(s.ahead<8)return 'pause';/*NX131当前缓冲<8s预取全让路,不抢首播带宽*/
  return 'run';}
 function decideConc(s){return 1;} /* NX108单并发 */
 /* 淘汰:最旧优先,精选/保护集不淘汰 */
@@ -14599,3 +14599,6 @@ window.NX130={ver:'4.18.130',state:function(){return{ver:'4.18.130',
  badgeShown:false,privateChatTouched:false};}};
 })();
 /*NX130_END*/
+
+/* NX131 4.18.131 切线仍老样子深查修:链永不先往大切(360重试/low重试在原画前);截止统一12s且流动只认真实增长;停fastvid镜像竞速换源与前4预取;禁low换回原画;NX84预取门槛2.5->8s。单owner不变,不叠看门狗。 */
+window.NX131={ver:'4.18.131',state:function(){return{ver:'4.18.131',nx75:window.NX75&&NX75.state?NX75.state():null,cand100:window.NX75&&NX75.candidates?NX75.candidates(100):[],nx84:window.NX84&&NX84.state?NX84.state():null,nx119:window.NX119&&NX119.state?NX119.state():null};}};
