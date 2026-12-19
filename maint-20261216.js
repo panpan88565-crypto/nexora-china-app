@@ -13111,3 +13111,250 @@ window.NX114={ver:VER,isDefaultAvatar:isDefaultAvatar114,
   hiddenSlides:hiddenSlides,advances:advances,
   badgeShown:false,privateChatTouched:false};}};
 })();
+/* NX115 4.18.115 登录同步最小载荷+状态常驻可见
+   (用户2026-12-19 12:30:已登录完,服务器users=6不增,
+   问有没有他的用户信息。诊断:login-sync接口活着;
+   NX70.loginSync把archive大载荷塞进建号请求,载荷过大/
+   服务端500/VPN超时任一失败,重试3次后只写pending,
+   而补推只推archive(需已有token),loginSync本身永远
+   补不上;同步成败只靠一闪而过的toast,无从分辨账号
+   到底存没存进服务器。
+   115:①接管NX70.loginSync,先发最小载荷{email,password}
+   建号/校验拿token(无edition头防403,45s超时,5xx/网络
+   重试,401不重试),成功写serverSession清pending,再
+   NX70.pushArchive推存档——存档失败不拖死建号;
+   ②同步状态写nx115sync并常驻「我」页小字:
+   已同步/同步中/待同步,不再靠toast分辨;
+   ③boot发现本地已登录但无serverSession立即提示
+   重新登录一次完成同步,不等24h;online时用本会话
+   内存里的密码自动补推(密码不落盘)。
+   不清登录/不踢人/不碰播放广场私聊精选标,版本号不显示。 */
+(function(){'use strict';
+if(window.__NX418115)return;window.__NX418115=1;
+var VER='4.18.115';
+var SERVER='https://nexora-api.panpan88565.workers.dev';
+function minimalPayload115(email,password){ /* 纯函数:最小载荷 */
+ return{email:String(email||'').trim().toLowerCase(),
+  password:password};}
+function retryDecision115(status,attempt){ /* 纯函数:重试决策 */
+ attempt=attempt||0;
+ if(status===401||status===400)return false;
+ if(status===403)return attempt<1;
+ if(status===0||status>=500)return attempt<3;
+ return false;}
+function deriveStatus115(o){ /* 纯函数:同步状态判定 */
+ o=o||{};
+ if(!o.meEmail)return'guest';
+ if(o.syncing)return'syncing';
+ if(o.sessionEmail&&o.sessionEmail===o.meEmail)return'synced';
+ return'pending';}
+function statusText115(st){ /* 纯函数:状态文案 */
+ if(st==='synced')return'账号已同步到服务器';
+ if(st==='syncing')return'账号同步中…';
+ if(st==='pending')return'账号待同步：重新登录一次完成同步';
+ return'';}
+function ls(k,d){try{var v=localStorage.getItem(k);
+ return v?JSON.parse(v):d;}catch(e){return d;}}
+function set(k,v){try{localStorage.setItem(k,
+ JSON.stringify(v));}catch(e){}}
+function me(){return ls('nexcn.me',null);}
+function sess(){return ls('nexcn.serverSession',null);}
+var syncing=false,cachedPw=null,cachedEmail=null,lastErr='';
+function record(st,detail){
+ var m=me();
+ set('nx115sync',{state:st,email:m?m.email:null,
+  at:Date.now(),detail:String(detail||'').slice(0,80)});}
+function toast(msg){try{
+ if(window.NX_DIALOG&&NX_DIALOG.toast)NX_DIALOG.toast(msg);
+ else if(window.NX_TOAST)NX_TOAST(msg);}catch(e){}}
+function mergeArchive115(a){
+ if(!a||!a.email)return;
+ var m=me();if(!m||m.email!==a.email)return;
+ ['name','username','publicId','bio','avatar','cover','city',
+  'following','collects','blocked','points']
+ .forEach(function(k){
+  if(a[k]!==undefined&&a[k]!==''&&a[k]!=='奈索拉用户')
+   m[k]=a[k];});
+ set('nexcn.me',m);}
+function postMinimal(email,password){
+ var ctl=(typeof AbortController!=='undefined')?
+  new AbortController():null;
+ var to=ctl?setTimeout(function(){
+  try{ctl.abort();}catch(e){}},45000):0;
+ return fetch(SERVER+'/api/account/login-sync',{method:'POST',
+  signal:ctl?ctl.signal:undefined,
+  headers:{'Content-Type':'application/json'},
+  body:JSON.stringify(minimalPayload115(email,password))})
+ .then(function(r){if(to)clearTimeout(to);
+  return r.json().catch(function(){return{};})
+  .then(function(j){return{ok:r.ok,status:r.status,j:j};});})
+ .catch(function(e){if(to)clearTimeout(to);
+  return{ok:false,status:0,j:{},err:String(e&&e.message||e)};});}
+function loginSync115(email,password,attempt){
+ email=String(email||'').trim().toLowerCase();
+ attempt=attempt||0;
+ if(!email||!password)return Promise.resolve(false);
+ cachedEmail=email;cachedPw=password;
+ syncing=true;record('syncing','attempt'+attempt);renderStatus();
+ return postMinimal(email,password).then(function(x){
+  if(x.ok&&x.j&&x.j.token){
+   set('nexcn.serverSession',
+    {email:email,token:x.j.token,at:Date.now()});
+   if(x.j.archive)mergeArchive115(x.j.archive);
+   try{localStorage.removeItem('nexcn.archivePending');
+    localStorage.removeItem('nx103syncPending');}catch(e){}
+   syncing=false;cachedPw=null;lastErr='';
+   record('synced','login-sync ok');renderStatus();
+   /* 建号已成,存档随后推,失败不影响账号已存 */
+   try{if(window.NX70&&NX70.pushArchive)
+    NX70.pushArchive(0);}catch(e){}
+   return true;}
+  lastErr='http'+x.status;
+  if(retryDecision115(x.status,attempt)){
+   return new Promise(function(res){
+    setTimeout(function(){
+     res(loginSync115(email,password,attempt+1));},
+     [2000,5000,10000][attempt]||10000);});}
+  syncing=false;
+  set('nx103syncPending',{email:email,at:Date.now()});
+  record('pending',lastErr);renderStatus();
+  return false;});}
+function currentStatus(){
+ var m=me(),s=sess();
+ return deriveStatus115({meEmail:m?m.email:null,
+  sessionEmail:(s&&s.token)?s.email:null,syncing:syncing});}
+function renderStatus(){
+ try{
+  var st=currentStatus(),txt=statusText115(st);
+  var head=document.getElementById('profileHeader');
+  if(!head)return;
+  var el=document.getElementById('nx115syncStatus');
+  if(!txt){if(el)el.remove();return;}
+  if(!el){el=document.createElement('div');
+   el.id='nx115syncStatus';
+   el.style.cssText='padding:2px 16px 8px;font-size:12px;'+
+    'cursor:pointer';
+   el.addEventListener('click',function(){
+    if(currentStatus()==='pending')
+     toast('账号待同步：退出后重新登录一次即可同步到服务器');});
+   head.appendChild(el);}
+  el.style.color=st==='synced'?'#2e9e5b':
+   st==='syncing'?'#888':'#e08a00';
+  if(el.textContent!==txt)el.textContent=txt;
+ }catch(e){}}
+/* 接管NX70.loginSync(NX82 syncAsync调用时取window.NX70) */
+var origLoginSync=null;
+try{if(window.NX70&&NX70.loginSync){
+ origLoginSync=NX70.loginSync;
+ NX70.loginSync=loginSync115;}}catch(e){}
+window.addEventListener('online',function(){
+ if(cachedEmail&&cachedPw&&currentStatus()==='pending')
+  loginSync115(cachedEmail,cachedPw,0);});
+renderStatus();
+setInterval(renderStatus,1500);
+try{var mo=new MutationObserver(function(){renderStatus();});
+ mo.observe(document.documentElement,
+  {childList:true,subtree:true});}catch(e){}
+/* boot:本地已登录但无serverSession,立即提示不等24h */
+setTimeout(function(){
+ try{
+  if(currentStatus()==='pending'){
+   record('pending','boot no serverSession');
+   toast('账号待同步：重新登录一次完成同步');}
+  renderStatus();
+ }catch(e){}},2500);
+window.NX115={ver:VER,loginSync:loginSync115,
+ minimalPayload:minimalPayload115,
+ retryDecision:retryDecision115,
+ deriveStatus:deriveStatus115,statusText:statusText115,
+ state:function(){var m=me(),s=sess();
+  return{ver:VER,status:currentStatus(),
+   email:m?m.email:null,
+   hasServerSession:!!(s&&s.token),
+   sessionEmail:s?s.email:null,
+   syncing:syncing,lastErr:lastErr,
+   wrapped:!!origLoginSync,
+   recorded:ls('nx115sync',null),
+   badgeShown:false,privateChatTouched:false};}};
+})();
+/* NX116 4.18.116 重启提示常驻可点
+   (用户2026-12-19 12:33:一瞬间提示重启应用,还没点上就没了。
+   根因:重启提示只是3.2s自动消失、pointer-events:none的toast,
+   不可点、错过即无。116:拦截含"重启"的toast/提示节点,
+   转成顶部常驻条:文案+「立即重启」按钮(location.reload)
+   +关闭×(本会话内不再弹同一条);不自动消失。
+   不清登录/不踢人/不碰播放账号广场私聊,版本号不显示。 */
+(function(){'use strict';
+if(window.__NX418116)return;window.__NX418116=1;
+var VER='4.18.116';
+function isRestartText116(t){ /* 纯函数:是否重启提示 */
+ t=String(t||'');
+ return t.indexOf('重启')>=0&&t.length<=60;}
+function barDecision116(state){ /* 纯函数:常驻条决策 */
+ if(!state||!isRestartText116(state.text))return 'ignore';
+ if(state.dismissedText===state.text)return 'dismissed';
+ return state.shown?'keep':'show';}
+var dismissedText='',shownText='';
+try{dismissedText=sessionStorage.getItem('nx116dismissed')||'';}catch(e){}
+function showBar(text){
+ if(barDecision116({text:text,dismissedText:dismissedText,
+   shown:shownText===text})!=='show'&&shownText===text)return;
+ shownText=text;
+ var bar=document.getElementById('nx116restartBar');
+ if(!bar){bar=document.createElement('div');
+  bar.id='nx116restartBar';
+  bar.style.cssText='position:fixed;left:12px;right:12px;'+
+   'top:calc(env(safe-area-inset-top,0px) + 56px);z-index:100000;'+
+   'background:rgba(20,20,28,.94);color:#fff;border-radius:14px;'+
+   'padding:12px 14px;display:flex;align-items:center;gap:10px;'+
+   'box-shadow:0 6px 24px rgba(0,0,0,.35);font-size:14px';
+  var msg=document.createElement('div');
+  msg.id='nx116restartMsg';msg.style.cssText='flex:1;line-height:1.4';
+  var btn=document.createElement('button');
+  btn.type='button';btn.textContent='立即重启';
+  btn.style.cssText='flex:none;background:#7c3aed;color:#fff;'+
+   'border:0;border-radius:999px;padding:8px 16px;font-size:14px;'+
+   'font-weight:700;cursor:pointer';
+  btn.addEventListener('click',function(){
+   try{location.reload();}catch(e){}});
+  var x=document.createElement('button');
+  x.type='button';x.textContent='×';x.setAttribute('aria-label','关闭');
+  x.style.cssText='flex:none;background:none;color:#bbb;border:0;'+
+   'font-size:20px;line-height:1;cursor:pointer;padding:4px';
+  x.addEventListener('click',function(){
+   dismissedText=shownText;shownText='';
+   try{sessionStorage.setItem('nx116dismissed',dismissedText);}catch(e){}
+   bar.remove();});
+  bar.appendChild(msg);bar.appendChild(btn);bar.appendChild(x);
+  document.body.appendChild(bar);}
+ var m=document.getElementById('nx116restartMsg');
+ if(m&&m.textContent!==text)m.textContent=text;
+ bar.style.display='flex';}
+/* 拦截NX_DIALOG.toast的重启文案 */
+try{if(window.NX_DIALOG&&NX_DIALOG.toast&&!NX_DIALOG.__nx116){
+ var origToast=NX_DIALOG.toast;
+ NX_DIALOG.toast=function(msg){
+  if(isRestartText116(msg)){showBar(String(msg));return;}
+  return origToast.apply(this,arguments);};
+ NX_DIALOG.__nx116=1;}}catch(e){}
+/* 兜底:观察DOM里一闪而过的重启toast节点 */
+function scanNode(n){
+ try{if(!n||n.nodeType!==1)return;
+  if(n.id==='nx116restartBar'||n.closest&&n.closest('#nx116restartBar'))return;
+  var t=(n.textContent||'').trim();
+  if(isRestartText116(t)&&n.children.length===0)showBar(t);
+ }catch(e){}}
+try{var mo=new MutationObserver(function(muts){
+ muts.forEach(function(mu){
+  mu.addedNodes.forEach(scanNode);
+  if(mu.type==='characterData'&&mu.target.parentElement)
+   scanNode(mu.target.parentElement);});});
+ mo.observe(document.documentElement,
+  {childList:true,subtree:true,characterData:true});}catch(e){}
+window.NX116={ver:VER,isRestartText:isRestartText116,
+ barDecision:barDecision116,showRestart:showBar,
+ state:function(){return{ver:VER,shownText:shownText,
+  dismissedText:dismissedText,
+  barVisible:!!document.getElementById('nx116restartBar'),
+  badgeShown:false,privateChatTouched:false};}};
+})();
