@@ -15065,3 +15065,136 @@ window.NX140={ver:'4.18.140',hosts:HOSTS,probe:probe140,
   badgeShown:false,privateChatTouched:false};}};
 })();
 /*NX140_END*/
+
+/* NX141 4.18.141 AI资讯获取原文(用户18:47:信息源那几个AI资讯
+   不获取原文,这个问题也解决一下)。
+   根因:AI智选资讯四源(人民日报/央视/新华社/中新网)列表只渲染
+   标题,desc在DOM里被丢弃;阅读器只取卡片里的摘要,AI条目无摘要
+   只能显示"点击下方按钮查看原文全文"+外链按钮,从不抓原文正文。
+   实测(VM,2026-12-19 18:5x):四源当前首条原文页均200可抓,
+   <p>正文提取:人民7段647字/新华5段507字/中新40段4054字/
+   央视23段1896字;RSS description亦含全文级正文(人民520字/
+   新华612字)可作回退。people/anyfeeder/xinhua无CORS头,真机
+   WebView若拦截直抓则自动回退RSS摘要,不编造正文。
+   141:点开阅读器后异步抓原文(http链先升https防混合内容,8s
+   超时),DOMParser提正文段落(去重/滤责任编辑·版权·扫码等样板,
+   上限60段)填入阅读器并标注来源;直抓失败回退对应RSS源按
+   链接/标题匹配description全文;再失败保留原摘要+查看原文按钮
+   并明示获取失败。内存缓存同条不重抓。无interval,不叠看门狗,
+   不清登录,不显版本号。 */
+(function(){'use strict';if(window.__NX141)return;window.__NX141=1;
+var FEED141={'人民日报':'https://plink.anyfeeder.com/people',
+ '新华社':'https://plink.anyfeeder.com/newscn/whxw',
+ '中新网':'https://www.chinanews.com.cn/rss/importnews.xml',
+ '中国新闻网':'https://www.chinanews.com.cn/rss/importnews.xml'};
+var cache141={},last141={route:'idle',paras:0,chars:0,url:''},seq141=0;
+function esc141(t){return String(t||'').replace(/[&<>"]/g,function(c){
+ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
+function clean141(t){return String(t||'').replace(/ /g,' ')
+ .replace(/\s+/g,' ').trim();}
+function parasFromHtml141(html){
+ try{var doc=new DOMParser().parseFromString(html,'text/html');
+  var seen={},out=[];
+  Array.prototype.forEach.call(doc.querySelectorAll('p'),function(p){
+   var t=clean141(p.textContent);
+   if(t.length<15||seen[t])return;
+   if(/责任编辑|版权所有|扫一扫|二维码|ICP备|公安备案|广告|分享到|打印本页|关闭窗口/.test(t))return;
+   seen[t]=1;out.push(t);});
+  return out.slice(0,60);}catch(e){return[];}}
+function parasFromText141(txt){
+ var seen={},out=[];
+ String(txt||'').split(/\n+/).forEach(function(line){
+  var t=clean141(line.replace(/<[^>]+>/g,''));
+  if(t.length<15||seen[t])return;seen[t]=1;out.push(t);});
+ return out.slice(0,60);}
+function fetch141(url,ms){
+ return new Promise(function(resolve,reject){
+  var done=false,to=setTimeout(function(){if(!done){done=true;reject(new Error('timeout'));}},ms||8000);
+  fetch(url).then(function(r){
+   if(!r.ok)throw new Error('http'+r.status);
+   return r.arrayBuffer();}).then(function(buf){
+   if(done)return;done=true;clearTimeout(to);
+   var head=new TextDecoder('ascii').decode(buf.slice(0,200));
+   resolve(new TextDecoder(/gb/i.test(head)?'gb18030':'utf-8').decode(buf));
+  }).catch(function(e){if(!done){done=true;clearTimeout(to);reject(e);}});});}
+function rssFallback141(srcName,url,title){
+ var feed=FEED141[srcName];if(!feed)return Promise.resolve([]);
+ return fetch141(feed,8000).then(function(xml){
+  var doc=new DOMParser().parseFromString(xml,'text/xml');
+  var items=doc.querySelectorAll('item'),hit=null;
+  Array.prototype.forEach.call(items,function(x){
+   if(hit)return;
+   var g=function(t){var e=x.getElementsByTagName(t)[0];
+    return e?e.textContent.trim():'';};
+   var link=g('link'),t=g('title');
+   if((link&&url&&link.replace(/^https?:/,'')===url.replace(/^https?:/,''))||
+      (title&&t&&t.indexOf(title.slice(0,12))>=0))
+    hit=g('description');});
+  return hit?parasFromText141(hit):[];}).catch(function(){return[];});}
+function fill141(reader,paras,srcName,route){
+ var body=reader.querySelector('.nx141-body');
+ if(!body){body=document.createElement('div');body.className='nx141-body';
+  var btn=reader.querySelector('.nx-rd-src');
+  if(btn)reader.insertBefore(body,btn);else reader.appendChild(body);}
+ var chars=paras.join('').length;
+ body.innerHTML=paras.map(function(t){
+  return '<p>'+esc141(t)+'</p>';}).join('')+
+  '<div class="nx-rd-meta">正文来源:'+esc141(srcName||'原文')+
+  ' · 点击下方按钮可打开原文页面</div>';
+ var nosum=reader.querySelector('.nx-rd-nosum');
+ if(nosum)nosum.style.display='none';
+ last141={route:route,paras:paras.length,chars:chars,url:last141.url};}
+function load141(a){
+ var url=a.getAttribute('href')||'';
+ if(!/^https?:/.test(url))return;
+ var srcEl=a.querySelector('.nx-exp-src');
+ var srcName=srcEl?clean141(srcEl.textContent):'';
+ var h=a.querySelector('h3');
+ var title=h?clean141(h.textContent):clean141(a.textContent);
+ title=title.replace(/^(人民日报|央视新闻|央视|新华社|中新网|中国新闻网)\s*/,'');
+ var mySeq=++seq141;last141={route:'loading',paras:0,chars:0,url:url};
+ setTimeout(function(){
+  var reader=document.getElementById('nxExpReader');
+  if(!reader||reader.hidden||mySeq!==seq141)return;
+  if(cache141[url]){fill141(reader,cache141[url].paras,srcName,cache141[url].route);return;}
+  var body=reader.querySelector('.nx141-body');
+  if(!body){body=document.createElement('div');body.className='nx141-body';
+   var btn=reader.querySelector('.nx-rd-src');
+   if(btn)reader.insertBefore(body,btn);else reader.appendChild(body);}
+  body.innerHTML='<div class="nx-rd-nosum">正在获取原文…</div>';
+  var httpsUrl=url.replace(/^http:/,'https:');
+  fetch141(httpsUrl,8000).catch(function(){
+   return httpsUrl!==url?fetch141(url,8000):Promise.reject(new Error('https-fail'));
+  }).then(function(html){
+   var paras=parasFromHtml141(html);
+   if(paras.join('').length<60)throw new Error('thin');
+   return {paras:paras,route:'article'};
+  }).catch(function(){
+   return rssFallback141(srcName,url,title).then(function(paras){
+    if(paras.join('').length<60)throw new Error('rss-thin');
+    return {paras:paras,route:'rss-desc'};});
+  }).then(function(res){
+   cache141[url]=res;
+   var r2=document.getElementById('nxExpReader');
+   if(!r2||r2.hidden||mySeq!==seq141)return;
+   fill141(r2,res.paras,srcName,res.route);
+  }).catch(function(){
+   last141={route:'fail',paras:0,chars:0,url:url};
+   var r2=document.getElementById('nxExpReader');
+   if(!r2||r2.hidden||mySeq!==seq141)return;
+   var b2=r2.querySelector('.nx141-body');
+   if(b2)b2.innerHTML='<div class="nx-rd-nosum">原文获取失败，可点击下方按钮查看原文。</div>';
+  });
+ },60);}
+document.addEventListener('click',function(e){
+ if(!e.target.closest)return;
+ var a=e.target.closest('#nxExperienceNews a[href^="http"]');
+ if(a)load141(a);
+},true);
+window.NX141={ver:'4.18.141',
+ state:function(){return{ver:'4.18.141',last:last141,
+  cached:Object.keys(cache141).length,
+  nx140:window.NX140&&NX140.state?NX140.state():null,
+  badgeShown:false,privateChatTouched:false};}};
+})();
+/*NX141_END*/
