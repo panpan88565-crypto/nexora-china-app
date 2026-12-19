@@ -14781,46 +14781,17 @@ window.NX132={ver:'4.18.132',postId:POST_ID,isTarget:isTarget,
    133:首帧20s单刀不切(error立即切不变);链=blob->360->low->杭州
    (<=586)->HLS样本,删同档重置与大原画;applyLine先preload=auto
    后src+原生load;停三处后台fetch;NX84 head改预取360。
-   卡>6s显小诊断条(id/rs/ns/buf/切线数/档位)供截图取证,不显版本号。 */
+   卡>6s曾显小诊断条供截图取证;NX146起诊断不显示前台
+   (用户22:00),只留state()控制台取证,不显版本号。 */
 (function(){'use strict';if(window.__NX418133)return;window.__NX418133=1;
-var since=0,lastId=0;
-function tier(u){u=String(u||'');if(u.indexOf('blob:')===0)return'blob';
- if(u.indexOf('-360')>=0)return'360';if(u.indexOf('-low')>=0)return'low';
- if(u.indexOf('118.178')>=0)return'杭州';if(u.indexOf('.m3u8')>=0)return'hls';
- return u?'原画':'无源';}
-function tick(){try{
- var ss=document.querySelectorAll('#videoFeed .videoslide'),best=null,bd=1e9;
- ss.forEach(function(sl){var r=sl.getBoundingClientRect();
-  var d=Math.abs(r.top+r.height/2-innerHeight/2);
-  if(d<bd){bd=d;best=sl;}});
- var v=best&&best.querySelector('video');
- var bar=document.getElementById('nx133diag');
- if(!v){if(bar)bar.remove();return;}
- var id=(String(v.currentSrc||v.src||'').match(/internal-(\d+)/)||[])[1]||'';
- if(id!==lastId){lastId=id;since=Date.now();}
- var framed=v.readyState>=2&&(v.currentTime||0)>0.1;
- if(framed&&!v.paused){since=Date.now();if(bar)bar.remove();return;}
- if(Date.now()-since<4000){if(bar)bar.remove();return;} /* NX138:诊断条4s出,录屏每条约5s滑走也能留证 */
- if(!bar){bar=document.createElement('div');bar.id='nx133diag';
-  bar.style.cssText='position:fixed;left:8px;bottom:calc(env(safe-area-inset-bottom,0px) + 120px);z-index:2147483646;color:#fff;background:rgba(0,0,0,.72);padding:4px 8px;border-radius:8px;font-size:12px;pointer-events:none';
-  document.body.appendChild(bar);}
- var buf=0;try{if(v.buffered.length)buf=v.buffered.end(v.buffered.length-1);}catch(e){}
- var st=window.NX75&&NX75.state?NX75.state():{};
- bar.textContent='加载诊断 id'+id+' '+tier(v.currentSrc||v.src)
-  +' rs'+v.readyState+' ns'+v.networkState
-  +' buf'+buf.toFixed(1)+'s 切'+(st.switches==null?'?':st.switches)
-  +' 源'+Array.prototype.filter.call(
-   document.querySelectorAll('#videoFeed video'),
-   function(x){return !!x.getAttribute('src');}).length /* NX135修正源计数 */
-  +(v.error?' err'+v.error.code:'')+(v.paused?' 暂停':'');
-}catch(e){}}
-setInterval(tick,1000);
+/* NX146:诊断条tick已源头删除(原1s interval每秒全feed
+   getBoundingClientRect扫描+前台显条),不再创建#nx133diag。 */
 window.NX133={ver:'4.18.133',state:function(){
  return{ver:'4.18.133',nx75:window.NX75&&NX75.state?NX75.state():null,
   cand100:window.NX75&&NX75.candidates?NX75.candidates(100):[],
   cand632:window.NX75&&NX75.candidates?NX75.candidates(632):[],
   nx119:window.NX119&&NX119.state?NX119.state():null,
-  diag:!!document.getElementById('nx133diag')};}};
+  diag:false,diagForeground:false};}}; /* NX146 */
 })();
 /*NX133_END*/
 
@@ -14971,7 +14942,8 @@ window.NX137={ver:'4.18.137',decide:decide137,parseId:parseId,scan:scan,
    被拒显巨型播放键,静音兜底只在promise reject后;加载中每
    400ms重复play。138:零字节8s切线/有流动20s,链尾加gh-proxy
    跨host兜底;下一条85%后才metadata;微seek只在出帧后;起播
-   先静音(出帧后开声不变),加载中play节流1.5s;诊断条4s出。
+   先静音(出帧后开声不变),加载中play节流1.5s;诊断条4s出
+   (NX146起已撤前台,只留state)。
    单owner内改,不叠看门狗,不清登录,不显版本号。 */
 (function(){'use strict';if(window.__NX138)return;window.__NX138=1;
 function firstFrameMs138(o){o=o||{};
@@ -14983,7 +14955,7 @@ window.NX138={ver:'4.18.138',firstFrameMs:firstFrameMs138,
   cand700:window.NX75&&NX75.candidates?NX75.candidates(700):[],
   nx75:window.NX75&&NX75.state?NX75.state():null,
   nx119:window.NX119&&NX119.state?NX119.state():null,
-  diag:!!document.getElementById('nx133diag'),
+  diag:false,diagForeground:false, /* NX146 */
   badgeShown:false,privateChatTouched:false};}};
 })();
 /*NX138_END*/
@@ -15916,3 +15888,39 @@ window.NX145={ver:'4.18.145',native:true,
    failIds:Object.keys(failIds),nativeState:ns};}};
 })();
 /*NX145_END*/
+
+
+/* NX146 4.18.146 诊断不显示前台(用户2026-12-19 21:59截图
+   黑屏左下「加载诊断 id147 360 rs4 ns1 buf4.7s 切0 源3
+   暂停」,22:00「不要显示在前台呀」)。146:①NX133诊断条
+   tick源头删除,连带去掉1s interval(每秒扫全feed布局),
+   不再创建诊断条;②本模块删存量#nx133diag+注入CSS兜底
+   ——资源热更新时旧页1s interval可能同页存活重建条,
+   display:none!important保证前台永不可见,重启后旧
+   interval不存在、条根本不生成;③诊断数据不丢:
+   NX133.state()/NX138.state()/NX146.state()控制台仍可
+   取证(diagForeground恒false)。无新interval/observer,
+   不叠看门狗,不动播放调度/src/切线,不清登录,不显
+   版本号。诚实边界:只撤前台诊断显示,截图本身黑屏+
+   暂停(rs4 buf4.7s=数据已到、非零字节)不在本包范围,
+   播放问题仍以145 Media3真机刷测为准。 */
+(function(){'use strict';if(window.__NX146)return;window.__NX146=1;
+try{localStorage.setItem('nx146ver','4.18.146');}catch(e){}
+var removed=0;
+try{var old=document.getElementById('nx133diag');
+ if(old){old.remove();removed++;}}catch(e){}
+try{if(!document.getElementById('nx146Style')){
+ var st=document.createElement('style');st.id='nx146Style';
+ st.textContent='#nx133diag{display:none!important}';
+ (document.head||document.documentElement).appendChild(st);}}catch(e){}
+window.NX146={ver:'4.18.146',state:function(){
+ var el=null,hidden=true;
+ try{el=document.getElementById('nx133diag');
+  if(el&&window.getComputedStyle)
+   hidden=getComputedStyle(el).display==='none';}catch(e){}
+ return{ver:'4.18.146',diagForeground:false,
+  diagPresent:!!el,diagHidden:hidden,removed:removed,
+  nx133:window.NX133&&NX133.state?NX133.state():null,
+  nx145:window.NX145&&NX145.state?NX145.state():null};}};
+})();
+/*NX146_END*/
