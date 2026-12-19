@@ -7333,7 +7333,7 @@ function candidates(id){if(!id)return[];var p=pad81(id);
  var s360=null;try{if(+id>=1&&+id<=827)s360=R2+'/media-low-v2/internal-'+p+'-360.mp4';}catch(e){}
  var weak117=false;try{var c117=navigator.connection||{};var et117=String(c117.effectiveType||'');var t117=+localStorage.getItem('nx117weak')||0;weak117=et117==='slow-2g'||et117==='2g'||et117==='3g'||(c117.downlink>0&&c117.downlink<1.2)||(t117>0&&(Date.now()-t117)<600000);}catch(e){}
  var head117=s360?[s360,low102]:[low102]; /* NX133:单线优先,不做同档重置(重置=丢连接重等TTFB) */
- var all=head117.concat(cn102?[cn102]:[],hls92?[hls92]:[]); /* NX133:信息流链剔除gh-proxy/github大原画 */ /* NX102:R2低码率优先,<=586杭州原画后备,其后HLS样本/gh-proxy原画镜像/低重试/github原画 */
+ var all=head117.concat(cn102?[cn102]:[],hls92?[hls92]:[],[M1+GH+'media-v1/internal-'+p+'.mp4']); /* NX138:链尾跨host兜底gh-proxy原画,R2同host两线全死时不再原地循环 */ /* NX102:R2低码率优先,<=586杭州原画后备,其后HLS样本/gh-proxy原画镜像/低重试/github原画 */
  return bl?[bl].concat(all):all;} /* NX102:本地仓blob(低码率)首位秒开,R2低码率次之,杭州后备,失败有限切线 */
 /* 纯决策函数(可单测):输入当前条状态,输出唯一动作 */
 function decide(s){
@@ -7538,7 +7538,7 @@ function tick(){
     if(!v.paused)pauseRaw(v);
     try{/* NX135:值不变不写,断巡检平方放大(写触发119全量扫描) */
      if(!v.muted)v.muted=true;
-     var wantPre135=(i===ci+1)?'metadata':'none';
+     var wantPre135='none'; /* NX138:非当前全none,下一条85%后由119放metadata */
      if(v.preload!==wantPre135)v.preload=wantPre135;}catch(e){}
     /* NX134:远条(非prev/cur/next)释放src。旧逻辑只pause+preload=none,
        已访问条src全保留,后台下载/解码器/同host连接随滑动累积,
@@ -7590,8 +7590,9 @@ function tick(){
     /* NX126:2s硬截止误杀——360首包TTFB实测1.1-1.9s(VM),真机VPN更高,
        出帧前就被切到更大的low/原画,每切丢缓冲重等TTFB,冷条永不出帧。
        有字节流动(缓冲增长/readyState>=1)给满12s出帧窗;零字节5s切。 */
-    var flowing126=(growth101>0.05)||ahead>0; /* NX131:readyState>=1只是元数据到,不算字节流动 */
-    if(now-s.lineAt123>20000){ /* NX133:首帧20s不切线,error/noSource仍立即切 */
+    var flowing126=(growth101>0.05)||ahead>0||v.readyState>=2; /* NX138:有流动/已出帧给20s,零字节8s切下一线(录屏每条转圈进度0,20s单刀=用户等不到切线就滑走) */
+    s.firstFrameMs138=flowing126?20000:8000;
+    if(now-s.lineAt123>s.firstFrameMs138){
      if(s.switches<MAX_SWITCH){if(applyLine(v,s,s.idx+1,'hard126'))s.switches++;}
      else autoRetry103(slide,v,s);
      return;}}
@@ -7599,7 +7600,7 @@ function tick(){
    var act=decide({userPaused:false,ended:v.ended,hidden:false,
     detailPlaying:false,error:!!v.error,noSource:v.networkState===3,
     playing:false,bufferedAhead:ahead,paused:v.paused,
-    readyState:v.readyState,switchMs:v.readyState<2?20000:SWITCH_MS/*NX133首帧20s单刀*/, /* NX105首帧7s */
+    readyState:v.readyState,switchMs:v.readyState<2?(s.firstFrameMs138||8000):SWITCH_MS/*NX138零字节8s/流动20s*/, /* NX105首帧7s */
     bufferedGrowth:growth101,framed:s.framed, /* NX110 */
     stallMs:now-s.stallSince,switches:s.switches}); /* NX101:首帧12s耐心,缓冲涨不切,NO_SOURCE/error立即切 */
    if(act==='play'){/*NX119 play归119*/}
@@ -13856,7 +13857,7 @@ wrapProp('volume',function(v,val){
 wrapProp('preload',function(v,val){
  var vis=visibleInfo(),sl=slideOf(v);
  var want=sl===vis.slide?'auto'
-  :(vis.all&&sl===vis.all[vis.idx+1]?'metadata':'none');
+  :(vis.all&&sl===vis.all[vis.idx+1]&&window.__nx121framed&&(window.__nx138progress||0)>=0.85?'metadata':'none'); /* NX138:下一条metadata不受85%门控会抢当前首帧连接,改与136一致 */
  if(String(val)!==want)blocked.preload++;
  return want;});
 wrapProp('currentTime',function(v,val){
@@ -13931,8 +13932,9 @@ var curKey='',lastTime=-1,frozenSince=0,frozenLevel=0,
  lastPlayTry=0,unmuteTried={},unmuteCoolUntil=0,acts=0,lastAct=null;
 function tryPlay119(v,slide){
  var now=Date.now();
- if(now-lastPlayTry<400)return;
+ if(now-lastPlayTry<(v.readyState<2?1500:400))return; /* NX138:加载中反复play不加速,只添乱 */
  lastPlayTry=now;acts++;lastAct='play';
+ if(!gestured&&!v.muted)rawSet(v,'muted',true); /* NX138:无手势带声play会被拒/挂起显巨型播放键,先静音起播,出帧后soundTick开声 */
  try{v.playsInline=true;v.setAttribute('playsinline','');
   v.removeAttribute('controls');v.controls=false;}catch(e){}
  var p=rawPlay(v);
@@ -13970,7 +13972,7 @@ function tick(){try{
  vis.all.forEach(function(slide,i){
   var v=slide.querySelector('video');if(!v||v.srcObject)return;
   var isVis=slide===vis.slide&&vis.ratio>=0.6;
-  var wantPre=isVis?'auto':(i===vis.idx+1?((window.NX121&&NX121.decide({framed:!!window.__nx121framed,ahead:window.__nx121ahead||0,hidden:hidden,detail:detail,plaza:plaza})==='auto')?'auto':'metadata'):'none');/*NX121下一条条件预载*/
+  var wantPre=isVis?'auto':(i===vis.idx+1&&window.__nx121framed&&(window.__nx138progress||0)>=0.85?'metadata':'none');/*NX138下一条85%后才metadata*/
   if(v.preload!==wantPre)rawSet(v,'preload',wantPre);
   if(!isVis){
    if(!v.paused)rawPause(v);
@@ -13999,7 +14001,7 @@ function tick(){try{
     if(list&&list[0]){try{v.src=list[0];}catch(e){}
      lastAct='adopt-src';}}
    return;}
-  try{window.__nx121framed=v.readyState>=2&&(v.currentTime||0)>0.1;window.__nx121ahead=aheadOf(v);}catch(e){}
+  try{window.__nx121framed=v.readyState>=2&&(v.currentTime||0)>0.1;window.__nx121ahead=aheadOf(v);window.__nx138progress=(v.duration&&isFinite(v.duration)&&v.duration>0)?(v.currentTime||0)/v.duration:0;}catch(e){} /* NX138 */
   if(v.paused&&!v.ended&&!userPaused(v,slide))tryPlay119(v,slide);
   soundTick119(v,slide);
   /* 冻结:只play/微seek,切线归75 */
@@ -14013,7 +14015,7 @@ function tick(){try{
    lastAct='frozen-play';tryPlay119(v,slide);}
   else if(act==='level2'){frozenLevel=2;try{localStorage.setItem('nx117weak',String(Date.now()));}catch(e){}/*NX121弱网标记*/frozenSince=now;acts++;
    lastAct='frozen-seek';
-   withInternal(function(){try{v.currentTime=t+0.01;}catch(e){}});
+   if(v.readyState>=2&&t>0.1)withInternal(function(){try{v.currentTime=t+0.01;}catch(e){}}); /* NX138:元数据未到微seek会排队/打断首包取流 */
    tryPlay119(v,slide);}
   else if(act==='wait75')lastAct='wait75-switch';
  });
@@ -14767,7 +14769,7 @@ function tick(){try{
  if(id!==lastId){lastId=id;since=Date.now();}
  var framed=v.readyState>=2&&(v.currentTime||0)>0.1;
  if(framed&&!v.paused){since=Date.now();if(bar)bar.remove();return;}
- if(Date.now()-since<6000){if(bar)bar.remove();return;}
+ if(Date.now()-since<4000){if(bar)bar.remove();return;} /* NX138:诊断条4s出,录屏每条约5s滑走也能留证 */
  if(!bar){bar=document.createElement('div');bar.id='nx133diag';
   bar.style.cssText='position:fixed;left:8px;bottom:calc(env(safe-area-inset-bottom,0px) + 120px);z-index:2147483646;color:#fff;background:rgba(0,0,0,.72);padding:4px 8px;border-radius:8px;font-size:12px;pointer-events:none';
   document.body.appendChild(bar);}
@@ -14926,3 +14928,31 @@ window.NX137={ver:'4.18.137',decide:decide137,parseId:parseId,scan:scan,
    privateChatTouched:false};}};
 })();
 /*NX137_END*/
+
+/* NX138 4.18.138 缓冲播放不了深查(用户18:28/18:30录屏:封面+转圈
+   进度0,巨型播放键反复,每条约5s滑走;VPN 369KB/s)。
+   实测:R2 360/low抽5条206 TTFB0.85-1.03s,256KB约1.1-1.4s,源活。
+   根因链:①133首帧20s单刀对零字节也等20s,链上360/low同R2 host,
+   >586无跨host线,host路径在真机死时40s才轮完再autoRetry回360
+   原地循环,用户5s滑走永远等不到切线;②下一条video metadata
+   立即取流不受136的85%门控,抢当前首帧连接;③冻结level2在
+   元数据未到时微seek t+0.01,排队/打断首包;④无手势带声play
+   被拒显巨型播放键,静音兜底只在promise reject后;加载中每
+   400ms重复play。138:零字节8s切线/有流动20s,链尾加gh-proxy
+   跨host兜底;下一条85%后才metadata;微seek只在出帧后;起播
+   先静音(出帧后开声不变),加载中play节流1.5s;诊断条4s出。
+   单owner内改,不叠看门狗,不清登录,不显版本号。 */
+(function(){'use strict';if(window.__NX138)return;window.__NX138=1;
+function firstFrameMs138(o){o=o||{};
+ return (o.growth>0.05||o.ahead>0||o.readyState>=2)?20000:8000;}
+window.NX138={ver:'4.18.138',firstFrameMs:firstFrameMs138,
+ state:function(){return{ver:'4.18.138',
+  zeroByteSwitchMs:8000,flowingSwitchMs:20000,
+  nextMetadataAt:0.85,progress:window.__nx138progress||0,
+  cand700:window.NX75&&NX75.candidates?NX75.candidates(700):[],
+  nx75:window.NX75&&NX75.state?NX75.state():null,
+  nx119:window.NX119&&NX119.state?NX119.state():null,
+  diag:!!document.getElementById('nx133diag'),
+  badgeShown:false,privateChatTouched:false};}};
+})();
+/*NX138_END*/
