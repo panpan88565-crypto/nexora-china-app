@@ -3,7 +3,7 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "edea974177e1042017bb941f96a4490507d27041b7e4965c858cfb4e52efe41f",
+      "hash": "8ca6e54e336ada60d84764e37e8377b931deff54c188d7c01eba926ef6e4f827",
       "mirrors": [
         "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
@@ -11,14 +11,14 @@
         "https://fastly.jsdelivr.net/gh/panpan88565-crypto/nexora-china-app@main/maint-20261216.js"
       ],
       "path": "maint-20261216.js",
-      "size": 841391,
+      "size": 844786,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     }
   ],
-  "generatedAt": "2026-12-20T02:45:00+08:00",
+  "generatedAt": "2026-12-20T02:50:00+08:00",
   "minShellVersion": 36,
-  "notes": "资源热更新（非APK更新）：删除视频加载中黑屏准备模块前台展示；旧UI/功能/视频/精选/种子/广场/账号数据原样保留。",
-  "resourceVersion": "4.18.179",
+  "notes": "资源热更新（非APK更新）：白边/烂图标识彻底根除前台禁止，视频恢复原比例contain；旧UI/功能/视频/精选/种子/广场/账号数据原样保留。",
+  "resourceVersion": "4.18.180",
   "shellVersion": 72,
   "targetVersion": "4.18.6",
   "updatePolicy": {
