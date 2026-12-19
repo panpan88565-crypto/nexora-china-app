@@ -16511,3 +16511,106 @@ window.NX152={ver:'4.18.152',state:function(){
   poolSize:flow?flow.poolSize:0,diagForeground:false};}};
 })();
 /*NX152_END*/
+
+
+/* NX153 4.18.153 删启动黑屏(用户2026-12-19 22:36 1.3s录屏
+   「这个1秒视频内展示的bug一定要删掉」+22:33「启动的时候
+   那个视频加载中的黑屏还在,彻底删掉」)。
+   录屏证据:桌面点开->启动动画(logo+奈索拉)->整屏黑+
+   左上灰字「视频加载中…」+距冬至pill,无顶栏/底栏/meta。
+   根因:「视频加载中…」是壳index.html里#videoFeed的初始
+   占位<p class=muted>,feed渲染前一直露在外面;启动动画
+   是写死0.55s的CSS animation+内联定时器,到点就淡出
+   删除,根本不等feed就绪;feed要等50来个壳脚本解析+
+   loadVideoFeed异步渲染,中间这段就是黑占位。151修的
+   封面opacity是slide已出生后的层,这时slide还没出生,
+   所以151治不了这一段。距冬至pill z19980压在黑屏上
+   只是同框,不是黑屏本体。
+   153:maint由NX78 loader在启动动画后第一个脚本同步
+   eval,位置足够早——同步铺一层自有品牌遮罩#nx153Boot
+   (深蓝紫渐变+本地logo+奈索拉,与启动动画同款,零网络
+   零流量,pointer-events:none不挡触摸,z9998在启动动画
+   9999之下、更新弹窗10050之下),启动动画淡出落在遮罩
+   上而不是黑占位上,视觉上启动画面延续到内容就绪;
+   就绪信号任一到达即淡出遮罩:登录/地区门可见、更新
+   弹窗出现、首条封面加载完成、DOM视频readyState>=2、
+   Media3原生framed。硬上限6s必放行,绝不把用户关在
+   遮罩里。遮罩期间占位灰字CSS隐藏。用户关了完整启动
+   动画(nexora_splash_off)则不铺遮罩,尊重简洁启动。
+   不用#nexoraSplash本体,避开evilfix48的开屏只出现
+   一次/重插即删守卫,不打架。无interval(rAF节流检查+
+   单个上限定时器),不清登录,不显版本号,诊断不回前台。
+   壳层真修(下次改壳):启动动画淡出绑feed就绪信号、
+   删index.html占位;资源层遮罩等效且不用重装。 */
+(function(){'use strict';if(window.__NX153)return;window.__NX153=1;
+try{localStorage.setItem('nx153ver','4.18.153');}catch(e){}
+var t0=Date.now(),shown=0,released=0,reason='',heldMs=0,skipped='';
+var CAP=6000,overlay=null,lastCheck=0;
+function vis(el){return !!(el&&!el.hidden&&
+ (!el.style||el.style.display!=='none'));}
+function ready(){
+ try{
+  if(vis(document.getElementById('authGate')))return 'auth';
+  if(vis(document.getElementById('regionGate')))return 'region';
+  if(document.getElementById('nx415IncrementalUpdate'))
+   return 'update-dialog';
+  if(window.__nxM3&&window.__nxM3.framedId)return 'native-frame';
+  var slide=document.querySelector('#videoFeed .videoslide');
+  if(slide){
+   var img=slide.querySelector('img.nx-poster');
+   if(img&&img.complete&&img.naturalWidth>0)return 'poster';
+   var v=slide.querySelector('video');
+   if(v&&v.readyState>=2)return 'frame';}
+ }catch(e){}
+ return '';}
+function release(why){
+ if(released||!overlay)return;
+ released=1;reason=why;heldMs=Date.now()-t0;
+ try{document.documentElement.classList.remove('nx153-boot');}catch(e){}
+ var el=overlay;overlay=null;
+ try{el.style.opacity='0';}catch(e){}
+ setTimeout(function(){try{el.remove();}catch(e){}},300);}
+function tick(){
+ if(released||!overlay)return;
+ var now=Date.now();
+ if(now-t0>=CAP){release('cap');return;}
+ if(now-lastCheck>=90){lastCheck=now;
+  var r=ready();if(r){release(r);return;}}
+ if(window.requestAnimationFrame)requestAnimationFrame(tick);
+ else setTimeout(tick,120);}
+try{
+ var splashOff=false;
+ try{splashOff=localStorage.getItem('nexora_splash_off')==='1';}catch(e){}
+ var already=ready();
+ if(splashOff)skipped='splash-off';
+ else if(already)skipped='already-'+already;
+ else if(!document.body)skipped='no-body';
+ else{
+  var st=document.createElement('style');st.id='nx153css';
+  st.textContent='html.nx153-boot #videoFeed>.muted'
+   +'{visibility:hidden!important}';
+  (document.head||document.documentElement).appendChild(st);
+  document.documentElement.classList.add('nx153-boot');
+  overlay=document.createElement('div');overlay.id='nx153Boot';
+  overlay.setAttribute('aria-hidden','true');
+  overlay.style.cssText='position:fixed;inset:0;z-index:9998;'
+   +'pointer-events:none;display:flex;flex-direction:column;'
+   +'align-items:center;justify-content:center;gap:28px;'
+   +'opacity:1;transition:opacity .25s ease;'
+   +'background:radial-gradient(120% 90% at 50% 38%,'
+   +'#1b1450 0%,#0a0d33 46%,#04061a 100%)';
+  overlay.innerHTML='<img src="assets/icon-512.png" alt="" '
+   +'style="width:min(42vw,180px);height:min(42vw,180px);'
+   +'border-radius:36px;display:block">'
+   +'<div style="color:#fff;font-size:44px;font-weight:800;'
+   +'letter-spacing:.22em;text-indent:.22em">奈索拉</div>';
+  document.body.appendChild(overlay);shown=1;
+  setTimeout(function(){release('cap');},CAP+300);
+  tick();}
+}catch(e){skipped='err';}
+window.NX153={ver:'4.18.153',state:function(){
+ return{ver:'4.18.153',shown:shown,released:released,
+  reason:reason,heldMs:heldMs,skipped:skipped,capMs:CAP,
+  diagForeground:false};}};
+})();
+/*NX153_END*/
