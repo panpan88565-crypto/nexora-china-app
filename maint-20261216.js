@@ -21956,3 +21956,105 @@ window.NX174={ver:'4.18.174',css:CSS174,guard:guard,fixBlack:fixBlack,
   diagForeground:false,dataTouched:false};}};
 })();
 /*NX174_END*/
+/* NX175 4.18.175 国际版适配:唯一国际版,保留大陆用户权利
+   不屏蔽大陆IP/不强制VPN/简体中文;APK更新与资源热更新分离;
+   弹幕裁剪在视频区;地区门拦截。含113-174,数据零触碰。 */
+(function(){'use strict';
+var writes=0,guardRuns=0,regionGateRemoved=0,danmakuClipped=0,
+    popupTagged=0,fetchRewritten=0;
+var CONFIG={edition:'international',locale:'zh-CN',
+ mainlandAccess:true,ipBlock:false,vpnRequired:false,
+ simplifiedChinese:true,apkResourceSeparated:true};
+function classifyUpdate(text){var t=String(text||'');
+ if(/安装包|APK|应用版本|整包/.test(t))return 'apk';
+ if(/资源更新|热更新|资源包/.test(t))return 'resource';
+ if(/发现新版本|有新版本|立即更新/.test(t))return 'unknown';
+ return null;}
+function isRegionGate(text){var t=String(text||'');
+ return /地区不支持|所在地区.*(不支持|无法使用)|请使用VPN|请开启VPN|大陆.*(无法|不能)(访问|使用)|IP.*(被)?(限制|封禁)/i.test(t);}
+function rewriteUrl(url){var u=String(url||'');
+ if(u.indexOf('/api/announcements')>=0&&u.indexOf('edition=cn')>=0)
+  return u.replace('edition=cn','edition=intl');
+ return u;}
+function danmakuAction(inVideoArea,pageActive){
+ if(!pageActive)return 'hide-stale';
+ if(!inVideoArea)return 'clip';
+ return 'keep';}
+var CSS175='#nx175-style{}'+
+ '.danmaku,.nx-danmaku,[class*="danmaku"]{overflow:hidden!important;'+
+ 'max-width:100%!important;pointer-events:none}'+
+ '.videoslide{overflow:hidden}';
+function applyStyle(){try{
+ if(document.getElementById&&document.getElementById('nx175-style'))return;
+ var s=document.createElement('style');s.id='nx175-style';
+ s.textContent=CSS175;
+ if(document.head&&document.head.appendChild){document.head.appendChild(s);writes++;}
+}catch(e){}}
+function fixLocale(){try{
+ var el=document.documentElement;
+ if(el&&el.setAttribute&&el.getAttribute&&!el.getAttribute('lang')){
+  el.setAttribute('lang','zh-CN');writes++;}
+}catch(e){}}
+function fixRegionGate(root){try{root=root||document;
+ if(!root.querySelectorAll)return 0;var n=0;
+ var els=root.querySelectorAll('.modal,.dialog,[role="dialog"],.nx-region-gate,.region-block');
+ for(var i=0;i<els.length;i++){var el=els[i];
+  if(isRegionGate(el.textContent||'')){
+   if(el.style&&el.style.display!=='none'){el.style.display='none';
+    regionGateRemoved++;writes++;n++;}}}
+ return n;}catch(e){return 0;}}
+function fixDanmaku(root){try{root=root||document;
+ if(!root.querySelectorAll)return 0;var n=0;
+ var els=root.querySelectorAll('.danmaku,.nx-danmaku');
+ for(var i=0;i<els.length;i++){var el=els[i];
+  var slide=el.closest?el.closest('.videoslide'):null;
+  var active=!slide||(slide.classList&&
+   (slide.classList.contains('nx170-active')||slide.classList.contains('active')));
+  var act=danmakuAction(!!slide,active);
+  if(act!=='keep'&&el.style&&el.style.visibility!=='hidden'){
+   el.style.visibility='hidden';danmakuClipped++;writes++;n++;}
+  if(act==='keep'&&el.style&&el.style.visibility==='hidden'){
+   el.style.visibility='';writes++;}}
+ return n;}catch(e){return 0;}}
+function tagPopups(root){try{root=root||document;
+ if(!root.querySelectorAll)return 0;var n=0;
+ var els=root.querySelectorAll('.modal,.dialog,[role="dialog"],.update-modal,.nx-update');
+ for(var i=0;i<els.length;i++){var el=els[i];
+  var kind=classifyUpdate(el.textContent||'');
+  if(!kind)continue;
+  if(el.setAttribute&&el.getAttribute&&
+     el.getAttribute('data-nx175-update-kind')!==kind){
+   el.setAttribute('data-nx175-update-kind',kind);
+   popupTagged++;writes++;n++;}}
+ return n;}catch(e){return 0;}}
+try{if(typeof window!=='undefined'&&window.fetch&&!window.__NX175_FETCH){
+ window.__NX175_FETCH=true;var origFetch=window.fetch;
+ window.fetch=function(input,init){try{
+  var url=typeof input==='string'?input:(input&&input.url);
+  var nu=url?rewriteUrl(url):url;
+  if(nu&&nu!==url){fetchRewritten++;
+   input=typeof input==='string'?nu:new Request(nu,input);}
+ }catch(e){}
+ return origFetch.call(this,input,init);};}}catch(e){}
+function guard(){guardRuns++;applyStyle();fixLocale();
+ fixRegionGate(document);fixDanmaku(document);tagPopups(document);}
+var queued=false;
+function queue(){if(queued)return;queued=true;
+ setTimeout(function(){queued=false;guard();},300);}
+try{if(typeof MutationObserver!=='undefined'){
+ var ob=new MutationObserver(function(muts){
+  for(var i=0;i<muts.length;i++)if(muts[i].type==='childList'){queue();return;}});
+ ob.observe(document.documentElement,{childList:true,subtree:true});}}catch(e){}
+applyStyle();setTimeout(guard,300);setTimeout(guard,1200);
+window.NX175={ver:'4.18.175',config:CONFIG,guard:guard,
+ classifyUpdate:classifyUpdate,isRegionGate:isRegionGate,
+ rewriteUrl:rewriteUrl,danmakuAction:danmakuAction,
+ fixRegionGate:fixRegionGate,fixDanmaku:fixDanmaku,tagPopups:tagPopups,
+ state:function(){return{ver:'4.18.175',edition:'international',
+  mainlandAccess:true,ipBlock:false,vpnRequired:false,
+  simplifiedChinese:true,apkResourceSeparated:true,
+  danmakuClipped:true,guardRuns:guardRuns,writes:writes,
+  regionGateRemoved:regionGateRemoved,popupTagged:popupTagged,
+  fetchRewritten:fetchRewritten,dataTouched:false};}};
+})();
+/*NX175_END*/
