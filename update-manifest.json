@@ -3,7 +3,7 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "e5f51336d068b21544ae34361455833b39abc87ecadebcbb5c3a172a7c76061b",
+      "hash": "a4df2a03a2b95d09cd1094e22d45b1448dadf38376304fef82d8a77265387581",
       "mirrors": [
         "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
@@ -11,14 +11,14 @@
         "https://fastly.jsdelivr.net/gh/panpan88565-crypto/nexora-china-app@main/maint-20261216.js"
       ],
       "path": "maint-20261216.js",
-      "size": 1048660,
+      "size": 1072544,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     }
   ],
-  "generatedAt": "2026-12-19T23:58:00+08:00",
+  "generatedAt": "2026-12-20T00:05:00+08:00",
   "minShellVersion": 36,
-  "notes": "统一修复：播放黑屏白屏、画质默认高清、广场白色页面，数据原样保留。",
-  "resourceVersion": "4.18.164",
+  "notes": "精选点开更好播了，公益休息提示更勤了，数据原样保留。",
+  "resourceVersion": "4.18.165",
   "shellVersion": 72,
   "targetVersion": "4.18.6",
   "updatePolicy": {
