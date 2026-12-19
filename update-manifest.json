@@ -3,7 +3,7 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "e378647920cf4ce0e4e5b6131ddd8d2d61be12d06c7b3ce60224659dcca8aa0d",
+      "hash": "b790605861341e1bd6a18c3d99485fd8d3cd232c42c3b902646c4c01ff54f32c",
       "mirrors": [
         "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
@@ -11,14 +11,14 @@
         "https://fastly.jsdelivr.net/gh/panpan88565-crypto/nexora-china-app@main/maint-20261216.js"
       ],
       "path": "maint-20261216.js",
-      "size": 1013323,
+      "size": 1031352,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     }
   ],
-  "generatedAt": "2026-12-19T23:45:00+08:00",
+  "generatedAt": "2026-12-19T23:55:00+08:00",
   "minShellVersion": 36,
-  "notes": "分类、精选标识和视频样式都恢复了,数据原样保留。",
-  "resourceVersion": "4.18.162",
+  "notes": "更新公告来了：画质提升，分类与精选标识恢复，广场白色页面可切黑夜模式。",
+  "resourceVersion": "4.18.163",
   "shellVersion": 72,
   "targetVersion": "4.18.6",
   "updatePolicy": {
