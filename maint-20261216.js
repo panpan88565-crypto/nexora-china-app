@@ -14602,3 +14602,120 @@ window.NX130={ver:'4.18.130',state:function(){return{ver:'4.18.130',
 
 /* NX131 4.18.131 切线仍老样子深查修:链永不先往大切(360重试/low重试在原画前);截止统一12s且流动只认真实增长;停fastvid镜像竞速换源与前4预取;禁low换回原画;NX84预取门槛2.5->8s。单owner不变,不叠看门狗。 */
 window.NX131={ver:'4.18.131',state:function(){return{ver:'4.18.131',nx75:window.NX75&&NX75.state?NX75.state():null,cand100:window.NX75&&NX75.candidates?NX75.candidates(100):[],nx84:window.NX84&&NX84.state?NX84.state():null,nx119:window.NX119&&NX119.state?NX119.state():null};}};
+
+/* NX132 (4.18.132):清 internal-632「雪山湖泊」评论区。
+   用户2026-12-19 15:37截图:@窗边的兔狲 雪山湖泊 #风景,
+   赞858/评71/藏578/分享6。定位:清单 internal-632 标题雪山湖泊,
+   authorType=active 分配 seed-u108=窗边的兔狲;honesty确定性计数
+   857/71/578/6,赞差1=用户本人已赞,四数严丝合缝。
+   评论71非真人:commentTarget=64 种子补齐+显示额外7。
+   清法:①maint在主脚本前执行,先清本地库该帖全部现存评论
+   (一次性标记,含回复)并落库;②该帖永久豁免种子补齐:
+   commentTarget=0、NX_FILL_COMMENTS不补、打开评论区先滤种子;
+   ③显示评论数=清后真人实际数(清完0),赞/藏/分享不变;
+   ④之后真人新评论正常保留计数,不关评论区。
+   只动这一条,其他视频评论/补齐/计数全不变。不叠看门狗,
+   不清登录,版本号不显示。 */
+(function(){'use strict';if(window.__NX132)return;window.__NX132=1;
+var POST_ID='p-remote-internal-632';
+var MARK='nx132.commentsCleared.internal-632';
+var removed=0,found=false,hooks={honesty:false,fill:false,nx46:false};
+function isTarget(post){return !!post&&(post.id===POST_ID||
+ post.id==='internal-632'||+post.internalNo===632);}
+function isSeed(c){return !c||!!c._eph||
+ /^(seed-|bot-)/.test(c.authorId||'')||
+ c.authorAccountType==='demo'||c.authorAccountType==='system'||
+ /^c-(f|t)/.test(c.id||'')||/-e\d+$/.test(c.id||'');}
+function keepReal(list){return (list||[]).filter(function(c){
+ if(isSeed(c))return false;
+ if(c.replies)c.replies=c.replies.filter(function(r){return !isSeed(r);});
+ return true;});}
+function actualCount(post){return keepReal((post&&post.comments)||[])
+ .filter(function(c){return c.status!=='pending';}).length;}
+function clearDb(){
+ var raw=null;try{raw=localStorage.getItem('nexcn.localdb');}catch(e){}
+ var marked=false;try{marked=!!localStorage.getItem(MARK);}catch(e){}
+ if(!raw){try{localStorage.setItem(MARK,'1');}catch(e){}return;}
+ var db=null;try{db=JSON.parse(raw);}catch(e){return;}
+ if(!db||!Array.isArray(db.posts))return;
+ var changed=false;
+ db.posts.forEach(function(post){
+  if(!isTarget(post))return;found=true;
+  var before=(post.comments||[]).length;
+  post.comments=marked?keepReal(post.comments):[];
+  if(!marked)removed+=before;
+  else if(post.comments.length!==before)removed+=before-post.comments.length;
+  if(post.comments.length!==before)changed=true;
+  if(post.commentTotal){post.commentTotal=0;changed=true;}
+  if(post.commentBoost){post.commentBoost=0;changed=true;}
+  if(!post.commentsCleared132){post.commentsCleared132=true;changed=true;}
+ });
+ if(changed){try{localStorage.setItem('nexcn.localdb',JSON.stringify(db));}
+  catch(e){return;}}
+ try{localStorage.setItem(MARK,'1');}catch(e){}
+}
+function wrapHonesty(h){
+ if(!h)return h;hooks.honesty=true;if(h.__nx132)return h;h.__nx132=1;
+ var oTarget=h.commentTarget,oDisp=h.displayCounts;
+ if(oTarget)h.commentTarget=function(post){
+  return isTarget(post)?0:oTarget(post);};
+ if(oDisp)h.displayCounts=function(post){
+  var d=oDisp(post);
+  if(isTarget(post))d.comment=actualCount(post);
+  return d;};
+ return h;}
+function wrapFill(fn){
+ if(typeof fn!=='function')return fn;hooks.fill=true;if(fn.__nx132)return fn;
+ var w=function(post){
+  if(isTarget(post)){post.comments=keepReal(post.comments);
+   return post.comments.length;}
+  return fn(post);};
+ w.__nx132=1;return w;}
+function wrapNx46(nx){
+ if(!nx)return nx;hooks.nx46=true;if(nx.__nx132)return nx;nx.__nx132=1;
+ var oOpen=nx.openComments;
+ if(oOpen)nx.openComments=function(post,opts){
+  if(isTarget(post))post.comments=keepReal(post.comments);
+  return oOpen(post,opts);};
+ return nx;}
+function trap(name,wrap){
+ var val=window[name];
+ if(val){window[name]=wrap(val);return;}
+ try{Object.defineProperty(window,name,{configurable:true,
+  enumerable:true,
+  get:function(){return val;},
+  set:function(v){val=wrap(v);}});}catch(e){}
+}
+clearDb();
+trap('NX_HONESTY',wrapHonesty);
+trap('NX_FILL_COMMENTS',wrapFill);
+trap('NX46',wrapNx46);
+function installLate(){
+ if(window.NX_HONESTY)wrapHonesty(window.NX_HONESTY);
+ if(window.NX_FILL_COMMENTS)
+  window.NX_FILL_COMMENTS=wrapFill(window.NX_FILL_COMMENTS);
+ if(window.NX46)wrapNx46(window.NX46);
+ clearDb();
+}
+if(document.readyState==='loading')
+ document.addEventListener('DOMContentLoaded',installLate);
+else installLate();
+window.NX132={ver:'4.18.132',postId:POST_ID,isTarget:isTarget,
+ state:function(){
+  var cur=null,marked=false;
+  try{marked=!!localStorage.getItem(MARK);}catch(e){}
+  try{var db=JSON.parse(localStorage.getItem('nexcn.localdb')||'null');
+   if(db&&db.posts)cur=db.posts.filter(isTarget)[0]||null;}catch(e){}
+  var disp=null,target=null;
+  try{if(window.NX_HONESTY){
+   target=window.NX_HONESTY.commentTarget({id:POST_ID,remoteVideo:true});
+   disp=window.NX_HONESTY.displayCounts(cur||{id:POST_ID,remoteVideo:true,
+    comments:[]}).comment;}}catch(e){}
+  return{ver:'4.18.132',postId:POST_ID,found:found||!!cur,
+   marked:marked,removedThisBoot:removed,
+   currentComments:cur?actualCount(cur):0,
+   storedComments:cur?(cur.comments||[]).length:null,
+   displayComment:disp,commentTarget:target,hooks:hooks,
+   badgeShown:false,privateChatTouched:false};}};
+})();
+/*NX132_END*/
