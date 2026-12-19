@@ -16039,3 +16039,95 @@ window.NX148={ver:'4.18.148',state:function(){
   last:last,lines:LINES,diagForeground:false};}};
 })();
 /*NX148_END*/
+
+
+/* NX149 4.18.149 弹幕还没开始就消失(用户2026-12-19 22:09
+   「弹幕还没开始就消失了/原先的弹幕动画不要给弄一半了/
+   保留原先的弹幕出入场方式」+22:10录屏:弹幕刚在右边缘
+   露头即没)。根因实查壳social.js原弹幕tick:每0.65-1.6s
+   检查 slide.dataset.nxActive!=="1" || vid.paused -> 清空
+   .nx-danmaku-layer且不发新弹幕。145 Media3原生接管后
+   DOM video恒paused(原生在播),于是tick反复清层+停发,
+   偶有跟队弹幕入场也被下一tick清掉=还没开始就消失。
+   149不改原出入场:仍用壳原spawnDanmaku(NX_VIDEO_MENU
+   暴露)——右边缘外left:100%入场、三车道34px、同速匀速
+   左行、44px间距、完整穿出左边缘、animationend移除,
+   动画/时长/轨道一字不改。两件:①innerHTML守卫:原生
+   接管期(body.nx-m3-on)+当前条+非用户暂停时,弹幕层
+   innerHTML=""的清层被忽略(切条/用户暂停/回DOM播放时
+   照常清,不堆积);②原生期补发:同原节奏0.65-1.6s一条
+   +38%跟队,只在DOM paused(壳tick停发)时补,DOM在播
+   时壳tick照常发、本模块不发不双发。文案取远程词库
+   generic+日常池,不连发同句。无interval(setTimeout链
+   同原tick),不清登录,不显版本号,诊断不回前台。
+   诚实边界:真机未验;原生期文案为通用/日常池,主题池
+   (美食/宠物等分类)要等壳social.js改tick判原生状态才
+   能全量恢复,下次改壳一并修。 */
+(function(){'use strict';if(window.__NX149)return;window.__NX149=1;
+try{localStorage.setItem('nx149ver','4.18.149');}catch(e){}
+var spawns=0,blockedClears=0,lastText='';
+var POOL=['拍得真好','好舒服','细节拉满','真实感强','刷到缘分','收藏了','好治愈','有生活气','爱看爱看','这角度绝了','慢慢看完了','有意思','真实','继续发','光线绝了','日常yyds','看着舒服','绝了','好自然','停下来了','日常治愈','生活该有的样子','心情变好了','不做作','蹲更新','氛围我喜欢','平平淡淡才是真','想记录生活','值得一个赞','路过被吸引','前方高能','哈哈哈哈','这谁顶得住','刷到就是赚到','好家伙','来了来了','打卡打卡','救命太好看了','越看越上头','心化了','这氛围绝了','催更催更','前排围观','支持一下','有内味了','破防了','绷不住了','有点东西','松弛感绝了','电子榨菜','下饭神器','搬好小板凳','宝藏博主','被种草了','氛围感拍照','出片率绝了'];
+function m3On(){try{return !!(document.body&&document.body.classList&&document.body.classList.contains('nx-m3-on'));}catch(e){return false;}}
+function activeSlide(){try{return document.querySelector(".videoslide[data-nx-active='1']");}catch(e){return null;}}
+function userPaused(slide){try{return !!(slide&&slide.dataset&&slide.dataset.nxUserPaused);}catch(e){return false;}}
+function nativeDanmakuWindow(slide){
+ if(!m3On()||document.hidden)return false;
+ slide=slide||activeSlide();
+ if(!slide||slide.dataset.nxActive!=='1'||userPaused(slide))return false;
+ var vid=slide.querySelector?slide.querySelector('video'):null;
+ return !vid||vid.paused; /* DOM在播时壳tick正常发,不补发防双发 */
+}
+try{
+ var proto=window.Element&&Element.prototype;
+ var desc=proto&&Object.getOwnPropertyDescriptor(proto,'innerHTML');
+ if(desc&&desc.set&&desc.configurable&&!proto.__nx149){
+  var origSet=desc.set,origGet=desc.get;
+  Object.defineProperty(proto,'innerHTML',{
+   configurable:true,enumerable:desc.enumerable,
+   get:function(){return origGet.call(this);},
+   set:function(v){
+    try{
+     if(v===''&&this.classList&&this.classList.contains('nx-danmaku-layer')){
+      var slide=this.closest?this.closest('.videoslide'):null;
+      if(nativeDanmakuWindow(slide)){blockedClears++;return;}
+     }
+    }catch(e){}
+    return origSet.call(this,v);
+   }});
+  proto.__nx149=1;
+ }
+}catch(e){}
+function pick(){
+ var pool=POOL;
+ try{var ex=window.NX_LEXICON_EXTRA;
+  if(ex&&ex.danmaku&&ex.danmaku.generic&&ex.danmaku.generic.length)
+   pool=POOL.concat(ex.danmaku.generic);}catch(e){}
+ var t=pool[Math.floor(Math.random()*pool.length)];
+ if(t===lastText&&pool.length>1)t=pool[(pool.indexOf(t)+1)%pool.length];
+ lastText=t;return t;
+}
+function spawnOnce(){
+ try{
+  var slide=activeSlide();
+  if(!nativeDanmakuWindow(slide))return false;
+  var menu=window.NX_VIDEO_MENU;
+  if(!menu||typeof menu.spawnDanmaku!=='function')return false;
+  menu.spawnDanmaku(slide,pick());spawns++;return true;
+ }catch(e){return false;}
+}
+(function tick149(){
+ var wait=650+Math.random()*950; /* 同原tick节奏 */
+ setTimeout(tick149,wait);
+ if(spawnOnce()&&Math.random()<0.38)
+  setTimeout(spawnOnce,250+Math.random()*450); /* 同原跟队 */
+})();
+window.NX149={ver:'4.18.149',state:function(){
+ var slide=activeSlide();
+ var layer=slide&&slide.querySelector?slide.querySelector('.nx-danmaku-layer'):null;
+ return{ver:'4.18.149',m3On:m3On(),
+  nativeWindow:nativeDanmakuWindow(slide),
+  spawns:spawns,blockedClears:blockedClears,
+  layerItems:layer?layer.children.length:null,
+  diagForeground:false};}};
+})();
+/*NX149_END*/
