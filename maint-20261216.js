@@ -7360,16 +7360,20 @@ function tick(){
     s.autoRounds=0;warmNext(ss,ci,v);return;} /* NX103出帧清自动重试 */
    if(userPaused(v)||v.ended){s.stallSince=0;return;}
    if(!s.lineAt123)s.lineAt123=now;
-   if(!s.framed&&v.readyState<2&&ahead<2&&now-s.lineAt123>2000){
-    /* NX123首帧硬截止:涓流增长不再重置,2s未出帧必切线 */
-    if(s.switches<MAX_SWITCH){if(applyLine(v,s,s.idx+1,'hard2s'))s.switches++;}
-    else autoRetry103(slide,v,s);
-    return;}
+   if(!s.framed&&v.readyState<2&&ahead<2){
+    /* NX126:2s硬截止误杀——360首包TTFB实测1.1-1.9s(VM),真机VPN更高,
+       出帧前就被切到更大的low/原画,每切丢缓冲重等TTFB,冷条永不出帧。
+       有字节流动(缓冲增长/readyState>=1)给满12s出帧窗;零字节5s切。 */
+    var flowing126=(growth101>0.05)||v.readyState>=1||ahead>0;
+    if(now-s.lineAt123>(flowing126?12000:5000)){
+     if(s.switches<MAX_SWITCH){if(applyLine(v,s,s.idx+1,'hard126'))s.switches++;}
+     else autoRetry103(slide,v,s);
+     return;}}
    if(!s.stallSince)s.stallSince=now;
    var act=decide({userPaused:false,ended:v.ended,hidden:false,
     detailPlaying:false,error:!!v.error,noSource:v.networkState===3,
     playing:false,bufferedAhead:ahead,paused:v.paused,
-    readyState:v.readyState,switchMs:v.readyState<2?2000:SWITCH_MS/*NX123首帧硬截止2s*/, /* NX105首帧7s */
+    readyState:v.readyState,switchMs:v.readyState<2?8000:SWITCH_MS/*NX126首帧耐心8s*/, /* NX105首帧7s */
     bufferedGrowth:growth101,framed:s.framed, /* NX110 */
     stallMs:now-s.stallSince,switches:s.switches}); /* NX101:首帧12s耐心,缓冲涨不切,NO_SOURCE/error立即切 */
    if(act==='play'){/*NX119 play归119*/}
@@ -13964,7 +13968,7 @@ var KILLED=['recover800','playfix900','audioguard150',
 function decide121(s){ /* 纯决策:下一条预载档位 */
  s=s||{};
  if(s.hidden||s.detail||s.plaza||s.saveData)return 'metadata';
- if(s.framed&&(s.ahead||0)>=4)return 'auto';
+ if(s.framed&&(s.ahead||0)>=2)return 'auto'/*NX126下一条预载门槛4s->2s*/;
  return 'metadata';}
 function switchMs121(s){ /* 纯决策:切线耐心 */
  s=s||{};
@@ -14112,7 +14116,7 @@ window.NX123={ver:'4.18.123',hardMs:2000,state:function(){return{ver:'4.18.123',
 /*NX124_END*/
 
 /*NX125_START*/
-/* NX125 4.18.125 账号同步失败常驻原因+403长退避
+/* NX125 4.18.126 账号同步失败常驻原因+403长退避
    触发:用户重登后服务器users仍6,QQ账号不在D1(12:45直查);
    115状态小字挂profileHeader,用户「我看不见」,toast一闪而过,
    失败原因(http码)只躺本地nx115sync.detail,无从分辨403封IP/
@@ -14128,7 +14132,7 @@ window.NX123={ver:'4.18.123',hardMs:2000,state:function(){return{ver:'4.18.123',
    不碰播放/广场/私聊/精选标,版本号不显示。 */
 (function(){'use strict';
 if(window.__NX125)return;window.__NX125=1;
-var VER='4.18.125';
+var VER='4.18.126';
 var SERVER='https://nexora-api.panpan88565.workers.dev';
 function reason125(http){ /* 纯函数:http码人话原因 */
  if(http===403)return'服务器拒绝了当前网络/IP（403），可能被防火墙拦截，可关VPN换网络';
