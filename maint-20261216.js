@@ -401,6 +401,7 @@ window.NX_WALL63={endsAt:END,blocked:alive,exitApp:exitApp};
    if(!nxt||!nxt.ids||!nxt.ids.length)return;
    var mark="nexcn.prefetchBatch"+(nxt.batchNo||"");
    if(slow())return; /* 省流量/2G只预选索引,不下载 */
+   return; /* NX135:停整批预下载(开机在flowDownload置空前下单100条抢带宽),只预选 */
    var native=(typeof NexoraNative!=="undefined"&&NexoraNative.flowDownload)?NexoraNative:null;
    if(!native)return;
    var pool=ls("nexcn.flowPool")||{};
@@ -2579,7 +2580,7 @@ window.NX_WALL63={endsAt:END,blocked:alive,exitApp:exitApp};
   if(del.length){del.forEach(function(id){deletedOnce[id]=1;});
    try{native.flowDelete(JSON.stringify(del));}catch(e){}}
   /* 补位:下一批未刷的前3条提前下载,刷到时本地直接播 */
-  if(native.flowDownload){
+  if(false&&native.flowDownload){ /* NX135:停精选重复预下载 */
    var seen={};(st.seen||[]).forEach(function(id){seen[id]=1;});
    st.ids.filter(function(id){return !seen[id];}).slice(0,3).forEach(function(id){
     var u=pool[id];if(!u||/^assets\//.test(u))return;
@@ -5652,7 +5653,7 @@ function scan(){
   if(slot)bind(det,slot);}
  if(det){var db=det.querySelector('.nx-seek66');
   if(db&&db.__nxCheckSrc)db.__nxCheckSrc();}}
-scan();setInterval(scan,500);
+scan();setInterval(scan,1000); /* NX135降频 */
 window.NX_SEEK66={scan:scan};
 })();
 /* NX_FEATBADGE66 (recovery add-on, user 2026-12-17):
@@ -7488,7 +7489,8 @@ function coverTick(slide,v,s){
  try{var img=slide.querySelector('img.nx-poster,img.nx-slide-img');
   if(img){var cover=img.getAttribute('src');
    if(cover&&!v.getAttribute('poster'))v.setAttribute('poster',cover);
-   img.style.display=(v.readyState>=2&&(v.currentTime||0)>0.1)?'none':'block'; /* NX134:实帧才藏封面,防黑屏 */}
+   var disp135=(v.readyState>=2&&(v.currentTime||0)>0.1)?'none':'block';
+   if(img.style.display!==disp135)img.style.display=disp135; /* NX134实帧才藏+NX135不变不写 */}
   if(s.framed)v.classList.add('nx75-live');}catch(e){}}
 function autoRetry103(slide,v,s){
  /* NX103:不显示加载失败,只转圈+封面,退避自动重试一轮 */
@@ -7534,8 +7536,10 @@ function tick(){
    coverTick(slide,v,s);
    if(i!==ci){/* 单解码器:非当前一律停 */
     if(!v.paused)pauseRaw(v);
-    try{v.muted=true;
-     v.preload=(i===ci+1)?'metadata':'none';}catch(e){}
+    try{/* NX135:值不变不写,断巡检平方放大(写触发119全量扫描) */
+     if(!v.muted)v.muted=true;
+     var wantPre135=(i===ci+1)?'metadata':'none';
+     if(v.preload!==wantPre135)v.preload=wantPre135;}catch(e){}
     /* NX134:远条(非prev/cur/next)释放src。旧逻辑只pause+preload=none,
        已访问条src全保留,后台下载/解码器/同host连接随滑动累积,
        首条完整、第二条黑灰、其后全黑与此吻合。pending登记后
@@ -7555,7 +7559,7 @@ function tick(){
    else if(s.id&&!s.framed&&!s.switches&&!s.idx&&(v.currentTime||0)<0.5
     &&!v.__nx92hls&&candidates(s.id).indexOf(v.getAttribute('src'))<0) /* NX92不拉回MSE */
     adopt(v,v.getAttribute('src'),'boot-low-first'); /* NX81:切过线后绝不拉回第1线 */
-   try{v.preload='auto';}catch(e){}
+   try{if(v.preload!=='auto')v.preload='auto';}catch(e){} /* NX135 */
    var now=Date.now(),ahead=0;
    try{if(v.buffered.length)
     ahead=v.buffered.end(v.buffered.length-1)-v.currentTime;}catch(e){}
@@ -9181,6 +9185,9 @@ function scan(){
   enqueue(id,d,'head');
   if(d===1&&c.ahead>=10&&!cn.saveData&&!cn.slow)enqueue(id,d,'whole');} /* NX108整条仅下一条+缓冲>=10s */
  /* NX108 P4整仓补货删除,不后台偷跑流量 */
+ /* NX135:blob只留当前+下一条,其余revoke防内存随滑动累积 */
+ Object.keys(blobs).forEach(function(id){
+  if(!protectIds[id])dropBlob(id);});
  /* 过期清理:已滑过的head/cover任务丢弃 */
  queue=queue.filter(function(t){return t.dist>=1;});
  queue.sort(function(a,b){return a.p-b.p||a.dist-b.dist;});
@@ -13732,14 +13739,18 @@ function slides(){try{return Array.prototype.slice.call(
 function slideOf(v){try{return v&&v.closest&&v.closest('.videoslide');}
  catch(e){return null;}}
 function isFeed(v){return !!(v&&v.tagName==='VIDEO'&&!v.srcObject&&slideOf(v));}
+var visCache135=null,visAt135=0; /* NX135 */
 function visibleInfo(){
+ var now135=Date.now();
+ if(visCache135&&now135-visAt135<90)return visCache135;
  var ss=slides(),best=null,br=0,bi=-1,ih=window.innerHeight||0;
  ss.forEach(function(s,i){try{var r=s.getBoundingClientRect();
   if(!r.height||!ih)return;
   var vis=Math.max(0,Math.min(r.bottom,ih)-Math.max(r.top,0));
   var ratio=vis/Math.min(r.height,ih);
   if(ratio>br){br=ratio;best=s;bi=i;}}catch(e){}});
- return{slide:best,ratio:br,idx:bi,all:ss};}
+ visCache135={slide:best,ratio:br,idx:bi,all:ss};visAt135=now135;
+ return visCache135;} /* NX135 */
 function userPaused(v,slide){try{
  return !!(v.__nxUserPaused||
   (slide&&slide.dataset&&slide.dataset.nxUserPaused==='1'));
@@ -14766,7 +14777,9 @@ function tick(){try{
  bar.textContent='加载诊断 id'+id+' '+tier(v.currentSrc||v.src)
   +' rs'+v.readyState+' ns'+v.networkState
   +' buf'+buf.toFixed(1)+'s 切'+(st.switches==null?'?':st.switches)
-  +' 源'+document.querySelectorAll('#videoFeed video[src]').length /* NX134 */
+  +' 源'+Array.prototype.filter.call(
+   document.querySelectorAll('#videoFeed video'),
+   function(x){return !!x.getAttribute('src');}).length /* NX135修正源计数 */
   +(v.error?' err'+v.error.code:'')+(v.paused?' 暂停':'');
 }catch(e){}}
 setInterval(tick,1000);
@@ -14801,3 +14814,32 @@ window.NX134={ver:'4.18.134',state:function(){
   nx133:window.NX133&&NX133.state?NX133.state():null};}};
 })();
 /*NX134_END*/
+
+/* NX135 4.18.135 巡检/预下载/定时器深查(用户2026-12-19 16:55
+   「再细查还有没有其他问题」+17:58「134还是老样子」)。
+   实查三处:①NX75 tick(并入119 200ms)对每个非当前条无条件写
+   muted/preload,每次写经119 wrapProp触发visibleInfo全量
+   getBoundingClientRect扫描,N条=N次全扫描/200ms,平方放大,
+   条数越多决策越被自己拖死,与首条能播越刷越黑吻合;
+   ②后台原生预下载:flowDownload虽在52/55被置空,但4.18.9整批
+   预下载(seen>=50下单100条)与精选cacheRotate(每2.5s下单3条)
+   在文件靠前,开机check/tick在置空代码执行前已下单,抢首播带宽;
+   ③NX84 blob objectURL只在淘汰时revoke,滑过的仓内条blob
+   只增不放。另诊断条源N把空src也算有源,计数错误一并修正。
+   定时器实数:全文setInterval文本72处(<=1s共42),121已干掉
+   播放看门狗20处标记,余下多为广场/账号/徽章有守卫巡检,
+   本轮不盲杀,只降seek66全条扫描500->1000ms。
+   135:muted/preload/封面display不变不写;visibleInfo 90ms
+   短缓存同tick只扫一次;整批/精选预下载停(预选/清理保留);
+   blob只留当前+下一条;源计数只数非空src。
+   不叠看门狗(NX135无interval),不清登录,不显版本号。 */
+(function(){'use strict';if(window.__NX418135)return;window.__NX418135=1;
+window.NX135={ver:'4.18.135',state:function(){
+ var vs=Array.prototype.slice.call(
+  document.querySelectorAll('#videoFeed .videoslide video'));
+ return{ver:'4.18.135',slides:vs.length,
+  withSrc:vs.filter(function(v){return !!v.getAttribute('src');}).length,
+  nx84:window.NX84&&NX84.state?NX84.state():null,
+  nx119:window.NX119&&NX119.state?NX119.state():null};}};
+})();
+/*NX135_END*/
