@@ -3,18 +3,18 @@
  "app": "nexora-china",
  "files": [
   {
-   "hash": "3b9fac188a8af3f7f606c54d1694ca18b2f49f3d38d3fb8c4ed9b54ebe0aed82",
+   "hash": "605d7effe6d0e81a965f76406828a21605c7b17299728cd0ff4a381ca848114c",
    "mirrors": [
     "https://gh-proxy.org/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
     "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
     "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
    ],
    "path": "maint-20261216.js",
-   "size": 837273,
+   "size": 840923,
    "url": "https://gh-proxy.org/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
   },
   {
-   "hash": "aef5a45f2e959d86600f172dcd1324366da670d357afbb067c14702802358399",
+   "hash": "8b0e11227e4b902ab06fcdd2f946720f2e2f8a05a8994a631a2dc5f1fc486fb4",
    "mirrors": [
     "https://gh-proxy.org/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maintenance.json",
     "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maintenance.json",
@@ -25,10 +25,10 @@
    "url": "https://gh-proxy.org/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maintenance.json"
   }
  ],
- "generatedAt": "2026-12-19T18:40:00+08:00",
+ "generatedAt": "2026-12-19T18:45:00+08:00",
  "minShellVersion": 36,
- "notes": "139稳定线路:R2自定义域名cdn.wanglingyouwelcomeyou.xyz同档候选+探针自激活升首线,r2.dev开发域名退二线",
- "resourceVersion": "4.18.139",
+ "notes": "140更多CDN线路:cdn2/media/video多子域探针门控入链,链尾补gh-proxy.com/Worker/GitHub直连原画,切线上限14",
+ "resourceVersion": "4.18.140",
  "shellVersion": 72,
  "targetVersion": "4.18.6",
  "updatePolicy": {

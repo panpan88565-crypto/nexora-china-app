@@ -7305,7 +7305,8 @@ var CN='http://118.178.227.224';
 var GH='https://github.com/panpan88565-crypto/nexora-china-app/releases/download/';
 var M1='https://gh-proxy.org/',M2='https://gh-proxy.com/';
 var CDN139='https://cdn.wanglingyouwelcomeyou.xyz'; /* NX139:R2自定义域名生产线路(r2.dev是开发域名:限流+无边缘缓存,Cloudflare明示非生产);绑定前探针不通过则只作第二候选,不拖首播 */
-var WAIT_MS=3000,SWITCH_MS=4000,MAX_SWITCH=7/*NX121卡顿4s*/,TICK_MS=400; /* NX102:低码率优先杭州后备,首帧12s耐心/卡顿9s,最多切7次 */
+var HOSTS140=['https://cdn2.wanglingyouwelcomeyou.xyz','https://media.wanglingyouwelcomeyou.xyz','https://video.wanglingyouwelcomeyou.xyz']; /* NX140:同R2桶多子域线路,探针通过才入链(未绑不拖首播);同Cloudflare边缘,价值在host多样性/DNS单点故障绕开,不是带宽翻倍 */
+var WAIT_MS=3000,SWITCH_MS=4000,MAX_SWITCH=14/*NX140链变长,上限7切不到链尾*/,TICK_MS=400; /* NX102:低码率优先杭州后备,首帧12s耐心/卡顿9s,最多切7次 */
 try{localStorage.setItem('nx75ver','4.18.75');}catch(e){}
 var logBuf=[];
 function log(ev,info){try{logBuf.push({at:Date.now(),ev:ev,info:String(info||'').slice(0,120)});
@@ -7337,7 +7338,15 @@ function candidates(id){if(!id)return[];var p=pad81(id);
  var c360=s360?CDN139+'/media-low-v2/internal-'+p+'-360.mp4':null;
  var cLow=CDN139+'/media-low-v1/internal-'+p+'-low.mp4';
  var head117=s360?(cdnOk139?[c360,s360,cLow,low102]:[s360,c360,low102,cLow]):(cdnOk139?[cLow,low102]:[low102,cLow]); /* NX139:探针通过自定义域名360首线;未通过r2.dev首线、自定义域名第二候选(绑定后8s零字节切线即达,下次启动探针通过自动升首线);同档跨host不重置同host连接 */
- var all=head117.concat(cn102?[cn102]:[],hls92?[hls92]:[],[M1+GH+'media-v1/internal-'+p+'.mp4']); /* NX138:链尾跨host兜底gh-proxy原画,R2同host两线全死时不再原地循环 */ /* NX102:R2低码率优先,<=586杭州原画后备,其后HLS样本/gh-proxy原画镜像/低重试/github原画 */
+ var extra140=[];try{HOSTS140.forEach(function(h,i){
+   if(localStorage.getItem('nx140h'+i)==='1'){
+    if(s360)extra140.push(h+'/media-low-v2/internal-'+p+'-360.mp4');
+    extra140.push(h+'/media-low-v1/internal-'+p+'-low.mp4');}});}catch(e){}
+ var tail140=[M1+GH+'media-v1/internal-'+p+'.mp4',
+  M2+GH+'media-v1/internal-'+p+'.mp4',
+  'https://nexora-api.panpan88565.workers.dev/media/media-v1/internal-'+p+'.mp4',
+  GH+'media-v1/internal-'+p+'.mp4'];
+ var all=head117.concat(extra140,cn102?[cn102]:[],hls92?[hls92]:[],tail140); /* NX140:多线路——head(cdn/r2.dev 360+low)->探针通过的cdn2/media/video子域同档->杭州原画(<=586)->HLS样本->gh-proxy.org原画->gh-proxy.com原画->Worker原画->GitHub直连原画;ghfast实测000不入链 */
  return bl?[bl].concat(all):all;} /* NX102:本地仓blob(低码率)首位秒开,R2低码率次之,杭州后备,失败有限切线 */
 /* 纯决策函数(可单测):输入当前条状态,输出唯一动作 */
 function decide(s){
@@ -15004,3 +15013,55 @@ window.NX139={ver:'4.18.139',cdn:CDN,probe:probe139,
   badgeShown:false,privateChatTouched:false};}};
 })();
 /*NX139_END*/
+
+/* NX140 4.18.140 开通更多CDN线路(用户18:40:甚至可以开通更多
+   绕开cdn的做法播放线路如何呢)。
+   实测(VM,256KB Range,internal-700):r2.dev 360 206 TTFB0.71s;
+   Worker原画206 TTFB1.05s;gh-proxy.com原画206 TTFB1.23s;
+   gh-proxy.org原画206 TTFB1.27s;GitHub直连原画206 TTFB2.52s;
+   杭州原画(500)206 TTFB0.73s;ghfast.top 000不入链;
+   cdn自定义域名VM侧curl 000(TLS后空响应,疑VM出口代理;
+   父级浏览器侧根路径404已路由到桶),真机为准不武断。
+   140:①同R2桶多子域cdn2/media/video.wanglingyouwelcomeyou.xyz
+   探针门控入链——父级在Cloudflare把三子域绑到nexora-media桶
+   后自动生效,未绑时探针失败不入链、不浪费切线;同边缘不翻倍
+   带宽,只绕单host限流/DNS污染/连接上限。②链尾补三条已实测
+   跨host原画线:gh-proxy.com、Worker /media、GitHub直连。
+   ③MAX_SWITCH 7->14,链变长后尾线可达。探针:load后4s起逐个
+   串行1KB Range,3s超时,结果缓存1h,不抢首播。单owner不变,
+   不叠看门狗,不清登录,不显版本号。 */
+(function(){'use strict';if(window.__NX140)return;window.__NX140=1;
+var HOSTS=['https://cdn2.wanglingyouwelcomeyou.xyz',
+ 'https://media.wanglingyouwelcomeyou.xyz',
+ 'https://video.wanglingyouwelcomeyou.xyz'];
+var states=['unknown','unknown','unknown'];
+try{HOSTS.forEach(function(h,i){
+ var ts=+localStorage.getItem('nx140h'+i+'At')||0;
+ if(Date.now()-ts<3600000)
+  states[i]=localStorage.getItem('nx140h'+i)==='1'?'ok':'fail';});}catch(e){}
+function probeOne(i,next){
+ if(i>=HOSTS.length)return;
+ if(states[i]!=='unknown'){next(i+1);return;}
+ states[i]='probing';var done=false;
+ var to=setTimeout(function(){finish(false);},3000);
+ function finish(ok){if(done)return;done=true;clearTimeout(to);
+  states[i]=ok?'ok':'fail';
+  try{localStorage.setItem('nx140h'+i,ok?'1':'0');
+   localStorage.setItem('nx140h'+i+'At',String(Date.now()));}catch(e){}
+  setTimeout(function(){next(i+1);},600);}
+ try{fetch(HOSTS[i]+'/media-low-v2/internal-700-360.mp4',
+   {headers:{Range:'bytes=0-1023'},cache:'no-store'})
+  .then(function(r){finish(r&&(r.status===206||r.status===200));})
+  .catch(function(){finish(false);});}catch(e){finish(false);}}
+function step140(i){probeOne(i,step140);}
+function probe140(){step140(0);}
+try{if(document.readyState==='complete')setTimeout(probe140,4000);
+ else window.addEventListener('load',function(){setTimeout(probe140,4000);});}catch(e){}
+window.NX140={ver:'4.18.140',hosts:HOSTS,probe:probe140,
+ state:function(){return{ver:'4.18.140',hosts:HOSTS,probes:states.slice(),
+  cand700:window.NX75&&NX75.candidates?NX75.candidates(700):[],
+  cand500:window.NX75&&NX75.candidates?NX75.candidates(500):[],
+  nx139:window.NX139&&NX139.state?NX139.state():null,
+  badgeShown:false,privateChatTouched:false};}};
+})();
+/*NX140_END*/
