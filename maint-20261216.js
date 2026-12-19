@@ -17456,3 +17456,247 @@ window.NX159={ver:'4.18.159',scrubText:scrubText,
   diagForeground:false};}};
 })();
 /*NX159_END*/
+
+
+/* NX160 4.18.160 种子用户全恢复(用户2026-12-19 23:22
+   「你把所有的种子用户都给删了,这个应用全部都空完了」
+   +23:22口径「现在总用户数量是2500个(包含800个国际
+   用户)」)。
+   实查根因:155全量817帖入库后本地库逼近/超过
+   localStorage配额(壳注释:整库3.8MB+);155/156/157
+   各自parse localStorage快照改完直写,壳localDb的内存
+   库(__nxDbCache/NX_LOCAL)与存储快照脱节,配额写失败
+   时155兜底裁帖、156/157静默失败,下一次壳saveLocal
+   又拿旧内存库整库覆盖——种子物化(壳ensure的250活跃
+   +1810静默只在内存补齐、存不下)被整库覆盖冲掉,
+   搜索/主页/关注列表只剩官方与本人,像全删了。
+   160修法:①恢复直接写壳内存库(NX_LOCAL.db(),无则
+   parse存储),存走NX_LOCAL.save并同步__nxDbCache,
+   不再快照覆盖;②总种子2500=国际800(seed-g001..800,
+   外文名/海外IP属地/英文简介,可搜索)+其余1700
+   (seed-u001..1000分发池活跃可搜索,含原250活跃;
+   seed-s0001..700静默);活跃可搜索1800,静默700;
+   ③种子记录紧凑化(头像留空走UI生成池,不存data URI,
+   字段只留UI必需),配额不足先瘦身种子重字段与通知/
+   日志/热榜,永不裁用户/帖子;④包装RR.merge最外层,
+   每次merge后守卫种子齐全,防再被冲;⑤每种子关注
+   官方+3个种子,关注/粉丝列表有真实边;817视频/
+   精选42/公益10不动;种子demo不计真实用户/互动。
+   无interval,不清登录,不显版本号,诊断不回前台。 */
+(function(){'use strict';if(window.__NX160)return;window.__NX160=1;
+try{localStorage.setItem('nx160ver','4.18.160');}catch(e){}
+var TOTAL=2500,INTL=800,POOL=1000,SILENT=700;
+var restored=0,compacted=0,saved=0,quotaFallback=0,mergeWrapped=0,
+    guardRuns=0,bootRefreshed=0,tries=0;
+var REGIONS=['广东','江苏','浙江','四川','山东','河南','湖北',
+ '湖南','河北','福建','安徽','陕西','江西','辽宁','重庆','云南'];
+var INTL_PLACES=[['United States','US'],['United Kingdom','GB'],
+ ['Canada','CA'],['Australia','AU'],['Germany','DE'],['France','FR'],
+ ['Japan','JP'],['South Korea','KR'],['Singapore','SG'],
+ ['Malaysia','MY'],['Thailand','TH'],['Indonesia','ID'],
+ ['Philippines','PH'],['Vietnam','VN'],['India','IN'],['Brazil','BR'],
+ ['Mexico','MX'],['Spain','ES'],['Italy','IT'],['Netherlands','NL']];
+var FN=['Emma','Liam','Olivia','Noah','Ava','Lucas','Mia','Ethan',
+ 'Sophia','James','Isabella','Ben','Charlotte','Henry','Amelia',
+ 'Leo','Harper','Jack','Ella','Owen','Grace','Ryan','Chloe','Adam',
+ 'Lily','Luke','Zoe','Hugo','Nora','Felix','Ruby','Max','Ivy',
+ 'Sam','Maya','Tom','Anna','Leo','Sara','Ken','Yuki','Min','Ari'];
+var LN=['Smith','Johnson','Brown','Taylor','Miller','Davis','Garcia',
+ 'Wilson','Moore','Anderson','Thomas','Jackson','White','Harris',
+ 'Martin','Lee','Walker','Hall','Allen','Young','King','Wright',
+ 'Scott','Torres','Nguyen','Hill','Adams','Baker','Nelson','Carter'];
+function hash(n){var h=Math.imul(n^0x9e3779b9,2654435761)>>>0;
+ h^=h>>>15;h=Math.imul(h,2246822519)>>>0;h^=h>>>13;return h>>>0;}
+function pad(n,w){var t=''+n;while(t.length<w)t='0'+t;return t;}
+function lsJson(k){try{return JSON.parse(
+ localStorage.getItem(k)||'null');}catch(e){return null;}}
+function getDb(){
+ /* 内存库与存储快照谁更全用谁:155-157写存储、壳写内存,
+    拿旧的一份整库覆盖正是种子被冲的根因,绝不重演 */
+ var mem=null,sto=lsJson('nexcn.localdb');
+ try{if(window.NX_LOCAL&&NX_LOCAL.db)mem=NX_LOCAL.db();}catch(e){}
+ function score(d){return d?((d.posts||[]).length*2+
+  (d.users||[]).length):-1;}
+ if(mem&&mem.users&&mem.posts&&score(mem)>=score(sto))return mem;
+ if(sto&&sto.users&&sto.posts)return sto;
+ return mem||sto;}
+function seedProfile(kind,i){
+ /* kind: u=分发池活跃 s=静默 g=国际;紧凑记录,头像留空 */
+ var id,name,username,publicId,bio,ip,sim,silent=false;
+ if(kind==='g'){
+  id='seed-g'+pad(i+1,3);
+  name=FN[hash(i+7)%FN.length]+' '+LN[hash(i+101)%LN.length];
+  username='nxg'+(i+1);publicId='NXG'+pad(i+1,6);
+  var pl=INTL_PLACES[i%INTL_PLACES.length];
+  ip=pl[0];sim=pl[1];
+  bio='Sharing everyday moments on NEXORA.';
+ }else if(kind==='s'){
+  id='seed-s'+pad(i+1,4);silent=true;
+  name='奈索拉用户'+(2000+i+1);
+  username='nxs'+(i+1);publicId='NXS'+pad(i+1,6);
+  ip=REGIONS[i%REGIONS.length];sim='CN';bio='';
+ }else{
+  id='seed-u'+pad(i+1,3);
+  var su=null;
+  try{var S=window.NEXORA_SEED;
+   if(S&&S.seedUserAt&&i<250)su=S.seedUserAt(i);}catch(e){}
+  name=(su&&su.name)||('奈索拉用户'+(i+1));
+  username=(su&&su.username)||('nx'+(i+1));
+  publicId=(su&&su.publicId)||('NXU'+pad(i+1,6));
+  ip=(su&&su.ipRegion)||REGIONS[i%REGIONS.length];sim='CN';
+  bio=(su&&su.bio)||'记录普通日子里的小确幸。';
+ }
+ var fol=['nexora-official',
+  'seed-u'+pad((i+1)%POOL+1,3),
+  'seed-g'+pad((i+13)%INTL+1,3),
+  'seed-u'+pad((i+29)%POOL+1,3)];
+ /* 极紧凑:其余字段壳localDb自动补默认,防配额爆库 */
+ return{id:id,name:name,username:username,publicId:publicId,
+  bio:bio,avatar:'',ipRegion:ip,simCountry:sim,
+  bot:true,seed:true,silent:silent,
+  international:kind==='g',
+  account_type:'demo',accountType:'demo',
+  following:fol,
+  createdAt:Date.now()-(30+(i%90))*864e5};}
+function compactSeed(u){
+ /* 只瘦身种子重字段,不动真人/官方;头像data URI最占配额 */
+ var ch=0;
+ if(u.avatar&&u.avatar.length>120){u.avatar='';ch++;}
+ if(u.cover&&u.cover.length>120){u.cover='';ch++;}
+ ['followerBoost','profileLikeBoost','inviteCode','salt',
+  'memberUntil','agreementVersion','interest','city']
+  .forEach(function(k){if(k in u){delete u[k];ch++;}});
+ if(ch)compacted++;
+ return ch;}
+function restore(db){
+ if(!db)return 0;
+ db.users=db.users||[];db.posts=db.posts||[];
+ var byId={};
+ db.users.forEach(function(u){if(u&&u.id)byId[u.id]=u;});
+ var added=0;
+ function ensure(kind,count){
+  for(var i=0;i<count;i++){
+   var p=seedProfile(kind,i),ex=byId[p.id];
+   if(!ex){db.users.push(p);byId[p.id]=p;added++;}
+   else{
+    /* 已有种子:补齐关键字段,不覆盖已有资料/关注 */
+    ex.seed=true;ex.bot=true;
+    ex.account_type='demo';ex.accountType='demo';
+    if(kind==='g')ex.international=true;
+    if(kind==='s')ex.silent=true;
+    else if(ex.silent&&kind!=='s')ex.silent=false;
+    if(!ex.name)ex.name=p.name;
+    if(!ex.username)ex.username=p.username;
+    if(!ex.publicId)ex.publicId=p.publicId;
+    if(!ex.ipRegion)ex.ipRegion=p.ipRegion;
+    if(!ex.simCountry)ex.simCountry=p.simCountry;
+    if(!Array.isArray(ex.following)||!ex.following.length)
+     ex.following=p.following;
+    compactSeed(ex);
+   }}}
+ ensure('u',POOL);ensure('g',INTL);ensure('s',SILENT);
+ restored+=added;
+ return added;}
+function counts(db){
+ var total=0,intl=0,pool=0,silent=0,searchable=0,remote=0,
+     feat=0,authors={};
+ ((db&&db.users)||[]).forEach(function(u){
+  if(!u||!u.id)return;
+  if(/^seed-u\d+$/.test(u.id)){total++;pool++;}
+  else if(/^seed-g\d+$/.test(u.id)){total++;intl++;}
+  else if(/^seed-s\d+$/.test(u.id)){total++;silent++;}
+  else return;
+  if(!u.silent&&!u.banned&&!u.deletedAt)searchable++;});
+ ((db&&db.posts)||[]).forEach(function(p){
+  if(!p||!p.remoteVideo)return;
+  remote++;if(p.featuredBoard)feat++;
+  if(/^seed-u\d+$/.test(p.authorId||''))authors[p.authorId]=1;});
+ var psa=0;
+ try{var P=window.NX_PSA66;
+  if(P&&P.items)psa=P.items.length;
+  else if(P&&P.state)psa=P.state().items||0;}catch(e){}
+ return{total:total,intl:intl,pool:pool,silent:silent,
+  searchable:searchable,remote:remote,feat:feat,psa:psa,
+  seedAuthors:Object.keys(authors).length};}
+function save(db){
+ try{
+  if(window.NX_LOCAL&&NX_LOCAL.save){
+   if(NX_LOCAL.save(db)){saved=1;
+    try{window.__nxDbCache=
+     {raw:localStorage.getItem('nexcn.localdb'),db:db};}catch(e){}
+    return true;}
+  }else{
+   localStorage.setItem('nexcn.localdb',JSON.stringify(db));
+   saved=1;return true;}
+ }catch(e){}
+ /* 配额兜底:瘦身全部种子+通知/日志/热榜,永不裁用户/帖子 */
+ try{
+  (db.users||[]).forEach(function(u){
+   if(u&&/^seed-[ugs]\d+$/.test(u.id||''))compactSeed(u);});
+  db.notifications=(db.notifications||[]).slice(-100);
+  db.activityLog=(db.activityLog||[]).slice(-100);
+  db.rewardLog=(db.rewardLog||[]).slice(-100);
+  db.auditLog=(db.auditLog||[]).slice(-50);
+  db.hotSnapshots={};
+  var raw=JSON.stringify(db);
+  localStorage.setItem('nexcn.localdb',raw);
+  try{window.__nxDbCache={raw:raw,db:db};}catch(e){}
+  quotaFallback++;saved=1;return true;
+ }catch(e){saved=0;return false;}}
+function guard(db){
+ guardRuns++;
+ var c=counts(db);
+ if(c.total<TOTAL||c.intl<INTL){restore(db);save(db);}
+ return counts(db);}
+function wrapMerge(){
+ var RR=window.NX_REMOTE_ROTATION;
+ if(!RR||!RR.merge)return false;
+ if(RR.merge.__nx160)return true;
+ var orig=RR.merge;
+ var f=function(db,manifests,now,rng){
+  var res=orig.apply(this,arguments);
+  try{guard(db);}catch(e){}
+  return res;};
+ f.__nx160=true;
+ /* 保留内层包装标记,防155-157重复包装 */
+ ['__nx155','__nx156','__nx157'].forEach(function(k){
+  if(orig[k])f[k]=orig[k];});
+ RR.merge=f;mergeWrapped=1;return true;}
+function boot(){
+ tries++;
+ try{
+  wrapMerge();
+  var db=getDb();
+  if(!db||!db.posts){if(tries<12)setTimeout(boot,500);return;}
+  var before=counts(db);
+  restore(db);
+  var ok=save(db);
+  var after=counts(db);
+  if(after.total<TOTAL&&tries<12){setTimeout(boot,500);return;}
+  if((before.total<TOTAL||!ok)&&after.total>=TOTAL)
+   setTimeout(function(){try{
+    if(window.NX_MANUAL_REFRESH&&NX_MANUAL_REFRESH.markManual)
+     NX_MANUAL_REFRESH.markManual();
+    if(window.NEXORA_APP&&NEXORA_APP.refresh){
+     bootRefreshed++;NEXORA_APP.refresh();}
+   }catch(e){}},300);
+ }catch(e){if(tries<12)setTimeout(boot,500);}}
+if(document.readyState==='loading')
+ document.addEventListener('DOMContentLoaded',function(){
+  setTimeout(boot,1700);});
+else setTimeout(boot,1700);
+window.NX160={ver:'4.18.160',restore:restore,guard:guard,
+ counts:counts,
+ state:function(){
+  var db=getDb(),c=counts(db);
+  return{ver:'4.18.160',totalSeeds:c.total,
+   international:c.intl,domestic:c.total-c.intl,
+   pool:c.pool,silent:c.silent,searchable:c.searchable,
+   remotePosts:c.remote,featuredBoard:c.feat,psaItems:c.psa,
+   seedAuthors:c.seedAuthors,restored:restored,
+   compacted:compacted,saved:saved,
+   quotaFallback:quotaFallback,mergeWrapped:mergeWrapped,
+   guardRuns:guardRuns,bootRefreshed:bootRefreshed,
+   diagForeground:false};}};
+})();
+/*NX160_END*/
