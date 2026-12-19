@@ -16908,3 +16908,159 @@ window.NX155={ver:'4.18.155',ensureAll:ensureAll,
    poolSize:flow?flow.poolSize:0,diagForeground:false};}};
 })();
 /*NX155_END*/
+
+
+/* NX156 4.18.156 817分给随机种子用户(用户2026-12-19 22:58
+   「把那817个视频全部分给随机的种子用户,这个有三个视频」
+   截图:莉莉的山海日记作品3、奈索拉作品4)。
+   实查:主页作品数=db.posts里authorId命中的条数(lProfile);
+   壳authorFor把official类(228条+278条无标注兜底约半数)
+   集中分给nexora-official/bot-lily/bot-jingxuan三官号,
+   active类294条才分seed-u,种子主页普遍只有0-2条,
+   官号却要堆上百条,与「随机种子用户发布」口径不符。
+   156:非精选775条确定性随机均衡分给250个活跃种子
+   seed-u001..250(编号哈希洗牌后轮转,每人3条、25人4条,
+   同一视频每次重启归属不变,不漂移);精选42恒奈索拉精选
+   (155归位口径不变,含810);年龄门7也在种子名下但仍
+   只搜索不进流;作者名/认证/头像/IP从db.users种子资料
+   同步,sections补profile-works/profile-daily主页可查;
+   包装RR.merge外层,155全量入库后立即重分,后续清单
+   merge新帖也不回官号堆积;启动重分后markManual刷新一次
+   让已渲染作者名同步。官号只留其非远程作品(欢迎/更新等)。
+   种子仍为demo账号,不计真实用户/互动。无interval,
+   不清登录,不显版本号,诊断不回前台。 */
+(function(){'use strict';if(window.__NX156)return;window.__NX156=1;
+try{localStorage.setItem('nx156ver','4.18.156');}catch(e){}
+var SEED_N=250,LIB=817;
+var distributed=0,changedTotal=0,mergeWrapped=0,bootRefreshed=0,
+    quotaFallback=0,tries=0;
+function idx(){return window.__NX152_INDEX||null;}
+function lsJson(k){try{return JSON.parse(
+ localStorage.getItem(k)||'null');}catch(e){return null;}}
+function hash(n){var h=Math.imul(n^0x9e3779b9,2654435761)>>>0;
+ h^=h>>>15;h=Math.imul(h,2246822519)>>>0;h^=h>>>13;return h>>>0;}
+function seedId(i){return 'seed-u'+('00'+(i+1)).slice(-3);}
+/* 确定性随机均衡分配:非精选编号哈希洗牌,种子序哈希洗牌,
+   轮转发放 -> 775条/250人,每人3-4条,重启不漂移 */
+var ASSIGN=null;
+function assignMap(){
+ if(ASSIGN)return ASSIGN;
+ var I=idx(),fset={};
+ (I?I.feat:[]).forEach(function(n){fset[n]=1;});
+ var nums=[],i;
+ for(i=1;i<=LIB;i++)if(!fset[i])nums.push(i);
+ nums.sort(function(a,b){return hash(a)-hash(b);});
+ var seeds=[];
+ for(i=0;i<SEED_N;i++)seeds.push(i);
+ seeds.sort(function(a,b){return hash(a+100000)-hash(b+100000);});
+ ASSIGN={};
+ nums.forEach(function(n,k){ASSIGN[n]=seedId(seeds[k%SEED_N]);});
+ return ASSIGN;}
+function authorForNo(n){
+ var m=assignMap();
+ if(m[n])return m[n];
+ return seedId(hash(n)%SEED_N);}
+function distribute(db){
+ var I=idx();
+ if(!I||!db||!db.posts)return 0;
+ var fset={},gset={};
+ I.feat.forEach(function(n){fset[n]=1;});
+ I.gated.forEach(function(n){gset[n]=1;});
+ var users={};
+ (db.users||[]).forEach(function(u){if(u&&u.id)users[u.id]=u;});
+ var changed=0,count=0;
+ db.posts.forEach(function(p){
+  if(!p||!p.remoteVideo)return;
+  var n=p.internalNo||0;
+  if(!n){var mm=String(p.id||'').match(/internal-(\d+)/);
+   n=mm?+mm[1]:0;}
+  if(!n||n>LIB)return;
+  if(fset[n])return; /* 精选42恒奈索拉精选,155口径 */
+  var aid=authorForNo(n),u=users[aid];
+  count++;
+  if(p.authorId!==aid)changed++;
+  p.authorId=aid;
+  p.author=(u&&u.name)||p.author||'奈索拉用户';
+  p.authorVerify=(u&&u.verify)||null;
+  p.authorAvatar=(u&&u.avatar)||'';
+  p.authorIpRegion=(u&&u.ipRegion)||'';
+  p.authorType='active';p.authorAccountType='demo';
+  p.seedAuthor=true;
+  if(!gset[n]){
+   p.sections=p.sections||[];
+   ['recommend','profile-works','profile-daily'].forEach(
+    function(sec){
+     if(p.sections.indexOf(sec)<0)p.sections.push(sec);});}
+ });
+ distributed=count;changedTotal+=changed;
+ return changed;}
+function saveDb(db){
+ try{localStorage.setItem('nexcn.localdb',JSON.stringify(db));
+  return true;}catch(e){}
+ try{db.notifications=(db.notifications||[]).slice(-100);
+  db.activityLog=(db.activityLog||[]).slice(-100);
+  db.hotSnapshots={};
+  localStorage.setItem('nexcn.localdb',JSON.stringify(db));
+  quotaFallback++;return true;}catch(e){return false;}}
+function wrapMerge(){
+ var RR=window.NX_REMOTE_ROTATION;
+ if(!RR||!RR.merge)return false;
+ if(RR.merge.__nx156)return true;
+ var orig=RR.merge;
+ var f=function(db,manifests,now,rng){
+  var res=orig.apply(this,arguments);
+  try{distribute(db);}catch(e){}
+  return res;};
+ f.__nx156=1;RR.merge=f;mergeWrapped=1;return true;}
+function counts(db){
+ var remote=0,feat=0,seedPosts=0,officialRemote=0,perSeed={};
+ ((db&&db.posts)||[]).forEach(function(p){
+  if(!p||!p.remoteVideo)return;
+  remote++;
+  if(p.featuredBoard)feat++;
+  if(/^seed-u\d+$/.test(p.authorId||'')){
+   seedPosts++;perSeed[p.authorId]=(perSeed[p.authorId]||0)+1;}
+  if(p.authorId==='nexora-official'||p.authorId==='bot-lily')
+   officialRemote++;});
+ var vals=Object.keys(perSeed).map(function(k){return perSeed[k];});
+ return{remote:remote,feat:feat,seedPosts:seedPosts,
+  seedAuthors:vals.length,officialRemote:officialRemote,
+  perSeedMin:vals.length?Math.min.apply(null,vals):0,
+  perSeedMax:vals.length?Math.max.apply(null,vals):0};}
+function boot(){
+ tries++;
+ if(!wrapMerge()||!idx()){
+  if(tries<12)setTimeout(boot,500);return;}
+ try{
+  var db=lsJson('nexcn.localdb');
+  if(!db||!db.posts){if(tries<12)setTimeout(boot,500);return;}
+  var c=counts(db);
+  if(c.remote<LIB){ /* 等155全量入库后再分,merge外层也会兜底 */
+   if(tries<12)setTimeout(boot,500);return;}
+  var changed=distribute(db);
+  saveDb(db);
+  if(changed>0)setTimeout(function(){try{
+   if(window.NX_MANUAL_REFRESH&&NX_MANUAL_REFRESH.markManual)
+    NX_MANUAL_REFRESH.markManual();
+   if(window.NEXORA_APP&&NEXORA_APP.refresh){
+    bootRefreshed++;NEXORA_APP.refresh();}
+  }catch(e){}},300);
+ }catch(e){if(tries<12)setTimeout(boot,500);}}
+wrapMerge();
+if(document.readyState==='loading')
+ document.addEventListener('DOMContentLoaded',function(){
+  setTimeout(boot,900);});
+else setTimeout(boot,900);
+window.NX156={ver:'4.18.156',distribute:distribute,
+ authorForNo:authorForNo,
+ state:function(){
+  var db=lsJson('nexcn.localdb'),c=counts(db);
+  return{ver:'4.18.156',library:LIB,remotePosts:c.remote,
+   featuredBoard:c.feat,seedPosts:c.seedPosts,
+   seedAuthors:c.seedAuthors,perSeedMin:c.perSeedMin,
+   perSeedMax:c.perSeedMax,officialRemote:c.officialRemote,
+   distributed:distributed,changedTotal:changedTotal,
+   mergeWrapped:mergeWrapped,bootRefreshed:bootRefreshed,
+   quotaFallback:quotaFallback,diagForeground:false};}};
+})();
+/*NX156_END*/

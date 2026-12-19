@@ -3,7 +3,7 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "08abbf0b5d33d2d325470503cc17f491cc8381c38b3eea08370723b335b95ea6",
+      "hash": "e501f2e6fb9e043b743d7b783c4b65c59e5a487c89d0fd1a717104360d3d7193",
       "mirrors": [
         "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
@@ -11,14 +11,14 @@
         "https://fastly.jsdelivr.net/gh/panpan88565-crypto/nexora-china-app@main/maint-20261216.js"
       ],
       "path": "maint-20261216.js",
-      "size": 957394,
+      "size": 963904,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     }
   ],
-  "generatedAt": "2026-12-19T23:05:00+08:00",
+  "generatedAt": "2026-12-19T23:10:00+08:00",
   "minShellVersion": 36,
-  "notes": "155:817全入APP+精选42归位:失败清单starter6条再也冲不掉810池/100批,817帖全量入db(年龄门7只搜索),精选42恒在精选区离线补卡含810;清单保持单文件;含113-154全部",
-  "resourceVersion": "4.18.155",
+  "notes": "156:817分给随机种子用户:非精选775条确定性随机均衡分给250个活跃种子(每人3-4条,重启不漂移),精选42恒奈索拉精选,年龄门7种子名下只搜索,官号只留非远程作品;清单保持单文件;含113-155全部",
+  "resourceVersion": "4.18.156",
   "shellVersion": 72,
   "targetVersion": "4.18.6",
   "updatePolicy": {
