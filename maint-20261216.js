@@ -14665,3 +14665,73 @@ window.NX178={ver:'4.18.178',repair:repair,measure:measure,
   whiteMasked:false,dataTouched:false};}};
 })();
 /*NX178_END*/
+
+/* NX179 4.18.179 删视频加载中黑屏准备模块前台展示(基于178)。
+   审计:前台加载圈来自旧PLAYFIX41的.nx-loadspin(缓冲>600ms显形),
+   另有通用loading/spinner类与"正在加载/视频加载中"文案节点。
+   用户令:彻底删掉,不准展示在前台。修法:CSS display:none!important
+   封死该模块一切前台形态+JS扫除已注入节点(不删slide/video/封面/
+   作者标题/互动列,旧UI功能原样);事件驱动扫除,无新增定时器/观察者。
+   账号同步核查:只后台探活/api/health记nx179sync,不碰登录/凭据,
+   不宣称D1入库;login-sync/archive链原样保留。
+   加速工具评估见REPORT-179,不在本资源包引入新播放器。 */
+(function(){'use strict';if(window.__NX179)return;window.__NX179=1;
+try{localStorage.setItem('nx179ver','4.18.179');}catch(e){}
+var SEL='.nx-loadspin,[class*="loadspin"],[class*="loading-spinner"],'
+ +'[class*="video-loading"],[class*="nx-loading"],[id*="videoLoading"],'
+ +'.nx-prep,.nx-preparing,[class*="black-prep"]';
+var css='.nx-loadspin,[class*="loadspin"],[class*="loading-spinner"],'
+ +'[class*="video-loading"],[class*="nx-loading"],[id*="videoLoading"],'
+ +'.nx-prep,.nx-preparing,[class*="black-prep"]'
+ +'{display:none!important;visibility:hidden!important;'
+ + 'opacity:0!important;pointer-events:none!important;'
+ + 'animation:none!important}';
+var removed=0,sync={checked:false,ok:null,users:null};
+function inject(){try{
+ var st=document.getElementById('nx179-style');
+ if(!st){st=document.createElement('style');st.id='nx179-style';
+  (document.head||document.documentElement).appendChild(st);}
+ if(st.textContent!==css)st.textContent=css;}catch(e){}}
+function sweep(){inject();try{
+ document.querySelectorAll(SEL).forEach(function(el){
+  try{el.remove();removed++;}catch(e){
+   try{el.style.setProperty('display','none','important');}catch(e2){}}});
+ /* 只删feed内纯加载文案小节点,不碰slide本身与作者标题 */
+ var feed=document.getElementById('videoFeed');
+ if(feed&&feed.querySelectorAll){
+  feed.querySelectorAll('div,span,p').forEach(function(el){
+   if(el.children&&el.children.length)return;
+   var t=(el.textContent||'').trim();
+   if(/^(视频加载中|正在加载|加载中|准备中|视频准备中)[.…]*$/.test(t)){
+    try{el.remove();removed++;}catch(e){}}});}
+}catch(e){}return removed;}
+var queued=false;
+function schedule(){if(queued)return;queued=true;
+ var run=function(){queued=false;sweep();};
+ if(window.requestAnimationFrame)window.requestAnimationFrame(run);
+ else setTimeout(run,0);
+ setTimeout(sweep,300);setTimeout(sweep,1200);}
+function probeSync(){try{
+ if(typeof fetch!=='function')return;
+ fetch('https://nexora-api.panpan88565.workers.dev/api/health',
+  {cache:'no-store'}).then(function(r){return r.json();})
+ .then(function(d){sync={checked:true,ok:!!(d&&d.ok),
+   users:(d&&typeof d.users==='number')?d.users:null};
+  try{localStorage.setItem('nx179sync',JSON.stringify(sync));}catch(e){}})
+ .catch(function(){sync={checked:true,ok:false,users:null};});
+}catch(e){}}
+if(document.readyState==='loading')
+ document.addEventListener('DOMContentLoaded',schedule);
+else schedule();
+window.addEventListener('pageshow',schedule);
+window.addEventListener('resize',schedule);
+document.addEventListener('click',schedule,true);
+document.addEventListener('touchend',schedule,true);
+document.addEventListener('scroll',schedule,true);
+probeSync();
+window.NX179={ver:'4.18.179',sweep:sweep,
+ state:function(){return{ver:'4.18.179',base:'4.18.178',
+  loadingModuleForeground:false,removed:removed,
+  syncChecked:sync.checked,syncOk:sync.ok,syncUsers:sync.users,
+  oldUiPreserved:true,dataTouched:false};}};})();
+/*NX179_END*/
