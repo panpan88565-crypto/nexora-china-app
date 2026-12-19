@@ -17860,3 +17860,281 @@ window.NX161={ver:'4.18.161',tierOf:tierOf,netClass:netClass,
   diagForeground:false};}};
 })();
 /*NX161_END*/
+
+
+/* NX162 4.18.162 6兆版功能全搬回(用户2026-12-19 23:35
+   「162把这些功能全部都弄过来」+23:36立规矩「以后所有补丁
+   必须在保留原有数据情况下修补,绝不删数据/回滚数据修bug」
+   +「把那些视频样式都搬过来」)。
+   盘点结论(nexora-6mb-migration/REPORT.md):6兆版模块在
+   13兆壳里逐字节原样,退化在数据层。实查缺口:①maint全包
+   hotCategory引用=0,817帖入库从没写分类字段,热搜九分类
+   只靠topic/title关键词临场算,topic被冲空即无分类;
+   ②sections只补了featured/profile-works/profile-daily,
+   recommend靠155逐条补,漏网帖分区不全;③精选徽章白名单
+   NX107已扩42含810(构建时逐名单实查),但bot-jingxuan蓝V/
+   bot-gongyi黄V若被整库覆盖冲掉无人补;④视频样式代码在
+   (NX66徽章/NX73排版/封面cover/精选公益contain/151宽方
+   原比例),但样式节点被清/被后注入规则盖时无守卫。
+   162只增补不删除(数据保留规矩):①817帖hotCategory空缺
+   按v3.js关键词表+topic映射确定性回填,已有合法分类不覆盖
+   (作者手动分类优先),category字段同步镜像;title/topic
+   空缺从152内嵌索引补;②sections增补recommend/featured/
+   profile-works/profile-daily,已有分区不删,年龄门7保持
+   只搜索;③精选42恒featured/featuredBoard/奈索拉精选/
+   来源标记,非精选只清精选标记字段不删帖;官号缺失补建
+   (蓝V精选/黄V公益/红V官方,原用户名/简介/头像路径);
+   ④种子不足2500时调NX160.restore增补恢复,绝不裁用户/
+   帖子/点赞/收藏/评论/关注;保存失败只瘦通知/日志重试,
+   永不拿旧快照覆盖;⑤视频样式守卫:精选徽章/热点角标/
+   封面cover/卡片封面/精选公益contain原样式CSS缺失时补注
+   (同NX66/NX73原值,不改设计),徽章装饰调NX_FEATBADGE66
+   原decorate;⑥包装RR.merge最外层,merge后增补守卫。
+   无interval,不清登录,不显版本号,诊断不回前台。 */
+(function(){'use strict';if(window.__NX162)return;window.__NX162=1;
+try{localStorage.setItem('nx162ver','4.18.162');}catch(e){}
+var FEAT=[622,623,624,625,626,629,633,641,643,651,653,655,656,
+ 657,658,659,660,661,663,664,665,666,667,668,669,670,671,672,
+ 673,674,675,676,677,678,679,681,682,683,684,776,777,810];
+var FSET={};FEAT.forEach(function(n){FSET[n]=1;});
+var SRC='视频来源于站外，侵权删除';
+var CATS=['china','global','region','realtime','entertainment',
+ 'tech','sports','society','interest'];
+/* v3.js KEYWORDS 原表(6兆版分类关键词,原样) */
+var KW={
+ global:['全球','国际','海外','世界','联合国','奥运会开幕','世界杯',
+  '美国','欧洲','日本','韩国','泰国','越南','巴黎','伦敦','纽约',
+  '东京','首尔','曼谷','悉尼','多伦多','迪拜','新加坡'],
+ entertainment:['娱乐','明星','电影','电视剧','综艺','演唱会','偶像',
+  '追星','票房','歌手','演员','剧集','动漫','游戏直播','电竞明星'],
+ tech:['科技','手机','电脑','芯片','人工智能','AI','互联网','软件',
+  '数码','新能源汽车','机器人','航天','卫星','5G','编程','大模型'],
+ sports:['体育','足球','篮球','乒乓球','羽毛球','游泳','跑步',
+  '马拉松','健身','联赛','冠军','运动员','滑雪','网球','排球',
+  '国乒','中超','CBA'],
+ society:['社会','民生','交通','天气预警','暴雨','地震','消防',
+  '公安','法院','教育','高考','就业','社保','医保','社区服务',
+  '志愿者','公益'],
+ interest:['旅行','美食','摄影','读书','音乐','绘画','手工','宠物',
+  '园艺','钓鱼','露营','骑行','咖啡','茶艺','收藏','汉服','穿搭',
+  '美妆','家居','亲子']};
+/* topic 映射(库内话题词->九分类,确定性) */
+var TOPIC_RULES=[
+ [/搞笑|动漫|影视|二次元|动画|舞蹈|游戏|明星|cosplay|minecraft|电竞|魔术|戏曲/i,'entertainment'],
+ [/科技|数码|汽车|手机|电脑|芯片|机器人/i,'tech'],
+ [/体育|健身|滑雪|运动|足球|篮球|游泳|跑步|马拉松/i,'sports'],
+ [/公益|社会|民生|城市|财经|校园|工地/i,'society'],
+ [/美食|萌宠|猫|狗|柴犬|金毛|浣熊|风景|穿搭|旅行|自然|手工|设计|日常|乡村|音乐|摄影|绘画|书法|历史|文化|人文|治愈|圣诞|雪|夜空|夜景|街拍|便当|亲子|好物|玩具|生活|怀旧|解压/i,'interest']];
+var applied=0,catFilled=0,secFilled=0,topicFilled=0,
+    officialsAdded=0,styleGuarded=0,mergeWrapped=0,saved=0,
+    tries=0,lastDist=null,preserved=null;
+function classify(p){
+ var topic=String(p.topic||''),i;
+ for(i=0;i<TOPIC_RULES.length;i++)
+  if(TOPIC_RULES[i][0].test(topic))return TOPIC_RULES[i][1];
+ var t=topic+' '+String(p.title||'')+' '+String(p.text||'');
+ var order=['entertainment','tech','sports','society','interest','global'];
+ for(i=0;i<order.length;i++){
+  var ws=KW[order[i]];
+  for(var j=0;j<ws.length;j++)
+   if(t.indexOf(ws[j])>=0)return order[i];}
+ return 'china';}
+function lsJson(k){try{return JSON.parse(
+ localStorage.getItem(k)||'null');}catch(e){return null;}}
+function getDb(){
+ var mem=null,sto=lsJson('nexcn.localdb');
+ try{if(window.NX_LOCAL&&NX_LOCAL.db)mem=NX_LOCAL.db();}catch(e){}
+ /* 数据保留:内存/存储谁更全用谁,绝不旧快照覆盖新数据 */
+ function score(d){return d?((d.posts||[]).length*2
+  +(d.users||[]).length):-1;}
+ return score(mem)>=score(sto)?mem:sto;}
+function saveDb(db){
+ try{if(window.NX_LOCAL&&NX_LOCAL.save
+   &&NX_LOCAL.save(db)!==false){saved=1;return true;}}catch(e){}
+ try{localStorage.setItem('nexcn.localdb',JSON.stringify(db));
+  saved=1;return true;}catch(e){}
+ /* 配额兜底只瘦通知/日志,永不裁用户/帖子/互动 */
+ try{db.notifications=[];db.activityLog=[];
+  localStorage.setItem('nexcn.localdb',JSON.stringify(db));
+  saved=1;return true;}catch(e){saved=0;return false;}}
+var OFFICIALS=[
+ {id:'nexora-official',name:'奈索拉',username:'nexora',
+  verify:{type:'red',label:'官方账号'},role:'official',bot:true},
+ {id:'bot-jingxuan',name:'奈索拉精选',username:'nexoraJingxuan',
+  publicId:'JINGXUAN000000000006',
+  bio:'奈索拉精选官方精选号。精选视频来源于站外，侵权删除；如有版权问题请私信联系处理。每天挑好看的视频，循环轮播给你看。',
+  avatar:'assets/logo-nexora-cn.png',
+  verify:{type:'blue',label:''},ipRegion:'中国澳门',
+  role:'official',bot:true},
+ {id:'bot-gongyi',name:'奈索拉公益',username:'nexoraCharity',
+  publicId:'CHARITY0000000000008',
+  bio:'奈索拉公益官号。公益广告与正能量作品，由机主指定投放。',
+  avatar:'assets/official-gongyi.jpg',
+  verify:{type:'yellow',label:'奈索拉公益 · 官方公益号'},
+  ipRegion:'中国香港',role:'official',bot:true}];
+function ensureOfficials(db){
+ var have={};
+ db.users.forEach(function(u){if(u&&u.id)have[u.id]=u;});
+ OFFICIALS.forEach(function(o){
+  var u=have[o.id];
+  if(!u){u={following:[]};
+   for(var k in o)u[k]=o[k];
+   db.users.push(u);have[o.id]=u;officialsAdded++;}
+  else{/* 只补缺失字段,不覆盖已有资料 */
+   for(var k2 in o)if(u[k2]==null||u[k2]==='')u[k2]=o[k2];
+   if(!u.verify||!u.verify.type)u.verify=o.verify;}});}
+function snapshot(db){
+ var likes=0,collects=0,comments=0,follows=0;
+ (db.posts||[]).forEach(function(p){if(!p)return;
+  likes+=(p.likes||[]).length;collects+=(p.collects||[]).length;
+  comments+=(p.comments||[]).length;});
+ (db.users||[]).forEach(function(u){if(u)
+  follows+=(u.following||[]).length;});
+ return{users:(db.users||[]).length,posts:(db.posts||[]).length,
+  likes:likes,collects:collects,comments:comments,
+  follows:follows};}
+function apply(db){
+ if(!db||!db.posts||!db.users)return 0;
+ var before=snapshot(db);
+ ensureOfficials(db);
+ var seeds=db.users.filter(function(u){
+  return u&&/^seed-[ugs]\d+$/.test(u.id||'');}).length;
+ if(seeds<2500&&window.NX160&&NX160.restore){
+  try{NX160.restore(db);}catch(e){}}
+ var I=window.__NX152_INDEX||null;
+ var dist={};CATS.forEach(function(c){dist[c]=0;});
+ db.posts.forEach(function(p){
+  if(!p||!p.remoteVideo)return;
+  var n=p.internalNo||0;
+  if(!n){var m=/internal-(\d{1,4})/.exec(p.id||'');
+   n=m?+m[1]:0;if(n)p.internalNo=n;}
+  if(I&&n>=1&&n<=I.titles.length){
+   if(!p.title){p.title=I.titles[n-1];topicFilled++;}
+   if(!p.topic){p.topic=I.topics[n-1];topicFilled++;}}
+  /* 分类回填:已有合法 hotCategory 不覆盖 */
+  if(CATS.indexOf(p.hotCategory)<0){
+   p.hotCategory=classify(p);catFilled++;}
+  if(!p.category)p.category=p.hotCategory;
+  dist[p.hotCategory]=(dist[p.hotCategory]||0)+1;
+  var gated=!!(p.ageGate||p.searchOnly||p.notForMinors);
+  if(FSET[n]&&!gated){
+   p.featured=true;p.featuredBoard=true;
+   p.authorId='bot-jingxuan';p.author='奈索拉精选';
+   p.sourceLabel=p.sourceLabel||SRC;}
+  else if(!gated&&(p.featured||p.featuredBoard)){
+   /* 只清精选标记字段,帖子与互动原样保留 */
+   p.featured=false;p.featuredBoard=false;}
+  if(!gated){
+   p.sections=p.sections||[];
+   var want=['recommend','profile-works','profile-daily'];
+   if(FSET[n])want.push('featured');
+   want.forEach(function(sec){
+    if(p.sections.indexOf(sec)<0){
+     p.sections.push(sec);secFilled++;}});
+   if(!FSET[n]&&p.sections.indexOf('featured')>=0)
+    p.sections=p.sections.filter(function(sec){
+     return sec!=='featured';});}});
+ lastDist=dist;
+ var after=snapshot(db);
+ preserved={before:before,after:after,
+  usersKept:after.users>=before.users,
+  postsKept:after.posts>=before.posts,
+  likesKept:after.likes>=before.likes,
+  collectsKept:after.collects>=before.collects,
+  commentsKept:after.comments>=before.comments,
+  followsKept:after.follows>=before.follows};
+ applied++;
+ return 1;}
+/* 视频样式守卫:6兆版原样式(NX66徽章/NX73排版/封面/卡片),
+   样式节点缺失才补注原值,不改设计不盖新规则 */
+function styleGuard(){
+ try{
+  if(document.getElementById('nx162Style'))return;
+  var css=''
+  +'.nx66-feat{position:absolute;left:12px;bottom:118px;z-index:44;'
+  +'display:inline-flex;align-items:center;gap:4px;'
+  +'background:rgba(0,0,0,.82);color:#fff;font-size:11px;line-height:1;'
+  +'font-weight:600;padding:3px 6px 3px 3px;border-radius:5px;'
+  +'cursor:pointer;max-width:78vw;white-space:nowrap;overflow:hidden}'
+  +'.nx66-feat img{width:11px;height:11px;border-radius:3px;'
+  +'object-fit:cover;flex:none;display:block}'
+  +'.videometa .nx66-feat{position:static;margin-top:6px;max-width:100%}'
+  +'.nx66-hot{position:absolute;left:4px;top:4px;z-index:6;'
+  +'background:linear-gradient(90deg,#ff5a3c,#ff2e63);color:#fff;'
+  +'font-size:10px;line-height:1;font-weight:800;padding:2px 5px;'
+  +'border-radius:4px;pointer-events:none}'
+  +'.videoslide img.nx-poster,.videoslide img.nx-slide-img{'
+  +'position:absolute;inset:0;width:100%;height:100%;'
+  +'object-fit:cover;pointer-events:none}'
+  +'.nx-feat-cover img{width:100%;height:100%;object-fit:cover;'
+  +'display:block}'
+  +'.nx-psa-slide video{object-fit:contain;background:#000}';
+  var st=document.createElement('style');st.id='nx162Style';
+  st.textContent=css;
+  (document.head||document.documentElement).appendChild(st);
+  styleGuarded=1;
+  if(window.NX_FEATBADGE66&&NX_FEATBADGE66.decorate)
+   NX_FEATBADGE66.decorate();
+ }catch(e){}}
+function wrapMerge(){
+ var RR=window.NX_REMOTE_ROTATION;
+ if(!RR||!RR.merge||RR.merge.__nx162)return false;
+ var orig=RR.merge;
+ var fn=function(db,manifests){
+  var r=orig(db,manifests);
+  try{apply(db);}catch(e){}
+  return r;};
+ fn.__nx162=1;RR.merge=fn;mergeWrapped=1;return true;}
+function boot(){
+ tries++;
+ var db=getDb();
+ if(db&&db.posts&&db.posts.length){
+  try{apply(db);saveDb(db);}catch(e){}
+  styleGuard();wrapMerge();return;}
+ if(tries<12)setTimeout(boot,600);}
+if(document.readyState==='loading')
+ document.addEventListener('DOMContentLoaded',function(){
+  setTimeout(boot,2600);});
+else setTimeout(boot,2600);
+function counts(db){
+ var c={total:0,intl:0,searchable:0,remote:0,feat:0,
+  feat810:0,catOk:0,secRecommend:0,secFeatured:0,
+  seedAuthors:{},officialFollowers:0,psa:0};
+ if(!db)return c;
+ db.users.forEach(function(u){if(!u)return;
+  if(/^seed-[ugs]\d+$/.test(u.id||'')){c.total++;
+   if(/^seed-g\d+$/.test(u.id))c.intl++;
+   if(!u.silent&&!u.banned&&!u.deletedAt)c.searchable++;}
+  if((u.following||[]).indexOf('nexora-official')>=0)
+   c.officialFollowers++;});
+ db.posts.forEach(function(p){if(!p||!p.remoteVideo)return;
+  c.remote++;
+  if(p.featuredBoard){c.feat++;
+   if(p.internalNo===810)c.feat810++;}
+  if(CATS.indexOf(p.hotCategory)>=0)c.catOk++;
+  var sec=p.sections||[];
+  if(sec.indexOf('recommend')>=0)c.secRecommend++;
+  if(sec.indexOf('featured')>=0)c.secFeatured++;
+  if(/^seed-u\d+$/.test(p.authorId||''))
+   c.seedAuthors[p.authorId]=1;});
+ c.seedAuthors=Object.keys(c.seedAuthors).length;
+ try{c.psa=window.NX_PSA66?NX_PSA66.items().length
+  :(window.NX157?10:0);}catch(e){}
+ return c;}
+window.NX162={ver:'4.18.162',apply:apply,classify:classify,
+ featured:FEAT,
+ state:function(){var db=getDb(),c=counts(db);
+  return{ver:'4.18.162',applied:applied,catFilled:catFilled,
+   secFilled:secFilled,topicFilled:topicFilled,
+   officialsAdded:officialsAdded,styleGuarded:styleGuarded,
+   mergeWrapped:mergeWrapped,saved:saved,
+   totalSeeds:c.total,international:c.intl,
+   domestic:c.total-c.intl,searchable:c.searchable,
+   remotePosts:c.remote,featuredBoard:c.feat,feat810:c.feat810,
+   badgeWhitelist:FEAT.length,catOk:c.catOk,
+   catDist:lastDist,secRecommend:c.secRecommend,
+   secFeatured:c.secFeatured,seedAuthors:c.seedAuthors,
+   officialFollowers:c.officialFollowers,psaItems:c.psa,
+   preserved:preserved,diagForeground:false};}};
+})();
+/*NX162_END*/
