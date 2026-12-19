@@ -3,18 +3,18 @@
  "app": "nexora-china",
  "files": [
   {
-   "hash": "1ccfbae59a839d9d6aad9ffa577a604734686d292ed67868f6b407c3fb525df3",
+   "hash": "d86b0099109e292b4a5dc803bd788208d93e6350fb3cbf2c6af032121785df7c",
    "mirrors": [
     "https://gh-proxy.org/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
     "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
     "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
    ],
    "path": "maint-20261216.js",
-   "size": 818936,
+   "size": 822050,
    "url": "https://gh-proxy.org/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
   },
   {
-   "hash": "868d213a2bf856ef8d165e31b0ebdfcfbfa8754f2001f005faebd9b659c41d3a",
+   "hash": "e7ffcd62ea6857787ac71d938eae7ff9d58db9ee41836d61b4c0152712c8db66",
    "mirrors": [
     "https://gh-proxy.org/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maintenance.json",
     "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maintenance.json",
@@ -25,10 +25,10 @@
    "url": "https://gh-proxy.org/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maintenance.json"
   }
  ],
- "generatedAt": "2026-12-19T15:42:00+08:00",
+ "generatedAt": "2026-12-19T16:50:00+08:00",
  "minShellVersion": 36,
- "notes": "132清internal-632雪山湖泊评论区(种子评论清零+不再补齐+评论数归零,真人新评论保留),131切线全部保留,版本号不显示",
- "resourceVersion": "4.18.132",
+ "notes": "133播放单线不重置:首帧20s不切线/链删同档重置与大原画/停后台fetch抢首播/卡顿诊断条,132清评论保留,版本号不显示",
+ "resourceVersion": "4.18.133",
  "shellVersion": 72,
  "targetVersion": "4.18.6",
  "updatePolicy": {

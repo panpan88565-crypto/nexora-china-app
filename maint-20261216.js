@@ -2742,7 +2742,7 @@ window.NX_WALL63={endsAt:END,blocked:alive,exitApp:exitApp};
    if(nu&&/^https?:/.test(nu)&&!prefetched[nu]){
     prefetched[nu]=1;
     var target=mirrors(nu)[0];
-    fetch(target,{headers:{Range:"bytes=0-262143"}})
+    void target;/*NX133停topload预取fetch抢首播*/Promise.resolve()
      .then(function(r){return r.arrayBuffer();}).catch(function(){});}}
   /* 隐藏板块的video不许偷偷拉流 */
   document.querySelectorAll("video").forEach(function(v){
@@ -3085,7 +3085,7 @@ window.NX_WALL63={endsAt:END,blocked:alive,exitApp:exitApp};
    var nu=nv&&(nv.dataset.nxSrc||nv.getAttribute("src"));
    if(nu&&tail(nu)){var ls=lines(nu);
     var pick=ls.filter(function(x){return fastest&&x.indexOf(fastest)===0;})[0]||ls[0];
-    try{fetch(pick,{headers:{Range:"bytes=0-524287"}}).catch(function(){});}catch(e){}}}}
+    /*NX133停playfix41预热fetch*/}}}
  tick();
  window.NX_PLAYFIX41={forcePlay:forcePlay,race:race,lines:lines,tick:tick};
 })();
@@ -4782,7 +4782,7 @@ function nextLine(v,why){
  return true;}
 /* 6) 只预取下一条封面+首分片,不整文件/不落盘 */
 var prefetched={};
-function prefetchNext(videos,act){
+function prefetchNext(videos,act){return;/*NX133停stream55预取*/
  var idx=videos.indexOf(act);if(idx<0||idx+1>=videos.length)return;
  var nxt=videos[idx+1];
  var orig=nxt.dataset.nx53orig||nxt.getAttribute('src')||'';
@@ -7331,8 +7331,8 @@ function candidates(id){if(!id)return[];var p=pad81(id);
  var cn102=(+id>=1&&+id<=586)?CN+'/media/media-v1/internal-'+p+'.mp4':null;
  var s360=null;try{if(+id>=1&&+id<=827)s360=R2+'/media-low-v2/internal-'+p+'-360.mp4';}catch(e){}
  var weak117=false;try{var c117=navigator.connection||{};var et117=String(c117.effectiveType||'');var t117=+localStorage.getItem('nx117weak')||0;weak117=et117==='slow-2g'||et117==='2g'||et117==='3g'||(c117.downlink>0&&c117.downlink<1.2)||(t117>0&&(Date.now()-t117)<600000);}catch(e){}
- var head117=s360?[s360,s360+'?r=131',low102,low102+'?r=131']:[low102,low102+'?r=131']; /* NX131:切线永不先往大文件切,同档重试换连接在原画前 */
- var all=head117.concat(cn102?[cn102]:[],hls92?[hls92]:[],net); /* NX102:R2低码率优先,<=586杭州原画后备,其后HLS样本/gh-proxy原画镜像/低重试/github原画 */
+ var head117=s360?[s360,low102]:[low102]; /* NX133:单线优先,不做同档重置(重置=丢连接重等TTFB) */
+ var all=head117.concat(cn102?[cn102]:[],hls92?[hls92]:[]); /* NX133:信息流链剔除gh-proxy/github大原画 */ /* NX102:R2低码率优先,<=586杭州原画后备,其后HLS样本/gh-proxy原画镜像/低重试/github原画 */
  return bl?[bl].concat(all):all;} /* NX102:本地仓blob(低码率)首位秒开,R2低码率次之,杭州后备,失败有限切线 */
 /* 纯决策函数(可单测):输入当前条状态,输出唯一动作 */
 function decide(s){
@@ -7389,8 +7389,9 @@ function applyLine(v,s,idx,why){
  try{var dur110=v.duration;
   if(isFinite(dur110)&&dur110>0&&pos>dur110-1)pos=0;}catch(e){}
  s.idx=idx;s.stallSince=0;s.lastTime=-1;s.lineAt123=Date.now(); /* NX123硬截止基准 */
+ try{v.preload='auto';}catch(e){} /* NX133:先auto后src,防preload=none时不取流 */
  setSrcRaw(v,list[idx]);
- try{v.preload='auto';}catch(e){}
+ try{if(rawLoad)rawLoad.call(v);}catch(e){} /* NX133:原生load确保取流启动 */
  if(pos>0.05){var seekTries=0,seek=function(){try{
    if((v.currentTime||0)<pos-0.05)v.currentTime=pos;}catch(e){}
    if(++seekTries>=6||(v.currentTime||0)>=pos-0.05){
@@ -7578,7 +7579,7 @@ function tick(){
        出帧前就被切到更大的low/原画,每切丢缓冲重等TTFB,冷条永不出帧。
        有字节流动(缓冲增长/readyState>=1)给满12s出帧窗;零字节5s切。 */
     var flowing126=(growth101>0.05)||ahead>0; /* NX131:readyState>=1只是元数据到,不算字节流动 */
-    if(now-s.lineAt123>(flowing126?12000:5000)){
+    if(now-s.lineAt123>20000){ /* NX133:首帧20s不切线,error/noSource仍立即切 */
      if(s.switches<MAX_SWITCH){if(applyLine(v,s,s.idx+1,'hard126'))s.switches++;}
      else autoRetry103(slide,v,s);
      return;}}
@@ -7586,7 +7587,7 @@ function tick(){
    var act=decide({userPaused:false,ended:v.ended,hidden:false,
     detailPlaying:false,error:!!v.error,noSource:v.networkState===3,
     playing:false,bufferedAhead:ahead,paused:v.paused,
-    readyState:v.readyState,switchMs:v.readyState<2?12000:SWITCH_MS/*NX131首帧耐心与hard126统一12s,不再8s双刀*/, /* NX105首帧7s */
+    readyState:v.readyState,switchMs:v.readyState<2?20000:SWITCH_MS/*NX133首帧20s单刀*/, /* NX105首帧7s */
     bufferedGrowth:growth101,framed:s.framed, /* NX110 */
     stallMs:now-s.stallSince,switches:s.switches}); /* NX101:首帧12s耐心,缓冲涨不切,NO_SOURCE/error立即切 */
    if(act==='play'){/*NX119 play归119*/}
@@ -9194,7 +9195,7 @@ function runTask(t){
   setTimeout(function(){if(inflight[key])done();},8000);
   return;}
  if(t.kind==='head'){
-  rawFetch(lowUrl(t.id),{headers:{Range:'bytes=0-'+headBytes},
+  rawFetch(R2+'/media-low-v2/internal-'+pad(t.id)+'-360.mp4',{headers:{Range:'bytes=0-'+headBytes}, /*NX133预取360首线*/
    credentials:'omit',signal:ctl?ctl.signal:undefined})
   .then(function(r){return r.blob();})
   .then(function(){doneHead[t.id]=1;log('head',t.id);})
@@ -14719,3 +14720,52 @@ window.NX132={ver:'4.18.132',postId:POST_ID,isTarget:isTarget,
    badgeShown:false,privateChatTouched:false};}};
 })();
 /*NX132_END*/
+
+/* NX133 4.18.133 还是老样子深查:131后仍只完整约1条。
+   深查:360源VM实测8条206 TTFB0.97-1.86s、编码Main/yuv420p/30fps统一,
+   源/编码不坏;131仍留5s零字节切线+同档?r=131重置+链尾大原画,
+   真机大陆/VPN冷条TTFB>5s时每5s重置连接永不出帧,暖条(首条/blob/
+   预载)才完整,与症状吻合。另topload/playfix41/stream55三处后台
+   fetch仍抢首播,NX84预取的是low而非首线360。
+   133:首帧20s单刀不切(error立即切不变);链=blob->360->low->杭州
+   (<=586)->HLS样本,删同档重置与大原画;applyLine先preload=auto
+   后src+原生load;停三处后台fetch;NX84 head改预取360。
+   卡>6s显小诊断条(id/rs/ns/buf/切线数/档位)供截图取证,不显版本号。 */
+(function(){'use strict';if(window.__NX418133)return;window.__NX418133=1;
+var since=0,lastId=0;
+function tier(u){u=String(u||'');if(u.indexOf('blob:')===0)return'blob';
+ if(u.indexOf('-360')>=0)return'360';if(u.indexOf('-low')>=0)return'low';
+ if(u.indexOf('118.178')>=0)return'杭州';if(u.indexOf('.m3u8')>=0)return'hls';
+ return u?'原画':'无源';}
+function tick(){try{
+ var ss=document.querySelectorAll('#videoFeed .videoslide'),best=null,bd=1e9;
+ ss.forEach(function(sl){var r=sl.getBoundingClientRect();
+  var d=Math.abs(r.top+r.height/2-innerHeight/2);
+  if(d<bd){bd=d;best=sl;}});
+ var v=best&&best.querySelector('video');
+ var bar=document.getElementById('nx133diag');
+ if(!v){if(bar)bar.remove();return;}
+ var id=(String(v.currentSrc||v.src||'').match(/internal-(\d+)/)||[])[1]||'';
+ if(id!==lastId){lastId=id;since=Date.now();}
+ var framed=v.readyState>=2&&(v.currentTime||0)>0.1;
+ if(framed&&!v.paused){since=Date.now();if(bar)bar.remove();return;}
+ if(Date.now()-since<6000){if(bar)bar.remove();return;}
+ if(!bar){bar=document.createElement('div');bar.id='nx133diag';
+  bar.style.cssText='position:fixed;left:8px;bottom:calc(env(safe-area-inset-bottom,0px) + 120px);z-index:2147483646;color:#fff;background:rgba(0,0,0,.72);padding:4px 8px;border-radius:8px;font-size:12px;pointer-events:none';
+  document.body.appendChild(bar);}
+ var buf=0;try{if(v.buffered.length)buf=v.buffered.end(v.buffered.length-1);}catch(e){}
+ var st=window.NX75&&NX75.state?NX75.state():{};
+ bar.textContent='加载诊断 id'+id+' '+tier(v.currentSrc||v.src)
+  +' rs'+v.readyState+' ns'+v.networkState
+  +' buf'+buf.toFixed(1)+'s 切'+(st.switches==null?'?':st.switches)
+  +(v.error?' err'+v.error.code:'')+(v.paused?' 暂停':'');
+}catch(e){}}
+setInterval(tick,1000);
+window.NX133={ver:'4.18.133',state:function(){
+ return{ver:'4.18.133',nx75:window.NX75&&NX75.state?NX75.state():null,
+  cand100:window.NX75&&NX75.candidates?NX75.candidates(100):[],
+  cand632:window.NX75&&NX75.candidates?NX75.candidates(632):[],
+  nx119:window.NX119&&NX119.state?NX119.state():null,
+  diag:!!document.getElementById('nx133diag')};}};
+})();
+/*NX133_END*/
