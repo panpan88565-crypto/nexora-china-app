@@ -61,7 +61,7 @@ if(!of)return;
 window.fetch=function(input,init){
  var u=String((input&&input.url)||input||'');
  var p=of.apply(this,arguments);
- if(!/maintenance\.json|\/api\/maintenance/.test(u))return p;
+ if(!/\/api\/maintenance/.test(u))return p; /* NX148:maintenance.json增量下载不再被4s竞速误杀,轮询多源decide自带兜底 */
  return Promise.race([p,new Promise(function(_,rej){
   setTimeout(function(){rej(new Error('nx68-maintenance-timeout'));},4000);})]);};
 })();
@@ -15974,3 +15974,68 @@ window.NX147={ver:'4.18.147',state:function(){
   diagForeground:false};}};
 })();
 /*NX147_END*/
+
+
+/* NX148 4.18.148 增量下载不了(用户2026-12-19 22:07录屏:
+   147增量弹窗下载没成功/重试增量更新,取消后又见146弹窗)。
+   实查根因:v415更新器downloadIncremental只用清单file.url
+   一条线(gh-proxy.org),mirrors字段从未被用,无超时/重试/
+   校验,该线真机不通整包失败;而弹窗能出说明raw清单在
+   真机拉取成功,raw直连是通的。另NX68 guard对
+   maintenance.json做4s超时竞速,增量第二文件正是它,慢网
+   必误杀(148已源头收窄竞速到/api/maintenance)。
+   148三件:清单url改raw首线+mirrors三线(旧更新器靠清单
+   数据即时解堵);本模块最外层fetch容错,更新三文件前台
+   多线顺序试(raw->gh-proxy.com->gh-proxy.org,每线20s,
+   no-store+cache-bust防旧清单/旧文件缓存),首ok返回,
+   全失败才reject原错误;后台委托内层不绕NX144流量闸。
+   无interval/observer,不叠看门狗,不动播放/切线,不清
+   登录,不显版本号,诊断不回前台,state()控制台取证。
+   诚实边界:真机未验;若148仍下载不了,看state().last
+   各线错误,下一步把maint同步到R2 cdn域名作第四线。 */
+(function(){'use strict';if(window.__NX148)return;window.__NX148=1;
+try{localStorage.setItem('nx148ver','4.18.148');}catch(e){}
+var RAW='https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/';
+var LINES=[RAW,'https://gh-proxy.com/'+RAW,'https://gh-proxy.org/'+RAW];
+var FILES=['maint-20261216.js','maintenance.json','update-manifest.json'];
+var tries=0,oks=0,fails=0,last=null;
+function fileOf(u){u=String(u||'');
+ for(var i=0;i<FILES.length;i++){
+  if(u.indexOf('nexora-china-app')>=0&&
+     u.indexOf(FILES[i])>=0)return FILES[i];}
+ return null;}
+function withTimeout(p,ms){return Promise.race([p,
+ new Promise(function(_,rej){setTimeout(function(){
+  rej(new Error('nx148-line-timeout'));},ms);})]);}
+try{if(window.fetch&&!window.fetch.__nx148){
+ var inner148=window.fetch;
+ var wf148=function(input,init){
+  var u=String((input&&input.url)||input||'');
+  var f=fileOf(u);
+  if(!f||document.hidden)return inner148.call(this,input,init);
+  tries++;
+  var errs=[];
+  var chain=Promise.reject(new Error('nx148-start'));
+  LINES.forEach(function(base){
+   chain=chain.catch(function(){
+    var url=base+f+'?nx148='+Date.now();
+    var opts={cache:'no-store'};
+    if(init)for(var k in init)opts[k]=init[k];
+    opts.cache='no-store';
+    return withTimeout(inner148.call(window,url,opts),20000)
+     .then(function(r){
+      if(!r||!r.ok)throw new Error('http-'+(r&&r.status));
+      oks++;last={file:f,line:base,ok:true,at:Date.now()};
+      return r;})
+     .catch(function(e){errs.push(base+':'+
+      String(e&&e.message||e));throw e;});
+   });});
+  return chain.catch(function(e){fails++;
+   last={file:f,ok:false,errs:errs,at:Date.now()};throw e;});
+ };
+ wf148.__nx148=1;window.fetch=wf148;}}catch(e){}
+window.NX148={ver:'4.18.148',state:function(){
+ return{ver:'4.18.148',tries:tries,oks:oks,fails:fails,
+  last:last,lines:LINES,diagForeground:false};}};
+})();
+/*NX148_END*/
