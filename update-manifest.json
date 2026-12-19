@@ -3,7 +3,7 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "4dc3274d1bdf83ea981ed9339b8215e3baa54b91a04f32bc3478d427f40738d9",
+      "hash": "f96fcd618ab85d4f82e01c8a9813a4ba5b60fabcefe55857e1d0af502feb094a",
       "mirrors": [
         "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
@@ -11,14 +11,14 @@
         "https://fastly.jsdelivr.net/gh/panpan88565-crypto/nexora-china-app@main/maint-20261216.js"
       ],
       "path": "maint-20261216.js",
-      "size": 896984,
+      "size": 907250,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     }
   ],
-  "generatedAt": "2026-12-19T22:25:00+08:00",
+  "generatedAt": "2026-12-19T22:35:00+08:00",
   "minShellVersion": 36,
-  "notes": "150下载更新临时维护插件:清单只留maint单文件绕开旧NX68对maintenance.json的4s竞速误杀,更新四线容错+点更新暂停视频让带宽;含113-149全部",
-  "resourceVersion": "4.18.150",
+  "notes": "151横屏方形原比例+弹回/弹幕闹鬼/启动黑屏:重建恢复原条不弹回首批,ended自动下一条不抢手势,弹幕守卫修真值bug/层不藏/滚动不冻,封面opacity垫底去黑屏;清单保持单文件;含113-150全部",
+  "resourceVersion": "4.18.151",
   "shellVersion": 72,
   "targetVersion": "4.18.6",
   "updatePolicy": {
