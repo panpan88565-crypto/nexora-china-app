@@ -7105,7 +7105,10 @@ function candidates(id){if(!id)return[];var p=pad81(id);
    if(nat||(window.Hls&&Hls.isSupported&&Hls.isSupported()))
     hls92=R2+'/hls-v1/internal-'+p+'/master.m3u8';}}catch(e){}
  var cn102=(+id>=1&&+id<=586)?CN+'/media/media-v1/internal-'+p+'.mp4':null;
- var all=[low102].concat(cn102?[cn102]:[],hls92?[hls92]:[],net); /* NX102:R2低码率优先,<=586杭州原画后备,其后HLS样本/gh-proxy原画镜像/低重试/github原画 */
+ var s360=null;try{var S117=[7,42,99,150,200,250,300,350,400,450,500,550,600,662,685,700,720,750,776,777];if(S117.indexOf(+id)>=0)s360=R2+'/media-low-v2/internal-'+p+'-360.mp4';}catch(e){}
+ var weak117=false;try{var c117=navigator.connection||{};var et117=String(c117.effectiveType||'');var t117=+localStorage.getItem('nx117weak')||0;weak117=et117==='slow-2g'||et117==='2g'||et117==='3g'||(c117.downlink>0&&c117.downlink<1.2)||(t117>0&&(Date.now()-t117)<600000);}catch(e){}
+ var head117=s360?(weak117?[s360,low102]:[low102,s360]):[low102]; /* NX117弱网360首位,正常低首位360后备 */
+ var all=head117.concat(cn102?[cn102]:[],hls92?[hls92]:[],net); /* NX102:R2低码率优先,<=586杭州原画后备,其后HLS样本/gh-proxy原画镜像/低重试/github原画 */
  return bl?[bl].concat(all):all;} /* NX102:本地仓blob(低码率)首位秒开,R2低码率次之,杭州后备,失败有限切线 */
 /* 纯决策函数(可单测):输入当前条状态,输出唯一动作 */
 function decide(s){
@@ -13357,4 +13360,36 @@ window.NX116={ver:VER,isRestartText:isRestartText116,
   dismissedText:dismissedText,
   barVisible:!!document.getElementById('nx116restartBar'),
   badgeShown:false,privateChatTouched:false};}};
+})();
+/* NX117 360p弱网档样本:20条media-low-v2/internal-XXX-360.mp4(~350kbps,带宽需求约低码率一半)。
+   候选逻辑在build117对NX75.candidates的定点补丁:弱网(connection downlink<1.2Mbps/effectiveType
+   slow-2g/2g/3g,或本模块观测到冻结>4s置nx117weak 10分钟)360首位;正常低码率首位、360第二后备
+   (先于杭州/gh-proxy大原画);非样本不变;360失败走既有有限切线到低码率。版本号不显示。 */
+(function(){'use strict';if(window.__NX418117)return;window.__NX418117=1;
+var SAMPLE=[7,42,99,150,200,250,300,350,400,450,500,550,600,662,685,700,720,750,776,777];
+function weakConn(){try{var c=navigator.connection||navigator.mozConnection||navigator.webkitConnection;
+ if(!c)return false;var et=String(c.effectiveType||'');
+ return et==='slow-2g'||et==='2g'||et==='3g'||(c.downlink>0&&c.downlink<1.2);}catch(e){return false;}}
+function weakFlag(){try{var t=+localStorage.getItem('nx117weak')||0;
+ return t>0&&(Date.now()-t)<600000;}catch(e){return false;}}
+var lastT=-1,lastSrc='',frozenSince=0;
+setInterval(function(){try{
+ var vs=document.querySelectorAll('#videoFeed video'),cur=null;
+ for(var i=0;i<vs.length;i++){var r=vs[i].getBoundingClientRect();
+  if(r.top>-r.height/2&&r.top<innerHeight/2){cur=vs[i];break;}}
+ if(!cur||cur.paused||cur.ended){frozenSince=0;return;}
+ if(cur.src!==lastSrc){lastSrc=cur.src;lastT=cur.currentTime;frozenSince=0;return;}
+ if(Math.abs(cur.currentTime-lastT)>0.05){lastT=cur.currentTime;frozenSince=0;
+  /* 顺畅播放满60s清弱网标记 */
+  try{var t=+localStorage.getItem('nx117weak')||0;
+   if(t&&Date.now()-t>60000)localStorage.removeItem('nx117weak');}catch(e){}
+  return;}
+ if(!frozenSince)frozenSince=Date.now();
+ else if(Date.now()-frozenSince>4000){
+  try{localStorage.setItem('nx117weak',String(Date.now()));}catch(e){}
+  frozenSince=Date.now();}
+}catch(e){}},1000);
+window.NX117={ver:'4.18.117',sample:SAMPLE.slice(),
+ state:function(){return{weakConn:weakConn(),weakFlag:weakFlag(),
+  weak:weakConn()||weakFlag()};}};
 })();
