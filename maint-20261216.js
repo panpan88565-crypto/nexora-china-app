@@ -19643,3 +19643,424 @@ window.NX166={ver:'4.18.166',dedupeBatch:dedupeBatch,
   autoRefreshAllowed:false};}};
 })();
 /*NX166_END*/
+
+/* NX167 4.18.167 全视频原比例铁律(用户2026-12-20 00:14
+   「不管是不是精选作品,都要保持上传那个原比例,上传到APP
+   推荐页和精选页,还有其他各个板块」「人家原视频比例你
+   直接放大了影响观感」「以后不放大,不剪切」「写进这个
+   版本的资源更新里」+00:02画质:主页推荐尽量原画质、
+   最高1080p、所有视频一样、源达不到按源最高、新上传
+   同规超1080p压1080p)。
+   实查缺口:①普通推荐条仍多层.videoslide video
+   {object-fit:cover!important},封面.nx-poster/
+   .nx-slide-img/.nx165-poster同cover,只有公益/精选42
+   (137)与横屏方形>=0.8(151)contain,竖屏但比例与屏幕
+   不一致的普通条仍被放大裁上下;②原生NX145 fitOf同
+   口径,其余一律给壳'cover',Surface放大裁切;③详情
+   #nxVideoDetail .nx-vd9-media cover;④166为盖白边给
+   video/封面scale(1.02),属放大,与铁律冲突;⑤相机
+   约束resizeMode crop-and-scale属剪切。
+   167:全板块所有视频一律contain原比例居中,不放大
+   不剪切不拉伸(transform:none),边区只用模糊封面条
+   填充(上下/左右条,中心不遮,原生播放时条在信箱区
+   不盖画面);包装NexoraNative.m3Play强制fit=contain
+   (所有调用方含145/151/165同走),当前条若正cover
+   播放一次性refit;画质口径写死:默认720、最高1080、
+   源达不到按源最高不放大,弱网480/极端360(161选档
+   不变),新上传超1080按原比例压到1080(uploadCap
+   偶数尺寸供上传管线,客户端口径),相机禁crop。
+   补报一:有的视频有音频无画面→有声无画守卫(原生
+   active但framed未到/DOM有声无帧:恢复透明层+封面
+   垫底,超2.5秒原比例refit保位置,每条只refit一次)。
+   补报二:广场功能键奇怪(00:08截图:返回键竖排巨大
+   白字、自动翻译/黑夜模式白字不可见、译文暂不可用
+   丑文案、底部治理按钮堆叠占屏)→按6兆版规整:返回
+   小横键深字、顶栏按钮统一小胶囊深字(黑夜白字)、
+   频道/治理/发送统一尺寸,治理入口默认收起一键展开,
+   翻译失败行隐藏不露丑文案(原文保留);配色用户确认
+   紫色改淡蓝紫配合天蓝气泡(选中频道/置顶/治理键)。
+   只增补样式/包装,不动任何用户/帖子/种子数据,只
+   资源更新不升应用版本,无新interval,不清登录。 */
+(function(){'use strict';if(window.__NX167)return;window.__NX167=1;
+try{localStorage.setItem('nx167ver','4.18.167');}catch(e){}
+var barsMade=0,barsUpdated=0,slidesScanned=0,nativeWrapped=0,
+    nativeForced=0,refits=0,guardRuns=0,cameraGuarded=0,
+    audioNoPic=0,audioFixed=0,plazaFixed=0,transHidden=0,
+    govCollapsed=0;
+
+/* 一、纯函数:原比例显示矩形/边区/画质/上传压缩口径 */
+function rectOf(vw,vh,ar){ /* contain后画面矩形与四边区 */
+ if(!vw||!vh||!ar||ar<=0)
+  return{x:0,y:0,w:vw||0,h:vh||0,top:0,bottom:0,left:0,right:0};
+ var w=Math.min(vw,vh*ar),h=w/ar;
+ if(h>vh){h=vh;w=h*ar;}
+ var x=Math.round((vw-w)/2),y=Math.round((vh-h)/2);
+ return{x:x,y:y,w:Math.round(w),h:Math.round(h),
+  top:y,bottom:Math.max(0,vh-y-Math.round(h)),
+  left:x,right:Math.max(0,vw-x-Math.round(w))};}
+function pickQuality(o){ /* 默认720最高1080,源低按源最高不放大 */
+ o=o||{};var src=+o.sourceHeight||0,net=o.net||'hd';
+ var cap=net==='extreme'?360:(net==='weak'?480:1080);
+ var floor=net==='extreme'?360:(net==='weak'?480:720);
+ if(!src)return Math.min(floor,cap);
+ return Math.min(src,cap);}
+function uploadCap(w,h){ /* 超1080p按原比例压1080,偶数,不放大 */
+ w=+w||0;h=+h||0;
+ if(!w||!h)return{w:w,h:h,scaled:false};
+ var short=Math.min(w,h);
+ if(short<=1080)return{w:w,h:h,scaled:false};
+ var k=1080/short;
+ function even(n){n=Math.round(n);return n%2?n-1:n;}
+ return{w:even(w*k),h:even(h*k),scaled:true};}
+var POLICY={fit:'contain',enlarge:false,crop:false,stretch:false,
+ defaultQuality:720,maxQuality:1080,weakQuality:480,
+ extremeQuality:360,sourceBelowMax:'source-max-no-upscale',
+ uploadMaxShortEdge:1080,uploadKeepRatio:true,
+ sections:'all'};
+try{localStorage.setItem('nx167qualityPolicy',
+ JSON.stringify(POLICY));}catch(e){}
+
+/* 二、全板块CSS:所有视频/视频封面contain,不放大不剪切。
+   特异性刻意低于body.nx-m3-on透明链,原生画面不被黑底盖;
+   头像/徽标小图不在列(非视频),模糊条内图除外。 */
+var CSS167=
+ 'html body video,'
+ +'html body .videoslide video,'
+ +'html body .videoslide img.nx-poster,'
+ +'html body .videoslide img.nx-slide-img,'
+ +'html body .videoslide img.nx165-poster,'
+ +'html body .nx-feat-cover img,html body .nx-feat-cover video,'
+ +'html body .nx-feat-card img,html body .nx-feat-card video,'
+ +'html body .nx-tile-cover img,html body .nx-tile-cover video,'
+ +'html body .nx-up-tile img,html body .nx-worktile img,'
+ +'html body #nxVideoDetail .nx-vd9-media,'
+ +'html body #nxFeatPlayer video,html body #nxFeatVideo,'
+ +'html body #nxFeatVideo55,html body #nx165Detail video'
+ +'{object-fit:contain!important;'
+ +'object-position:center center!important;'
+ +'transform:none!important}'
+ +'html body .videoslide video,'
+ +'html body .videoslide img.nx-poster,'
+ +'html body .videoslide img.nx-slide-img,'
+ +'html body .videoslide img.nx165-poster'
+ +'{background:transparent!important}'
+ +'html body .videoslide{background:#000}'
+ +'html body .videoslide .nx-blur-fill{display:none!important}'
+ +'.nx167-bar{position:absolute;overflow:hidden;'
+ +'pointer-events:none;z-index:1;background:#000}'
+ +'.nx167-bar img{width:100%;height:100%;display:block;'
+ +'object-fit:cover;filter:blur(28px) brightness(.55);'
+ +'transform:scale(1.25)}';
+function plazaTheme(){try{
+ return localStorage.getItem('nx163plazaTheme')==='dark'
+  ?'dark':'light';}catch(e){return 'light';}}
+function plazaCss(){ /* 6兆版规整:小横键/统一胶囊/深字可读 */
+ var dark=plazaTheme()==='dark';
+ var fg=dark?'#fff':'#111',sub=dark?'rgba(255,255,255,.1)':'#f2f2f4',
+     bd=dark?'rgba(255,255,255,.18)':'#e5e5e5',
+     bg=dark?'#0b0b0f':'#fff';
+ return '#nx88plaza>div:first-child,#nx88plaza .nx93head'
+  +'{display:flex!important;flex-direction:row!important;'
+  +'align-items:center!important;gap:8px!important;'
+  +'padding:10px 12px!important;background:'+bg+'!important;'
+  +'color:'+fg+'!important;box-sizing:border-box!important}'
+  +'#nx88plaza>div:first-child b,#nx88plaza .nx93head b'
+  +'{flex:1 1 auto!important;min-width:0!important;'
+  +'white-space:nowrap!important;overflow:hidden!important;'
+  +'text-overflow:ellipsis!important;color:'+fg+'!important;'
+  +'font-size:17px!important}'
+  +'#nx164back{writing-mode:horizontal-tb!important;'
+  +'white-space:nowrap!important;width:auto!important;'
+  +'height:32px!important;flex:none!important;'
+  +'font-size:14px!important;line-height:32px!important;'
+  +'padding:0 12px!important;border-radius:999px!important;'
+  +'background:'+sub+'!important;color:'+fg+'!important;'
+  +'border:1px solid '+bd+'!important;opacity:1!important;'
+  +'visibility:visible!important}'
+  +'#nx88plaza>div:first-child button,'
+  +'#nx88plaza .nx93head button,#nx96autoBtn,#nx163themeBtn'
+  +'{writing-mode:horizontal-tb!important;'
+  +'white-space:nowrap!important;width:auto!important;'
+  +'height:32px!important;flex:none!important;'
+  +'font-size:13px!important;line-height:1!important;'
+  +'padding:0 12px!important;border-radius:999px!important;'
+  +'background:'+sub+'!important;color:'+fg+'!important;'
+  +'border:1px solid '+bd+'!important;opacity:1!important;'
+  +'visibility:visible!important}'
+  +'#nx88close{width:32px!important;padding:0!important;'
+  +'font-size:16px!important}'
+  +'#nx88plaza .nx93tabs{display:flex!important;gap:8px!important;'
+  +'overflow-x:auto!important;padding:8px 12px!important;'
+  +'background:'+bg+'!important;scrollbar-width:none!important}'
+  +'#nx88plaza .nx88ch{flex:none!important;height:30px!important;'
+  +'white-space:nowrap!important;font-size:13px!important;'
+  +'padding:0 14px!important;border-radius:999px!important;'
+  +'opacity:1!important;visibility:visible!important}'
+  +'#nx89bar{display:flex!important;flex-wrap:wrap!important;'
+  +'gap:8px!important;align-items:center!important;'
+  +'padding:6px 12px!important;background:'+bg+'!important}'
+  +'#nx89bar button,#nx90bar button{height:30px!important;'
+  +'white-space:nowrap!important;font-size:13px!important;'
+  +'padding:0 12px!important;border-radius:999px!important;'
+  +'opacity:1!important;visibility:visible!important}'
+  +'#nx89bar.nx167-gov-off #nx90bar,'
+  +'#nx89bar.nx167-gov-off>button:not(#nx167govBtn)'
+  +'{display:none!important}'
+  +'#nx167govBtn{background:'+sub+'!important;'
+  +'color:'+fg+'!important;border:1px solid '+bd+'!important}'
+  +'#nx88msgs .nx96wait{display:none!important}'
+  +'#nx88in{height:40px!important;border-radius:999px!important;'
+  +'padding:0 16px!important;box-sizing:border-box!important}'
+  +'#nx88send{height:40px!important;flex:none!important;'
+  +'white-space:nowrap!important;border-radius:999px!important;'
+  +'padding:0 18px!important;font-size:14px!important;'
+  +'background:#38b6e8!important;color:#fff!important}'
+  /* 配色:紫色改淡蓝紫,配合天蓝气泡#38b6e8白字 */
+  +'#nx88plaza .nx88ch.nx93sel{background:#a5b4fc!important;'
+  +'color:#1e1b4b!important;border-color:#a5b4fc!important}'
+  +'#nx163pin,#nx164pin{background:#eef2ff!important;'
+  +'border-color:#c7d2fe!important;'
+  +'border-left-color:#a5b4fc!important;color:#1e1b4b!important}'
+  +'#nx163pin b,#nx164pin b{color:#6366f1!important}'
+  +'#nx89bar button,#nx90bar button{'
+  +'border-color:#c7d2fe!important;'
+  +'color:'+(dark?'#c7d2fe':'#4f46e5')+'!important;'
+  +'background:'+(dark?'rgba(165,180,252,.14)':'#eef2ff')
+  +'!important}'
+  +'#nx167govBtn{background:#eef2ff!important;'
+  +'color:#4f46e5!important;border-color:#c7d2fe!important}'
+  +'#nx163themeBtn,#nx96autoBtn{'
+  +'background:#eef2ff!important;color:#4f46e5!important;'
+  +'border-color:#c7d2fe!important}'
+  +'#nx88msgs>.nx93msg,#nx88msgs>.nx92seed-msg{'
+  +'background:#38b6e8!important;color:#fff!important}'
+  +'#nx88msgs>.nx93own{background:#1d8fd1!important;'
+  +'color:#fff!important}';}
+function applyStyle(){try{
+ var st=document.getElementById('nx167style');
+ if(!st){st=document.createElement('style');st.id='nx167style';
+  (document.head||document.documentElement).appendChild(st);}
+ var css=CSS167+plazaCss();
+ if(st.textContent!==css)st.textContent=css;
+ return true;}catch(e){return false;}}
+
+/* 三、边区模糊封面条:只填信箱区,中心画面绝不遮挡 */
+function aspectOf(slide){
+ try{var v=slide.querySelector('video');
+  if(v&&v.videoWidth&&v.videoHeight)
+   return v.videoWidth/v.videoHeight;
+  var im=slide.querySelector(
+   'img.nx-poster,img.nx-slide-img,img.nx165-poster');
+  if(im&&im.naturalWidth&&im.naturalHeight)
+   return im.naturalWidth/im.naturalHeight;
+ }catch(e){}return 0;}
+function posterSrc(slide){
+ try{var im=slide.querySelector(
+   'img.nx-poster,img.nx-slide-img,img.nx165-poster');
+  if(im&&(im.currentSrc||im.src))return im.currentSrc||im.src;
+  var v=slide.querySelector('video');
+  if(v&&v.getAttribute)return v.getAttribute('poster')||'';
+ }catch(e){}return '';}
+function ensureBar(slide,side,src){
+ var bar=null,bars=slide.querySelectorAll('.nx167-bar');
+ for(var i=0;i<bars.length;i++)
+  if(bars[i].getAttribute('data-nx167-side')===side)bar=bars[i];
+ if(!bar){bar=document.createElement('div');
+  bar.className='nx167-bar';
+  bar.setAttribute('data-nx167-side',side);
+  slide.insertBefore(bar,slide.firstChild);barsMade++;}
+ if(src&&bar.getAttribute('data-nx167-src')!==src){
+  bar.setAttribute('data-nx167-src',src);
+  bar.innerHTML='';
+  var img=document.createElement('img');
+  img.alt='';img.src=src;
+  img.onerror=function(){img.style.display='none';};
+  bar.appendChild(img);}
+ return bar;}
+function layoutSlide(slide){
+ try{slidesScanned++;
+  var vw=slide.clientWidth||window.innerWidth||0;
+  var vh=slide.clientHeight||window.innerHeight||0;
+  var ar=aspectOf(slide);
+  if(!vw||!vh||!ar)return false;
+  var r=rectOf(vw,vh,ar),src=posterSrc(slide);
+  var defs=[
+   ['top','left:0;right:0;top:0;height:'+r.top+'px'],
+   ['bottom','left:0;right:0;bottom:0;height:'+r.bottom+'px'],
+   ['left','left:0;top:0;bottom:0;width:'+r.left+'px'],
+   ['right','right:0;top:0;bottom:0;width:'+r.right+'px']];
+  defs.forEach(function(d){
+   var size=d[0]==='top'?r.top:(d[0]==='bottom'?r.bottom:
+    (d[0]==='left'?r.left:r.right));
+   var bar=ensureBar(slide,d[0],src);
+   bar.style.cssText=d[1]+';display:'+
+    (size>4?'block':'none');});
+  barsUpdated++;return true;}catch(e){return false;}}
+/* 三点五、有声无画守卫:原生active未framed/DOM有声无帧
+   →透明层+封面垫底先保画面,超2.5秒refit一次保位置 */
+var noPicSince={},noPicRefit={};
+function currentSlide167(){try{
+ var ss=document.querySelectorAll('#videoFeed .videoslide');
+ var best=null,bd=1e9;
+ for(var i=0;i<ss.length;i++){
+  var r=ss[i].getBoundingClientRect
+   ?ss[i].getBoundingClientRect():{top:0,height:0};
+  var d=Math.abs(r.top+(r.height||0)/2-(window.innerHeight||0)/2);
+  if(d<bd){bd=d;best=ss[i];}}
+ return best;}catch(e){return null;}}
+function showPoster(slide){try{
+ var img=slide.querySelector(
+  'img.nx-poster,img.nx-slide-img,img.nx165-poster');
+ if(img){if(img.classList)img.classList.remove('nx111-hide');
+  img.style.display='block';img.style.opacity='1';
+  img.style.visibility='visible';}
+ var v=slide.querySelector('video');
+ if(v&&v.style)v.style.opacity='1';
+ return !!img;}catch(e){return false;}}
+function checkAudioNoPicture(now){try{
+ now=now||Date.now();
+ var slide=currentSlide167();if(!slide)return false;
+ if(slide.dataset&&slide.dataset.nxUserPaused==='1')
+  return false;
+ var M=window.__nxM3||{};
+ var v=slide.querySelector('video');
+ var nativeOn=!!M.activeId;
+ var nativeFramed=nativeOn&&M.framedId===M.activeId;
+ var domSound=!!(v&&!v.paused&&!v.ended&&(v.currentTime||0)>0);
+ var domFramed=!!(v&&v.readyState>=2&&v.videoWidth>0);
+ var bad=(nativeOn&&!nativeFramed)||
+  (!nativeOn&&domSound&&!domFramed);
+ if(!bad)return false;
+ audioNoPic++;
+ var key=String(M.activeId||slide.getAttribute('data-video-id')
+  ||slide.getAttribute('data-vslide')||'cur');
+ if(!noPicSince[key])noPicSince[key]=now;
+ /* 先保画面:原生时透明祖先链别被黑底盖,封面垫底 */
+ if(nativeOn&&document.body&&document.body.classList)
+  document.body.classList.add('nx-m3-on');
+ if(showPoster(slide))audioFixed++;
+ if(now-noPicSince[key]>2500&&!noPicRefit[key]){
+  noPicRefit[key]=1;
+  if(nativeOn&&refitCurrent())audioFixed++;
+  else if(v&&typeof v.play==='function'&&!document.hidden){
+   try{var p=v.play();if(p&&p.catch)p.catch(function(){});
+    audioFixed++;}catch(e){}}}
+ return true;}catch(e){return false;}}
+
+/* 三点六、广场规整:治理默认收起一键展开,翻译失败不露丑文案 */
+function guardPlaza(){try{
+ var p=document.getElementById('nx88plaza');
+ if(!p)return false;
+ plazaFixed++;
+ var bar=document.getElementById('nx89bar');
+ if(bar&&!document.getElementById('nx167govBtn')){
+  var b=document.createElement('button');
+  b.id='nx167govBtn';b.type='button';
+  b.textContent='治理与规则';
+  b.setAttribute('aria-label','展开治理与规则');
+  b.onclick=function(){
+   var off=bar.classList.toggle('nx167-gov-off');
+   b.textContent=off?'治理与规则':'收起治理';
+   queue();};
+  if(bar.firstChild&&bar.insertBefore)
+   bar.insertBefore(b,bar.firstChild);
+  else bar.appendChild(b);
+  if(bar.classList)bar.classList.add('nx167-gov-off');
+  govCollapsed++;}
+ var msgs=document.getElementById('nx88msgs');
+ if(msgs&&msgs.querySelectorAll){
+  var els=msgs.querySelectorAll('span,div,button');
+  for(var i=0;i<els.length;i++){
+   var t=String(els[i].textContent||'').trim();
+   if(/^(译文暂不可用|翻译暂不可用|翻译失败)$/.test(t)&&
+      els[i].style&&els[i].style.display!=='none'){
+    els[i].style.display='none';transHidden++;}}}
+ return true;}catch(e){return false;}}
+function guard(){guardRuns++;applyStyle();wrapNative();
+ try{document.querySelectorAll('#videoFeed .videoslide')
+  .forEach(layoutSlide);}catch(e){}
+ checkAudioNoPicture();guardPlaza();}
+
+/* 四、原生播放强制contain:包装m3Play,所有调用方同走;
+   当前条若已用cover起播,一次性refit到原比例保位置 */
+function wrapNative(){try{
+ var b=window.NexoraNative;
+ if(!b||typeof b.m3Play!=='function')return false;
+ if(b.m3Play.__nx167){nativeWrapped=1;return true;}
+ var orig=b.m3Play;
+ var wrapped=function(id,cands,fit,loop,pos){
+  if(fit!=='contain')nativeForced++;
+  return orig.call(b,id,cands,'contain',loop,pos);};
+ wrapped.__nx167=1;
+ try{b.m3Play=wrapped;}catch(e){}
+ if(b.m3Play===wrapped){nativeWrapped=1;return true;}
+ return false;}catch(e){return false;}}
+function refitCurrent(){try{
+ var M=window.__nxM3,b=window.NexoraNative;
+ if(!M||!M.activeId||!b||typeof b.m3Play!=='function')
+  return false;
+ if(!window.NX75||typeof NX75.candidates!=='function')
+  return false;
+ var cands=(NX75.candidates(M.activeId)||[]).filter(
+  function(u){return typeof u==='string'&&
+   /^https?:\/\//.test(u);});
+ if(!cands.length)return false;
+ if(b.m3Play(M.activeId,JSON.stringify(cands),
+    'contain',true,M.pos||0)){refits++;return true;}
+ return false;}catch(e){return false;}}
+
+/* 五、相机禁剪切:resizeMode crop-and-scale改none */
+function guardCamera(){try{
+ var md=navigator.mediaDevices;
+ if(!md||typeof md.getUserMedia!=='function')return false;
+ if(md.getUserMedia.__nx167){cameraGuarded=1;return true;}
+ var orig=md.getUserMedia;
+ var wrapped=function(c){
+  try{if(c&&c.video&&typeof c.video==='object'){
+   c=Object.assign({},c);
+   c.video=Object.assign({},c.video,
+    {resizeMode:{ideal:'none'}});}}catch(e){}
+  return orig.call(md,c);};
+ wrapped.__nx167=1;
+ try{md.getUserMedia=wrapped;}catch(e){}
+ if(md.getUserMedia===wrapped){cameraGuarded=1;return true;}
+ return false;}catch(e){return false;}}
+
+/* 六、守卫链(无新interval) */
+var queued=false;
+function queue(){if(queued)return;queued=true;
+ setTimeout(function(){queued=false;guard();},250);}
+try{if(typeof MutationObserver!=='undefined'){
+ var ob=new MutationObserver(function(){queue();});
+ ob.observe(document.documentElement,
+  {childList:true,subtree:true});}}catch(e){}
+try{document.addEventListener('loadedmetadata',queue,true);
+ document.addEventListener('load',function(e){
+  if(e.target&&e.target.tagName==='IMG')queue();},true);
+ document.addEventListener('click',function(e){
+  var t=e&&e.target;
+  if(t&&(t.id==='nx163themeBtn'||t.id==='nx167govBtn'))queue();
+ },true);
+ window.addEventListener('resize',queue);}catch(e){}
+applyStyle();wrapNative();guardCamera();
+setTimeout(function(){guard();refitCurrent();},600);
+setTimeout(guard,2000);
+window.NX167={ver:'4.18.167',rectOf:rectOf,
+ pickQuality:pickQuality,uploadCap:uploadCap,policy:POLICY,
+ guard:guard,wrapNative:wrapNative,refitCurrent:refitCurrent,
+ checkAudioNoPicture:checkAudioNoPicture,guardPlaza:guardPlaza,
+ plazaCss:plazaCss,
+ state:function(){return{ver:'4.18.167',fit:'contain',
+  enlarge:false,crop:false,stretch:false,
+  defaultQuality:720,maxQuality:1080,weakQuality:480,
+  extremeQuality:360,nativeWrapped:!!nativeWrapped,
+  nativeForced:nativeForced,refits:refits,
+  cameraGuarded:!!cameraGuarded,barsMade:barsMade,
+  barsUpdated:barsUpdated,slidesScanned:slidesScanned,
+  audioNoPic:audioNoPic,audioFixed:audioFixed,
+  plazaFixed:plazaFixed,transHidden:transHidden,
+  govCollapsed:govCollapsed,plazaTheme:plazaTheme(),
+  guardRuns:guardRuns,dataTouched:false,
+  diagForeground:false};}};
+})();
+/*NX167_END*/
