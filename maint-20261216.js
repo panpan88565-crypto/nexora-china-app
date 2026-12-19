@@ -14110,3 +14110,213 @@ window.NX123={ver:'4.18.123',hardMs:2000,state:function(){return{ver:'4.18.123',
   lastInput:lastInput?(lastInput.tagName+(lastInput.id?"#"+lastInput.id:"")):null};}};
 })();
 /*NX124_END*/
+
+/*NX125_START*/
+/* NX125 4.18.125 账号同步失败常驻原因+403长退避
+   触发:用户重登后服务器users仍6,QQ账号不在D1(12:45直查);
+   115状态小字挂profileHeader,用户「我看不见」,toast一闪而过,
+   失败原因(http码)只躺本地nx115sync.detail,无从分辨403封IP/
+   400密码位数/500建号/没触发;且115对403只2s后重试1次,
+   封禁期(~30min)必静默失败。
+   125单owner接管loginSync(替代115):
+   ①失败常驻条:固定底部导航上方,不自动消失,人话原因+http码,
+     关闭只本会话,下次启动/再失败重现;同步成功自动消失。
+   ②403/429/5xx/网络长退避1/5/15/30分钟,用本会话内存密码
+     自动补推(密码不落盘);online/切前台到期立即补推。
+   ③无内存密码(重开app)时常驻条内输密码一键同步,不用退出
+     登录、不清登录态;400/401不自动重试,明示改密/核对密码。
+   不碰播放/广场/私聊/精选标,版本号不显示。 */
+(function(){'use strict';
+if(window.__NX125)return;window.__NX125=1;
+var VER='4.18.125';
+var SERVER='https://nexora-api.panpan88565.workers.dev';
+function reason125(http){ /* 纯函数:http码人话原因 */
+ if(http===403)return'服务器拒绝了当前网络/IP（403），可能被防火墙拦截，可关VPN换网络';
+ if(http===429)return'请求太频繁被限流（429）';
+ if(http===400)return'邮箱格式或密码不符合要求（400），密码至少6位';
+ if(http===401)return'密码与服务器账号不一致（401），请核对密码';
+ if(http>=500)return'服务器建号/保存失败（'+http+'）';
+ if(http===0)return'连不上服务器（网络/超时）';
+ if(!http)return'尚未向服务器同步';
+ return'同步失败（HTTP '+http+'）';}
+function backoff125(attempt){ /* 纯函数:长退避毫秒 */
+ var t=[60000,300000,900000,1800000];
+ return t[Math.min(attempt||0,t.length-1)];}
+function shouldRetry125(http){ /* 纯函数 */
+ return http===403||http===429||http===0||http>=500;}
+function ls(k,d){try{var v=localStorage.getItem(k);
+ return v?JSON.parse(v):d;}catch(e){return d;}}
+function set(k,v){try{localStorage.setItem(k,
+ JSON.stringify(v));}catch(e){}}
+function me(){return ls('nexcn.me',null);}
+function sess(){return ls('nexcn.serverSession',null);}
+function synced(){var m=me(),s=sess();
+ return !!(m&&m.email&&s&&s.token&&s.email===m.email);}
+var cachedEmail=null,cachedPw=null,syncing=false,inflight=null;
+var attempt=0,lastHttp=null,nextRetryAt=0,timer=null;
+var hiddenSession=false,lastFailAt=0;
+function initialHttp(){
+ var r=ls('nx125sync',null);
+ if(r&&r.http)return r.http;
+ var o=ls('nx115sync',null);
+ if(o&&o.detail){var m=String(o.detail).match(/http(\d+)/);
+  if(m)return Number(m[1]);}
+ return null;}
+lastHttp=initialHttp();
+function record(state){
+ set('nx125sync',{state:state,http:lastHttp,
+  reason:reason125(lastHttp),attempt:attempt,
+  nextRetryAt:nextRetryAt,at:Date.now(),
+  email:me()?me().email:null});}
+function toast(msg){try{
+ if(window.NX_DIALOG&&NX_DIALOG.toast)NX_DIALOG.toast(msg);
+ else if(window.NX_TOAST)NX_TOAST(msg);}catch(e){}}
+function mergeArchive(a){
+ if(!a||!a.email)return;var m=me();
+ if(!m||m.email!==a.email)return;
+ ['name','username','publicId','bio','avatar','cover','city',
+  'following','collects','blocked','points'].forEach(function(k){
+  if(a[k]!==undefined&&a[k]!==''&&a[k]!=='奈索拉用户')m[k]=a[k];});
+ set('nexcn.me',m);}
+function barText(){
+ if(syncing)return'账号同步中…正在保存到服务器';
+ var t='账号未同步到服务器：'+reason125(lastHttp)+'。';
+ if(nextRetryAt&&nextRetryAt>Date.now())
+  t+='约'+Math.max(1,Math.ceil((nextRetryAt-Date.now())/60000))
+   +'分钟后自动重试。';
+ else if(cachedPw)t+='可点立即重试。';
+ else t+='点右侧输入密码即可同步，不用退出登录。';
+ return t;}
+function render(){
+ try{
+  var old=document.getElementById('nx125bar');
+  var m=me();
+  if(!m||!m.email||synced()||hiddenSession){
+   if(old)old.remove();return;}
+  if(!document.body)return;
+  var bar=old;
+  if(!bar){
+   bar=document.createElement('div');bar.id='nx125bar';
+   bar.style.cssText='position:fixed;left:12px;right:12px;'+
+    'bottom:calc(72px + env(safe-area-inset-bottom));'+
+    'z-index:2147483000;background:rgba(24,17,6,.97);'+
+    'border:1px solid #e08a00;border-radius:12px;'+
+    'padding:10px 12px;color:#ffd9a0;font-size:13px;'+
+    'line-height:1.45;display:flex;flex-wrap:wrap;gap:8px;'+
+    'align-items:center;box-shadow:0 4px 18px rgba(0,0,0,.45)';
+   bar.innerHTML='<span id="nx125txt" style="flex:1;min-width:180px"></span>'
+    +'<button type="button" id="nx125act" style="background:#e08a00;'
+    +'color:#fff;border:0;border-radius:8px;padding:7px 12px;'
+    +'font-size:13px"></button>'
+    +'<button type="button" id="nx125x" style="background:transparent;'
+    +'color:#ffd9a0;border:0;font-size:15px;padding:4px">✕</button>'
+    +'<span id="nx125pwrow" style="display:none;flex-basis:100%;'
+    +'gap:8px;align-items:center">'
+    +'<input id="nx125pw" type="password" autocomplete="current-password" '
+    +'placeholder="输入登录密码同步到服务器" style="flex:1;min-width:160px;'
+    +'padding:8px;border-radius:8px;border:1px solid #e08a00;'
+    +'background:#111;color:#fff;font-size:14px">'
+    +'<button type="button" id="nx125go" style="background:#2e9e5b;'
+    +'color:#fff;border:0;border-radius:8px;padding:8px 14px">同步</button>'
+    +'</span>';
+   document.body.appendChild(bar);
+   document.getElementById('nx125x').addEventListener('click',
+    function(){hiddenSession=true;bar.remove();});
+   document.getElementById('nx125act').addEventListener('click',
+    function(){
+     if(syncing)return;
+     if(cachedPw&&cachedEmail){attempt=0;loginSync125(cachedEmail,cachedPw);}
+     else{var row=document.getElementById('nx125pwrow');
+      if(row){row.style.display='flex';
+       var inp=document.getElementById('nx125pw');
+       if(inp)inp.focus();}}});
+   document.getElementById('nx125go').addEventListener('click',
+    function(){
+     var inp=document.getElementById('nx125pw');
+     var pw=inp?inp.value:'';if(inp)inp.value='';
+     var mm=me();
+     if(!pw){toast('请先输入登录密码');return;}
+     if(mm&&mm.email){attempt=0;loginSync125(mm.email,pw);}});
+  }
+  var txt=document.getElementById('nx125txt');
+  var t=barText();
+  if(txt&&txt.textContent!==t)txt.textContent=t;
+  var act=document.getElementById('nx125act');
+  var label=syncing?'同步中…':(cachedPw?'立即重试':'输入密码同步');
+  if(act&&act.textContent!==label)act.textContent=label;
+ }catch(e){}}
+function schedule(){
+ if(timer){clearTimeout(timer);timer=null;}
+ if(!cachedPw||!shouldRetry125(lastHttp)){nextRetryAt=0;return;}
+ var delay=backoff125(attempt);attempt++;
+ nextRetryAt=Date.now()+delay;
+ timer=setTimeout(function(){timer=null;nextRetryAt=0;
+  if(cachedEmail&&cachedPw&&!synced())
+   loginSync125(cachedEmail,cachedPw);},delay);}
+function postMinimal(email,password){
+ var ctl=(typeof AbortController!=='undefined')?
+  new AbortController():null;
+ var to=ctl?setTimeout(function(){
+  try{ctl.abort();}catch(e){}},45000):0;
+ return fetch(SERVER+'/api/account/login-sync',{method:'POST',
+  signal:ctl?ctl.signal:undefined,
+  headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({email:email,password:password})})
+ .then(function(r){if(to)clearTimeout(to);
+  return r.json().catch(function(){return{};})
+  .then(function(j){return{ok:r.ok,status:r.status,j:j};});})
+ .catch(function(e){if(to)clearTimeout(to);
+  return{ok:false,status:0,j:{}};});}
+function loginSync125(email,password){
+ email=String(email||'').trim().toLowerCase();
+ if(!email||!password)return Promise.resolve(false);
+ if(syncing&&inflight)return inflight;
+ cachedEmail=email;cachedPw=password;syncing=true;
+ hiddenSession=false;render();
+ inflight=postMinimal(email,password).then(function(x){
+  syncing=false;inflight=null;
+  if(x.ok&&x.j&&x.j.token){
+   lastHttp=200;attempt=0;nextRetryAt=0;
+   if(timer){clearTimeout(timer);timer=null;}
+   set('nexcn.serverSession',
+    {email:email,token:x.j.token,at:Date.now()});
+   if(x.j.archive)mergeArchive(x.j.archive);
+   try{localStorage.removeItem('nexcn.archivePending');
+    localStorage.removeItem('nx103syncPending');}catch(e){}
+   cachedPw=null;record('synced');render();
+   toast('账号已同步到服务器');
+   try{if(window.NX70&&NX70.pushArchive)
+    NX70.pushArchive(0);}catch(e){}
+   return true;}
+  lastHttp=x.status;lastFailAt=Date.now();
+  if(x.status===400||x.status===401)cachedPw=null;
+  schedule();record('pending');render();
+  return false;});
+ return inflight;}
+/* 单owner接管:后续所有调用方取到125,不再走115短重试 */
+try{if(window.NX70)NX70.loginSync=loginSync125;}catch(e){}
+try{if(window.NX115)NX115.loginSync=loginSync125;}catch(e){}
+function maybeRetry(){
+ if(synced()||syncing||!cachedPw||!cachedEmail)return;
+ if(nextRetryAt&&Date.now()<nextRetryAt)return;
+ if(!nextRetryAt&&Date.now()-lastFailAt<60000)return;
+ if(timer){clearTimeout(timer);timer=null;}
+ nextRetryAt=0;loginSync125(cachedEmail,cachedPw);}
+try{window.addEventListener('online',maybeRetry);}catch(e){}
+try{document.addEventListener('visibilitychange',function(){
+ if(document.visibilityState==='visible'){render();maybeRetry();}});
+}catch(e){}
+render();
+setInterval(render,1500);
+window.NX125={ver:VER,loginSync:loginSync125,
+ reason:reason125,backoff:backoff125,
+ shouldRetry:shouldRetry125,
+ state:function(){return{ver:VER,synced:synced(),
+  syncing:syncing,lastHttp:lastHttp,
+  reason:reason125(lastHttp),attempt:attempt,
+  nextRetryAt:nextRetryAt,hasCachedPw:!!cachedPw,
+  recorded:ls('nx125sync',null),
+  barVisible:!!document.getElementById('nx125bar'),
+  badgeShown:false,privateChatTouched:false};}};
+})();
+/*NX125_END*/

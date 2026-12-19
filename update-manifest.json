@@ -3,18 +3,18 @@
  "app": "nexora-china",
  "files": [
   {
-   "hash": "c81968aa864fee0856ea291ab419efac0a89a4fa284339a655892c1a21b58c60",
+   "hash": "03c625a830a2743f08982a7e41a2e0ef92c3cc684af542e506b1f5dcb9339e42",
    "mirrors": [
     "https://gh-proxy.org/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
     "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
     "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
    ],
    "path": "maint-20261216.js",
-   "size": 788220,
+   "size": 798013,
    "url": "https://gh-proxy.org/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
   },
   {
-   "hash": "8def9ab37ab33d33cb1ae0150868d4f17c5daa6385cba4bc9919ce590e034e21",
+   "hash": "5e8020eaf9908ec78b42df70c36aebc63c770dd064a4a084b7258ab95572b5dc",
    "mirrors": [
     "https://gh-proxy.org/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maintenance.json",
     "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maintenance.json",
@@ -25,10 +25,10 @@
    "url": "https://gh-proxy.org/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maintenance.json"
   }
  ],
- "generatedAt": "2026-12-19T06:17:55Z",
+ "generatedAt": "2026-12-19T07:05:09Z",
  "minShellVersion": 36,
- "notes": "124语音输入单owner:旧原生handler拦截致ASR兜底永不执行,vivo原生坏=死路;优先录音服务器ASR,不可用切原生,记住聚焦输入框上屏;123首帧/121单owner/122精选/120私信/118广场/115同步保留,版本号不显示",
- "resourceVersion": "4.18.124",
+ "notes": "125账号同步失败常驻人话原因条+403/429/5xx/网络长退避1/5/15/30分钟内存密码补推+条内输密码一键同步不用退出;124语音/123首帧/121单owner/122精选/120私信/118广场保留,版本号不显示",
+ "resourceVersion": "4.18.125",
  "shellVersion": 72,
  "targetVersion": "4.18.6",
  "updatePolicy": {
