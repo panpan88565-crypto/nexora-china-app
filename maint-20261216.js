@@ -5440,6 +5440,7 @@ try{var st=document.createElement('style');st.id='nxFeatBadge66Style';
 function slideId(slide,v){
  var src=(v&&(v.currentSrc||v.getAttribute('src')||''))+' '
   +(v?v.getAttribute('poster')||'':'')+' '
+  +(slide.getAttribute('data-vslide')||'')+' ' /* NX104 */
   +(slide.getAttribute('data-video-id')||slide.getAttribute('data-id')||'');
  var m=src.match(/internal-(\d{1,4})/);return m?+m[1]:0;}
 function isFeatured(slide,v){
@@ -6086,8 +6087,10 @@ function badgeCleanup(){
     var badge=slide.querySelector('.nx66-feat');
     if(slide.getAttribute('data-psa')){
      if(badge)badge.remove();return;}
-    if(id&&!isFeaturedId(id)&&badge)badge.remove();
-    if(id&&isFeaturedId(id)&&!badge)needDecorate=true;});
+    var featAuthor=slide.getAttribute('data-author-id')==='bot-jingxuan'
+     ||/奈索拉精选/.test(slide.textContent||''); /* NX104作者豁免 */
+    if(id&&!isFeaturedId(id)&&!featAuthor&&badge)badge.remove();
+    if(((id&&isFeaturedId(id))||featAuthor)&&!badge)needDecorate=true;});
   if(needDecorate&&window.NX_FEATBADGE66
      &&NX_FEATBADGE66.decorate)NX_FEATBADGE66.decorate();
  }catch(e){}}
@@ -11783,4 +11786,110 @@ window.NX103={ver:VER,authShouldRetry:authShouldRetry,
    nx75:window.NX75&&NX75.state?NX75.state():null,
    nx84:window.NX84&&NX84.state?NX84.state():null,
    badgeShown:false,privateChatTouched:false};}};
+})();
+/* NX104 4.18.104 精选标识恢复(用户2026-12-19:平台优秀作品精选标识不见了)
+   根因:①NX67 badgeCleanup只认41条名单id,作者已是奈索拉精选但id不在
+   名单(或id解析不到)的条,徽章刚被NX66建好就被清理删掉;
+   ②NX66 slideId不看data-vslide,本地仓blob源src里没有internal-id,
+   只剩作者文字兜底,与①叠加即消失。截图条正是@奈索拉精选无标识。
+   104原地修(build104.py):NX66 slideId补data-vslide;NX67清理加作者
+   豁免(奈索拉精选/bot-jingxuan不删、缺徽章触发重建)。
+   本模块兜底巡检600ms:精选判定=id在41名单 或 作者奈索拉精选/
+   bot-jingxuan 或 本地库post.featured;徽章挂.videometa作者行正下方
+   (文案上方,72定稿位置),无meta回退slide左下;CSS强制可见;
+   slide复用换成非精选条时摘掉徽章,不误挂;重复徽章只留一个;
+   点徽章跳精选板块。不碰src/play/账号/广场/私聊,版本号不显示。 */
+(function(){'use strict';
+if(window.__NX418104)return;window.__NX418104=1;
+var VER='4.18.104';
+var FEAT={622:1,623:1,624:1,625:1,626:1,629:1,633:1,641:1,643:1,651:1,
+ 653:1,655:1,656:1,657:1,658:1,659:1,660:1,661:1,663:1,664:1,665:1,
+ 666:1,667:1,668:1,669:1,670:1,671:1,672:1,673:1,674:1,675:1,676:1,
+ 677:1,678:1,679:1,681:1,682:1,683:1,684:1,776:1,777:1};
+try{var style=document.createElement('style');style.id='nx104Style';
+ style.textContent=
+  '.videoslide .nx66-feat{visibility:visible!important;opacity:1!important}'
+  +'.videometa .nx66-feat{display:inline-flex!important}'
+  +'.videoslide>.nx66-feat{display:inline-flex!important}';
+ (document.head||document.documentElement).appendChild(style);}catch(e){}
+function decide(o){ /* 纯函数,桩测 */
+ o=o||{};
+ if(o.psa)return false;
+ var m=String(o.id==null?'':o.id).match(/internal-(\d+)/);
+ if(m&&FEAT[+m[1]])return true;
+ if(o.authorId==='bot-jingxuan')return true;
+ if(/奈索拉精选/.test(o.authorText||''))return true;
+ if(o.postFeatured)return true;
+ return false;}
+function postMap(){var m={};try{var db=JSON.parse(
+ localStorage.getItem('nexcn.localdb')||'null');
+ ((db&&db.posts)||[]).forEach(function(p){if(p&&p.id)m[p.id]=p;});
+ }catch(e){}return m;}
+function slideInfo(slide,map){
+ var v=slide.querySelector('video');
+ var src=((v&&(v.currentSrc||v.getAttribute('src')||''))+' '
+  +(v?v.getAttribute('poster')||'':'')+' '
+  +(slide.getAttribute('data-vslide')||'')+' '
+  +(slide.getAttribute('data-video-id')||'')+' '
+  +(slide.getAttribute('data-id')||''));
+ var authorEl=slide.querySelector('.nx-author,.videometa');
+ var p=map[slide.getAttribute('data-vslide')]||{};
+ return{id:src,psa:!!slide.getAttribute('data-psa'),
+  authorId:slide.getAttribute('data-author-id')||p.authorId||'',
+  authorText:(authorEl?authorEl.textContent:'')+' '+(p.author||''),
+  postFeatured:!!(p.featured||p.featuredBoard)};}
+function openFeaturedBoard(){
+ try{if(window.NX411&&window.NX411.openFeatured){
+  window.NX411.openFeatured();return;}}catch(e){}
+ try{if(window.NX_FEATBADGE66&&NX_FEATBADGE66.openFeaturedBoard){
+  NX_FEATBADGE66.openFeaturedBoard();return;}}catch(e){}
+ var b=document.querySelector('#nxTopbar [data-nx="featured"]');
+ if(b)b.click();}
+function makeBadge(){
+ var f=document.createElement('div');
+ f.className='nx66-feat nx104-feat';
+ f.setAttribute('role','button');
+ f.setAttribute('aria-label','奈索拉平台优秀作品精选,进入精选板块');
+ f.innerHTML='<img src="assets/logo-nexora-cn.png" alt="" '
+  +'onerror="this.onerror=null;this.src=\'assets/icon-192.png\'">'
+  +'<span>奈索拉平台优秀作品精选</span>'
+  +'<span class="nx66-arrow">›</span>';
+ ['pointerdown','touchstart','click'].forEach(function(ev){
+  f.addEventListener(ev,function(e){
+   e.stopPropagation();e.preventDefault();
+   if(ev==='click')openFeaturedBoard();},true);});
+ return f;}
+function decorate(){
+ var map=null,shown=0;
+ document.querySelectorAll('#videoFeed .videoslide,.videoslide')
+ .forEach(function(slide){
+  if(!map)map=postMap();
+  var feat=decide(slideInfo(slide,map));
+  var badges=slide.querySelectorAll('.nx66-feat');
+  if(!feat){badges.forEach(function(b){
+    if(b.classList.contains('nx104-feat'))b.remove();});return;}
+  var badge=badges[0]||null;
+  for(var i=1;i<badges.length;i++)badges[i].remove();
+  if(!badge){badge=makeBadge();}
+  if(!badge.textContent.trim()){ /* 空徽章残留重建内容 */
+   var nb=makeBadge();badge.replaceWith(nb);badge=nb;}
+  badge.style.display='inline-flex';
+  badge.style.visibility='visible';badge.style.opacity='1';
+  var meta=slide.querySelector('.videometa');
+  var row=meta&&meta.querySelector('.nx-author-row');
+  if(row){if(badge.previousElementSibling!==row)
+    row.insertAdjacentElement('afterend',badge);}
+  else if(meta){var cap=meta.querySelector('.nx-caption');
+   if(cap&&badge.nextElementSibling!==cap)
+    cap.insertAdjacentElement('beforebegin',badge);
+   else if(badge.parentNode!==meta)meta.appendChild(badge);}
+  else if(badge.parentNode!==slide)slide.appendChild(badge);
+  shown++;});
+ return shown;}
+try{decorate();setInterval(decorate,600);}catch(e){}
+window.NX104={ver:VER,decide:decide,decorate:decorate,
+ state:function(){var n=0;try{n=document.querySelectorAll(
+   '.videoslide .nx66-feat').length;}catch(e){}
+  return{ver:VER,badgesInDom:n,badgeShown:false,
+   privateChatTouched:false};}};
 })();
