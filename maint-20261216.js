@@ -15198,3 +15198,109 @@ window.NX141={ver:'4.18.141',
   badgeShown:false,privateChatTouched:false};}};
 })();
 /*NX141_END*/
+
+/* NX142 4.18.142 加速工具第一批(用户18:54-18:56:现阶段要进了
+   APP提升带宽速度/加速视频加载/可持续协助优化的工具,多找找)。
+   实查141包的漏项:preconnect只热了r2.dev/gh-proxy/Worker,
+   139/140新绑的cdn/cdn2/media/video四子域一个都没预连接——
+   首播仍要现付DNS+TCP+TLS握手;全包fetchpriority为0处,封面
+   与后台图同优先级抢连接;封面img单域名失败无容错(灰黑屏连
+   封面都加载不出时只能等);无任何真实加载耗时统计,优化靠猜。
+   VM实测(2026-12-19 18:5x):video子域360首段206/cf-cache
+   HIT/Cache-Control immutable 30天,边缘缓存已生效。
+   142(零额外下载/无interval/不叠看门狗/不清登录/不显版本号):
+   1)四CDN子域preconnect(plain+anonymous两种凭据模式,分别对
+     应video元素no-cors与fetch CORS)+dns-prefetch,进APP即热
+     连接,首播/切线少付握手;
+   2)封面img跨域名容错:已知域名(cdn/cdn2/media/video/r2.dev)
+     加载失败自动轮换同路径下一域名,最多4次,不动video src
+     (NX75唯一调度不变);
+   3)可见封面fetchPriority=high、离屏=low(IntersectionObserver
+     事件驱动),带宽先给眼前这条;
+   4)本地RUM:PerformanceObserver统计mp4/图片真实耗时/慢加载
+     (>3s)数/传输量,只存本机localStorage不外发,NX142.state()
+     供持续优化取证。 */
+(function(){'use strict';if(window.__NX142)return;window.__NX142=1;
+var HOSTS142=['cdn.wanglingyouwelcomeyou.xyz',
+ 'cdn2.wanglingyouwelcomeyou.xyz','media.wanglingyouwelcomeyou.xyz',
+ 'video.wanglingyouwelcomeyou.xyz',
+ 'pub-10124ffe502d48efbfe5c6a143c7a1c3.r2.dev'];
+var warmed142=0,coverFix142=0,prio142=0;
+try{var head142=document.head||document.documentElement;
+ HOSTS142.slice(0,4).forEach(function(h){
+  [['preconnect',''],['preconnect','anonymous'],['dns-prefetch','']]
+  .forEach(function(cfg){
+   var l=document.createElement('link');l.rel=cfg[0];
+   l.href='https://'+h;if(cfg[1])l.crossOrigin=cfg[1];
+   head142.appendChild(l);warmed142++;});});}catch(e){}
+/* 封面跨域名容错(仅img,不碰video调度) */
+document.addEventListener('error',function(e){
+ var t=e.target;if(!t||t.tagName!=='IMG')return;
+ var src=t.getAttribute('src')||'';
+ var m=src.match(/^https:\/\/([^\/]+)(\/.*)$/);if(!m)return;
+ var idx=HOSTS142.indexOf(m[1]);if(idx<0)return;
+ var tries=parseInt(t.dataset.nx142try||'0',10);
+ if(tries>=4)return;
+ t.dataset.nx142try=String(tries+1);coverFix142++;
+ t.src='https://'+HOSTS142[(idx+1)%HOSTS142.length]+m[2];
+},true);
+/* 可见封面高优先级 */
+try{if(window.IntersectionObserver){
+ var io142=new IntersectionObserver(function(entries){
+  entries.forEach(function(en){
+   var img=en.target;
+   try{img.fetchPriority=en.isIntersecting?'high':'low';prio142++;}
+   catch(e){}});},{rootMargin:'200px 0px'});
+ var seen142=(window.WeakSet)?new WeakSet():null;
+ var scan142=function(){
+  Array.prototype.forEach.call(
+   document.querySelectorAll('.videoslide img,img[class*="cover"]'),
+   function(img){
+    if(seen142){if(seen142.has(img))return;seen142.add(img);}
+    io142.observe(img);});};
+ scan142();
+ if(window.MutationObserver){
+  var mo142=null,timer142=0;
+  mo142=new MutationObserver(function(){
+   clearTimeout(timer142);timer142=setTimeout(scan142,300);});
+  mo142.observe(document.documentElement,
+   {childList:true,subtree:true});}
+}}catch(e){}
+/* 本地RUM统计(不外发,零带宽) */
+var rum142={mp4:{n:0,slow:0,ms:0,bytes:0},
+ img:{n:0,slow:0,ms:0,bytes:0}};
+try{var saved142=JSON.parse(localStorage.getItem('nx142rum')||'null');
+ if(saved142&&saved142.mp4&&saved142.img)rum142=saved142;}catch(e){}
+var saveTimer142=0;
+function save142(){clearTimeout(saveTimer142);
+ saveTimer142=setTimeout(function(){
+  try{localStorage.setItem('nx142rum',JSON.stringify(rum142));}
+  catch(e){}},2000);}
+try{if(window.PerformanceObserver){
+ var po142=new PerformanceObserver(function(list){
+  list.getEntries().forEach(function(en){
+   var kind=/\.mp4(\?|$)/.test(en.name)?'mp4':
+    /\.(jpg|jpeg|png|webp)(\?|$)/i.test(en.name)?'img':null;
+   if(!kind)return;var r=rum142[kind];r.n++;
+   r.ms+=Math.round(en.duration||0);
+   if((en.duration||0)>3000)r.slow++;
+   r.bytes+=en.transferSize||0;});
+  save142();});
+ po142.observe({entryTypes:['resource']});
+}}catch(e){}
+window.NX142={ver:'4.18.142',
+ state:function(){
+  var c=(navigator&&navigator.connection)||{};
+  function avg(r){return r.n?Math.round(r.ms/r.n):0;}
+  return{ver:'4.18.142',warmedLinks:warmed142,
+   coverHostFixes:coverFix142,prioSets:prio142,
+   net:{type:c.effectiveType||'',downlink:c.downlink||0,
+    saveData:!!c.saveData},
+   rum:{mp4:{n:rum142.mp4.n,slow:rum142.mp4.slow,
+     avgMs:avg(rum142.mp4),bytes:rum142.mp4.bytes},
+    img:{n:rum142.img.n,slow:rum142.img.slow,
+     avgMs:avg(rum142.img),bytes:rum142.img.bytes}},
+   nx141:window.NX141&&NX141.state?NX141.state():null,
+   badgeShown:false,privateChatTouched:false};}};
+})();
+/*NX142_END*/
