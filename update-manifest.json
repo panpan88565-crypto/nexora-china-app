@@ -3,7 +3,7 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "85e406dc8aa31a5ce8e6b8facf3b51ad948bf26cec8c38d0754f16a2b70409e6",
+      "hash": "fa9ee19f9664b82a87d4460e2ec73db72254bbd1261fa2caf2c309c5557d4f40",
       "mirrors": [
         "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
@@ -11,14 +11,14 @@
         "https://fastly.jsdelivr.net/gh/panpan88565-crypto/nexora-china-app@main/maint-20261216.js"
       ],
       "path": "maint-20261216.js",
-      "size": 831599,
+      "size": 837678,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     }
   ],
-  "generatedAt": "2026-12-20T02:30:00+08:00",
+  "generatedAt": "2026-12-20T02:40:00+08:00",
   "minShellVersion": 36,
-  "notes": "清洁资源热更新（非APK更新）：回到六兆基线，视频/精选/种子/广场/账号数据原样保留。",
-  "resourceVersion": "4.18.177",
+  "notes": "资源热更新（非APK更新）：视频页根布局全宽适配，清除右侧白边；视频/精选/种子/广场/账号数据原样保留。",
+  "resourceVersion": "4.18.178",
   "shellVersion": 72,
   "targetVersion": "4.18.6",
   "updatePolicy": {
