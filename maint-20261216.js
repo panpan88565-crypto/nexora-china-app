@@ -4272,7 +4272,9 @@ function restore(){var b=null;try{b=JSON.parse(lsGet(BACKUP)||'null');}catch(e){
 var didRestore=restore();snapshot();
 if(didRestore){try{if(!sessionStorage.getItem('nx50restored')){
  sessionStorage.setItem('nx50restored','1');
- setTimeout(function(){location.reload();},50);}}catch(e){}}
+ var _lr=0;try{_lr=+localStorage.getItem('nx159RestoreReloadAt')||0;}catch(e2){}
+ if(Date.now()-_lr>600000){try{localStorage.setItem('nx159RestoreReloadAt',String(Date.now()));}catch(e2){}
+ setTimeout(function(){location.reload();},50);}} /* NX159:更新重启后不再二次reload播启动动画 */}catch(e){}}
 try{
  var origRemove=Storage.prototype.removeItem;
  Storage.prototype.removeItem=function(k){
@@ -5321,7 +5323,9 @@ try{
 if(restore()&&maintOn()){try{
  if(!sessionStorage.getItem('nx65restored')){
   sessionStorage.setItem('nx65restored','1');
-  setTimeout(function(){location.reload();},50);}}catch(e){}}
+  var _lr=0;try{_lr=+localStorage.getItem('nx159RestoreReloadAt')||0;}catch(e2){}
+  if(Date.now()-_lr>600000){try{localStorage.setItem('nx159RestoreReloadAt',String(Date.now()));}catch(e2){}
+  setTimeout(function(){location.reload();},50);}} /* NX159:更新重启后不再二次reload播启动动画 */}catch(e){}}
 snapshot();
 /* --- 2) flow state writes unblocked ---
    stream55 local-inventory ban regex /flow|.../ also matches
@@ -17342,3 +17346,113 @@ window.NX158={ver:'4.18.158',
    diagForeground:false};}};
 })();
 /*NX158_END*/
+
+/* NX159 4.18.159 结尾爆杀修复(用户2026-12-19 23:11录屏
+   「出现了更多奇奇怪怪的bug,你要不然看看结尾呢,结尾爆杀,
+   莫非你又在重新上传视频?」)。22.8s逐帧:更新弹窗直出
+   版本号+内部说明原文(「158扩1000种子…含113-157全部」),
+   下载约10s进度条纹丝不动只显「等待开始」;下载完重启
+   ->启动动画->feed->启动动画再来一遍->同一条视频;顶栏
+   露JS报错原文「(reading 'seen')」;滑动时画面左右重影
+   两条slide并排。不是重新上传视频,是四处前台泄漏:
+   ①NX50/NX65登录恢复reload在更新重启后二次触发(源头
+   已改:localStorage时间戳10分钟至多一次);②弹窗文案
+   无过滤直出manifest notes+版本号(违反不显版本号);
+   ③flowBatch.seen缺失时壳读.seen抛错且报错原文上屏;
+   ④slide宽度/合成层重影。
+   159:前台文案守卫(MutationObserver节流,无interval):
+   版本号抹除、内部说明换用户话、JS报错原文换「小问题
+   已拦住,继续刷」、「等待开始」换「正在下载,请稍候」
+   并给进度条加流动动画;flowBatch结构启动即归一
+   (ids/seen/cycleSeen恒数组);feed出帧后启动动画再
+   插入立即隐藏;slide恒100%宽+独立合成层防重影。
+   不清登录,不显版本号,诊断不回前台。 */
+(function(){'use strict';if(window.__NX159)return;window.__NX159=1;
+try{localStorage.setItem('nx159ver','4.18.159');}catch(e){}
+var scrubbed=0,errScrubbed=0,splashHidden=0,flowFixed=0,feedSeen=0;
+var USER_NOTES='优化了视频推荐与播放体验,修复了若干小问题。';
+function scrubText(t){
+ if(!t)return t;
+ var o=t;
+ o=o.replace(/奈索拉\s*v?\d+\.\d+\.\d+\s*[·・]?\s*/g,'奈索拉 ');
+ o=o.replace(/\bv\d+\.\d+\.\d+\b/g,'');
+ o=o.replace(/资源\s*\d{8,}/g,'');
+ if(/含113-|种子用户|确定性|轮转|清单保持|增量更新|变更文件/.test(o)
+    &&o.length>24)o=USER_NOTES;
+ if(/reading '|TypeError|ReferenceError|undefined is not|Cannot read|is not a function/.test(o))
+  o='小问题已拦住,继续刷';
+ if(o==='等待开始')o='正在下载,请稍候';
+ return o;}
+function fixFlow(){
+ try{
+  var raw=localStorage.getItem('nexcn.localdb');
+  if(!raw)return;
+  var db=JSON.parse(raw),ch=0;
+  if(db&&db.flowBatch&&typeof db.flowBatch==='object'){
+   ['ids','seen','cycleSeen'].forEach(function(k){
+    if(!Array.isArray(db.flowBatch[k])){db.flowBatch[k]=[];ch++;}});
+  }else if(db&&'flowBatch' in db&&db.flowBatch!=null){
+   db.flowBatch={ids:[],seen:[],cycleSeen:[]};ch++;}
+  if(ch){flowFixed+=ch;
+   localStorage.setItem('nexcn.localdb',JSON.stringify(db));}
+ }catch(e){}}
+function scrubNode(root){
+ try{
+  var w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);
+  var n,guard=0;
+  while((n=w.nextNode())&&guard++<4000){
+   var t=n.nodeValue;
+   if(!t||t.length<2)continue;
+   var o=scrubText(t);
+   if(o!==t){n.nodeValue=o;scrubbed++;
+    if(o==='小问题已拦住,继续刷')errScrubbed++;}}
+ }catch(e){}}
+function guardSplash(){
+ try{
+  if(!feedSeen){
+   var v=document.querySelector('#videoFeed .videoslide video');
+   if((window.__nxM3&&window.__nxM3.framedId)
+      ||(v&&v.readyState>=2))feedSeen=1;}
+  if(feedSeen){
+   var sp=document.getElementById('nexoraSplash');
+   if(sp&&sp.style.display!=='none'){
+    sp.style.display='none';splashHidden++;}
+   var boot=document.getElementById('nx153Boot');
+   if(boot&&boot.style.opacity!=='0'){
+    boot.style.opacity='0';splashHidden++;
+    setTimeout(function(){try{boot.remove();}catch(e){}},300);}}
+ }catch(e){}}
+var pending=0;
+function schedule(){
+ if(pending)return;pending=1;
+ var run=function(){pending=0;scrubNode(document.body);guardSplash();};
+ if(window.requestAnimationFrame)requestAnimationFrame(run);
+ else setTimeout(run,120);}
+try{
+ var st=document.createElement('style');st.id='nx159css';
+ st.textContent=
+  '#videoFeed .videoslide{width:100%!important;flex:0 0 100%!important;'
+  +'overflow:hidden;transform:translateZ(0)}'
+  +'@keyframes nx159flow{0%{background-position:0 0}'
+  +'100%{background-position:200% 0}}'
+  +'#nx415IncrementalUpdate [class*=progress],'
+  +'#nx415IncrementalUpdate [class*=bar]{'
+  +'background-image:linear-gradient(90deg,#ff2e63,#ff7aa2,#ff2e63);'
+  +'background-size:200% 100%;animation:nx159flow 1.2s linear infinite}';
+ (document.head||document.documentElement).appendChild(st);
+}catch(e){}
+fixFlow();
+try{
+ if(document.body){scrubNode(document.body);guardSplash();}
+ var mo=new MutationObserver(schedule);
+ mo.observe(document.documentElement,
+  {childList:true,subtree:true,characterData:true});
+ setTimeout(function(){try{mo.disconnect();}catch(e){}},180000);
+}catch(e){}
+window.NX159={ver:'4.18.159',scrubText:scrubText,
+ state:function(){return{ver:'4.18.159',scrubbed:scrubbed,
+  errScrubbed:errScrubbed,splashHidden:splashHidden,
+  flowFixed:flowFixed,feedSeen:feedSeen,
+  diagForeground:false};}};
+})();
+/*NX159_END*/

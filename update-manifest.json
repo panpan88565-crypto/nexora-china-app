@@ -3,7 +3,7 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "d5e4fd0831279d66598bdf5459ed11e1bbbc3b86c6ff336a4f8c823907b53386",
+      "hash": "cfa1023c86b0d7e8408dbbc8c044a4d6551bfb5f4825a74bbbf0b6c502cb9040",
       "mirrors": [
         "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
@@ -11,14 +11,14 @@
         "https://fastly.jsdelivr.net/gh/panpan88565-crypto/nexora-china-app@main/maint-20261216.js"
       ],
       "path": "maint-20261216.js",
-      "size": 976920,
+      "size": 982367,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     }
   ],
   "generatedAt": "2026-12-19T23:20:00+08:00",
   "minShellVersion": 36,
-  "notes": "158:扩1000种子:非精选775条确定性随机轮转1000个种子用户(775人各1条,225空位预留新视频;251-1000号领到视频时补建资料),>817新入库先填空位再均衡,精选42/公益10/发布日期不变;清单保持单文件;含113-157全部",
-  "resourceVersion": "4.18.158",
+  "notes": "优化了视频推荐与播放体验,修复了若干小问题。",
+  "resourceVersion": "4.18.159",
   "shellVersion": 72,
   "targetVersion": "4.18.6",
   "updatePolicy": {
