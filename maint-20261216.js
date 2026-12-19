@@ -15728,8 +15728,7 @@ if(!bridge){window.NX145={ver:'4.18.145',native:false,
  state:function(){return{ver:'4.18.145',native:false};}};return;}
 try{var st=document.createElement('style');st.id='nx145Style';
  st.textContent=
-  'body.nx-m3-on #videoFeed,body.nx-m3-on .videoslide{background:transparent!important}'
- +'body.nx-m3-on .videoslide video{opacity:0!important}';
+  'html:has(body.nx-m3-on),body.nx-m3-on,body.nx-m3-on.nx-immersive,body.nx-m3-on.nx-feed,body.nx-m3-on main,body.nx-m3-on #page-feed,body.nx-m3-on #videoSection,body.nx-m3-on #videoFeed,body.nx-m3-on .videofeed,body.nx-m3-on .videoslide,body.nx-m3-on .videoslide.nx-audio-only{background:transparent!important;background-image:none!important}body.nx-m3-on .videoslide .nx-blur-fill{display:none!important}body.nx-m3-on .videoslide video{opacity:0!important;background:transparent!important}'; /* NX147全祖先链透明,防黑底盖原生画面 */
  (document.head||document.documentElement).appendChild(st);}catch(e){}
 function slides(){try{return Array.prototype.slice.call(
  document.querySelectorAll('#videoFeed .videoslide'));}catch(e){return[];}}
@@ -15924,3 +15923,54 @@ window.NX146={ver:'4.18.146',state:function(){
   nx145:window.NX145&&NX145.state?NX145.state():null};}};
 })();
 /*NX146_END*/
+
+
+/* NX147 4.18.147 没画面只有声音(用户2026-12-19 22:02录屏:
+   封面正常出、随后变灰黑屏,声音有了;不要把播放源展示在
+   前台)。录屏逐秒核:首条灰底进度走、滑到第二条封面出
+   约2秒后变灰底——封面是framed后被藏的,说明原生已出帧
+   在播,只是画面看不见。根因:145把Surface放在透明WebView
+   下层,透明CSS却只写了#videoFeed/.videoslide两层;祖先链
+   body(index inline background:#000)/main/#page-feed/
+   #videoSection/.videofeed在v416/v4176/v41714里全是
+   background:#000!important不透明底(body.nx-immersive main/
+   #page-feed/#videoSection、body.nx-feed .videofeed等),
+   DOM这层黑底盖在Surface上面,封面一藏就只剩黑/灰底+
+   声音。147:原生接管期(body.nx-m3-on,145起播加/stop摘)
+   全祖先链+slide+nx-audio-only背景透明、blur-fill垫底图
+   隐藏、DOM video透明;meta/rail/topbar/bottomnav与
+   slide::after底部渐变(UI层)不动。源头已改145样式串,
+   本模块再注入同款#nx147Style兜底资源热更新(旧145样式
+   同页存活时后注入同特异性!important覆盖)。无interval/
+   observer,不叠看门狗,不动播放调度/切线/封面藏显时机,
+   不清登录,不显版本号,诊断不回前台(146口径不变)。
+   state()只在控制台报各祖先层计算背景供取证。
+   诚实边界:真机未验;若147后仍无画面,下一步查壳层
+   SurfaceView z-order/WebView硬件加速,不是再改CSS。 */
+(function(){'use strict';if(window.__NX147)return;window.__NX147=1;
+try{localStorage.setItem('nx147ver','4.18.147');}catch(e){}
+var CSS147='html:has(body.nx-m3-on),body.nx-m3-on,body.nx-m3-on.nx-immersive,body.nx-m3-on.nx-feed,body.nx-m3-on main,body.nx-m3-on #page-feed,body.nx-m3-on #videoSection,body.nx-m3-on #videoFeed,body.nx-m3-on .videofeed,body.nx-m3-on .videoslide,body.nx-m3-on .videoslide.nx-audio-only{background:transparent!important;background-image:none!important}body.nx-m3-on .videoslide .nx-blur-fill{display:none!important}body.nx-m3-on .videoslide video{opacity:0!important;background:transparent!important}';
+var injected=false;
+try{if(!document.getElementById('nx147Style')){
+ var st=document.createElement('style');st.id='nx147Style';
+ st.textContent=CSS147;
+ (document.head||document.documentElement).appendChild(st);
+ injected=true;}}catch(e){}
+function bg147(sel){
+ try{var el=sel==='body'?document.body
+   :document.querySelector(sel);
+  if(!el||!window.getComputedStyle)return null;
+  return getComputedStyle(el).backgroundColor;}catch(e){return null;}}
+window.NX147={ver:'4.18.147',state:function(){
+ return{ver:'4.18.147',injected:injected,
+  m3On:!!(document.body&&document.body.classList&&
+   document.body.classList.contains('nx-m3-on')),
+  bg:{body:bg147('body'),main:bg147('main'),
+   pageFeed:bg147('#page-feed'),
+   videoSection:bg147('#videoSection'),
+   videoFeed:bg147('#videoFeed'),
+   slide:bg147('.videoslide')},
+  nx145:window.NX145&&NX145.state?NX145.state():null,
+  diagForeground:false};}};
+})();
+/*NX147_END*/
