@@ -7116,7 +7116,7 @@ function candidates(id){if(!id)return[];var p=pad81(id);
  var cn102=(+id>=1&&+id<=586)?CN+'/media/media-v1/internal-'+p+'.mp4':null;
  var s360=null;try{if(+id>=1&&+id<=827)s360=R2+'/media-low-v2/internal-'+p+'-360.mp4';}catch(e){}
  var weak117=false;try{var c117=navigator.connection||{};var et117=String(c117.effectiveType||'');var t117=+localStorage.getItem('nx117weak')||0;weak117=et117==='slow-2g'||et117==='2g'||et117==='3g'||(c117.downlink>0&&c117.downlink<1.2)||(t117>0&&(Date.now()-t117)<600000);}catch(e){}
- var head117=s360?(weak117?[s360,low102]:[low102,s360]):[low102]; /* NX117弱网360首位,正常低首位360后备 */
+ var head117=s360?[s360,low102]:[low102]; /* NX123:360全库首位(~44KB/s),低码率第二线;blob本地仍最前 */
  var all=head117.concat(cn102?[cn102]:[],hls92?[hls92]:[],net); /* NX102:R2低码率优先,<=586杭州原画后备,其后HLS样本/gh-proxy原画镜像/低重试/github原画 */
  return bl?[bl].concat(all):all;} /* NX102:本地仓blob(低码率)首位秒开,R2低码率次之,杭州后备,失败有限切线 */
 /* 纯决策函数(可单测):输入当前条状态,输出唯一动作 */
@@ -7173,7 +7173,7 @@ function applyLine(v,s,idx,why){
  pos=Math.max(pos,s.maxPos110||0); /* NX110同条最大位置不丢 */
  try{var dur110=v.duration;
   if(isFinite(dur110)&&dur110>0&&pos>dur110-1)pos=0;}catch(e){}
- s.idx=idx;s.stallSince=0;s.lastTime=-1;
+ s.idx=idx;s.stallSince=0;s.lastTime=-1;s.lineAt123=Date.now(); /* NX123硬截止基准 */
  setSrcRaw(v,list[idx]);
  try{v.preload='auto';}catch(e){}
  if(pos>0.05){var seekTries=0,seek=function(){try{
@@ -7357,11 +7357,17 @@ function tick(){
     if(s.autoTimer){clearTimeout(s.autoTimer);s.autoTimer=0;}
     s.autoRounds=0;warmNext(ss,ci,v);return;} /* NX103出帧清自动重试 */
    if(userPaused(v)||v.ended){s.stallSince=0;return;}
+   if(!s.lineAt123)s.lineAt123=now;
+   if(!s.framed&&v.readyState<2&&ahead<2&&now-s.lineAt123>2000){
+    /* NX123首帧硬截止:涓流增长不再重置,2s未出帧必切线 */
+    if(s.switches<MAX_SWITCH){if(applyLine(v,s,s.idx+1,'hard2s'))s.switches++;}
+    else autoRetry103(slide,v,s);
+    return;}
    if(!s.stallSince)s.stallSince=now;
    var act=decide({userPaused:false,ended:v.ended,hidden:false,
     detailPlaying:false,error:!!v.error,noSource:v.networkState===3,
     playing:false,bufferedAhead:ahead,paused:v.paused,
-    readyState:v.readyState,switchMs:v.readyState<2?2500:SWITCH_MS/*NX121首帧2.5s*/, /* NX105首帧7s */
+    readyState:v.readyState,switchMs:v.readyState<2?2000:SWITCH_MS/*NX123首帧硬截止2s*/, /* NX105首帧7s */
     bufferedGrowth:growth101,framed:s.framed, /* NX110 */
     stallMs:now-s.stallSince,switches:s.switches}); /* NX101:首帧12s耐心,缓冲涨不切,NO_SOURCE/error立即切 */
    if(act==='play'){/*NX119 play归119*/}
@@ -11968,8 +11974,8 @@ function chain105(id,origUrl,blobUrl){ /* 纯函数,桩测:与playFeatured同口
  var GH='https://github.com/panpan88565-crypto/nexora-china-app'
   +'/releases/download/media-v1/internal-'+p+'.mp4';
  var out=[];
- [blobUrl,R2+'/media-low-v1/internal-'+p+'-low.mp4',
-  R2+'/media-low-v2/internal-'+p+'-360.mp4',
+ [blobUrl,R2+'/media-low-v2/internal-'+p+'-360.mp4',
+  R2+'/media-low-v1/internal-'+p+'-low.mp4',
   R2+'/media-low-v1/internal-'+p+'-low.mp4?r=105',
   'https://gh-proxy.org/'+GH,origUrl,GH].forEach(function(u){
    if(u&&out.indexOf(u)<0)out.push(u);});
@@ -13974,3 +13980,6 @@ window.NX121={ver:VER,decide:decide121,switchMs:switchMs121,
 
 /* NX122 4.18.122 精选PPT卡帧修:777源30fps正常,精选播时信息流后台抢带宽/解码+播中卡帧无切线救援。打开精选暂停信息流;chain加360档;进度2.5s不前进切线保位。 */
 window.NX122={ver:'4.18.122',state:function(){return{ver:'4.18.122',featOpen:!!document.getElementById('nxFeatPlayer')};}};
+
+/* NX123 4.18.123 首帧硬截止+360首位:根因涓流缓冲增长重置stallSince,首帧耐心形同虚设,慢线永不切。360全库827已上传,信息流与精选均360首位(~44KB/s)低码率第二;未出帧2s硬截止必切线不看涓流。单owner不变,不叠看门狗。 */
+window.NX123={ver:'4.18.123',hardMs:2000,state:function(){return{ver:'4.18.123',hardMs:2000,first360:true,nx75:window.NX75&&NX75.state?NX75.state():null,cand776:window.NX75&&NX75.candidates?NX75.candidates(776):[]};}};
