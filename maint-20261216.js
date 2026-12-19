@@ -13779,3 +13779,123 @@ window.NX119={ver:VER,decide:decide119,decideFrozen:decideFrozen119,
     'nx75play'],
    badgeShown:false,privateChatTouched:false};}};
 })();
+
+/* NX120 私信点入出不来:返回单owner
+   根因:私信页退出只靠 #nxDmBack 一处 onclick(closeChat),
+   无硬件/手势返回接管;head 未建成/被遮挡/状态残留
+   (nx-dm-open 类与 nxChatPage.hidden 不一致)时无路可退。
+   120:常驻大返回钮(私信打开时)+捕获委托兜底原返回键
+   +pushState/popstate 接管系统返回+状态自愈巡检。
+   不碰私聊内容/发送/广场/账号/播放,版本号不显示。 */
+(function(){'use strict';
+if(window.__NX418120)return;window.__NX418120=1;
+var VER='4.18.120',acts=0,lastAct='',pushed=false;
+function $(id){return document.getElementById(id);}
+function dmOpen(){
+ var p=$('nxChatPage');
+ return !!(document.body&&document.body.classList.contains('nx-dm-open'))||
+        !!(p&&!p.hidden&&p.offsetParent!==null);
+}
+function decide120(s){
+ /* 纯决策,桩测用 */
+ if(s.popstate&&s.open)return'close';
+ if(s.clickBack&&s.open)return'close';
+ if(s.open&&!s.barVisible)return'show-bar';
+ if(!s.open&&s.barVisible)return'hide-bar';
+ if(!s.open&&s.bodyClassStuck)return'clean-class';
+ if(s.open&&s.pageHidden)return'fix-page';
+ return'none';
+}
+function closeDm(src){
+ acts++;lastAct='close:'+src;
+ try{if(window.NX414&&window.NX414.closePanel)window.NX414.closePanel();}catch(e){}
+ try{if(window.NX411&&window.NX411.closeChat)window.NX411.closeChat();}catch(e){}
+ /* closeChat 失效/未建成时强制复位,不依赖它 */
+ try{document.body.classList.remove('nx-dm-open','nx-dm-panel-open','nx414-open');}catch(e){}
+ var p=$('nxChatPage');if(p)p.hidden=true;
+ var menu=$('nxChatMenu');if(menu)menu.hidden=true;
+ ['nxDmSheet','nxDmStickers','nxDmEmojiRow'].forEach(function(id){
+  var el=$(id);if(el)el.hidden=true;});
+ var pane=$('msgPane-dm');if(pane)pane.hidden=false;
+ var sc=document.querySelector('.nx-msg-shortcuts');if(sc)sc.hidden=false;
+ var head=document.querySelector('.nx-msg-head');if(head)head.style.display='';
+ var inp=$('chatInput');if(inp&&document.activeElement===inp)inp.blur();
+ try{var A=window.NEXORA_APP;
+  if(A&&A.loadConversations)A.loadConversations();}catch(e){}
+ syncBar();
+}
+function ensureBar(){
+ var bar=$('nx120BackBar');
+ if(bar)return bar;
+ bar=document.createElement('button');
+ bar.type='button';bar.id='nx120BackBar';
+ bar.setAttribute('aria-label','返回消息列表');
+ bar.textContent='‹ 返回';
+ bar.style.cssText='position:fixed;left:10px;'+
+  'top:calc(env(safe-area-inset-top,0px) + 8px);z-index:2147483646;'+
+  'min-width:76px;min-height:44px;padding:8px 14px;border:0;'+
+  'border-radius:999px;background:rgba(20,20,24,.88);color:#fff;'+
+  'font-size:16px;font-weight:600;box-shadow:0 4px 16px rgba(0,0,0,.35);'+
+  'display:none;-webkit-tap-highlight-color:transparent';
+ bar.addEventListener('click',function(e){
+  e.preventDefault();e.stopPropagation();closeDm('bar');},true);
+ document.body.appendChild(bar);
+ return bar;
+}
+function syncBar(){
+ var bar=ensureBar(),open=dmOpen();
+ var want=open?'block':'none';
+ if(bar.style.display!==want){bar.style.display=want;acts++;
+  lastAct=open?'show-bar':'hide-bar';}
+ if(open&&!pushed){
+  try{history.pushState({nx120dm:1},'');pushed=true;}catch(e){}
+ }
+ if(!open)pushed=false;
+}
+function heal(){
+ var p=$('nxChatPage');
+ var cls=document.body&&document.body.classList.contains('nx-dm-open');
+ var act=decide120({open:dmOpen(),barVisible:
+   !!($('nx120BackBar')&&$('nx120BackBar').style.display!=='none'),
+   bodyClassStuck:!!(cls&&p&&p.hidden),
+   pageHidden:!!(cls&&p&&p.hidden)});
+ if(act==='clean-class'||act==='fix-page'){
+  /* 类与页面不一致=卡死态:统一收起回列表 */
+  closeDm('heal');return;
+ }
+ syncBar();
+}
+/* 原返回键捕获委托:onclick 丢失/被遮挡也退得出去 */
+document.addEventListener('click',function(e){
+ var t=e.target;
+ if(t&&t.closest&&t.closest('#nxDmBack')&&dmOpen()){
+  e.preventDefault();e.stopPropagation();closeDm('orig-back');
+ }
+},true);
+/* 系统返回/手势返回:私信打开时先关私信,不退应用 */
+window.addEventListener('popstate',function(){
+ if(dmOpen()){pushed=false;closeDm('popstate');}
+});
+document.addEventListener('keydown',function(e){
+ if(e.key==='Escape'&&dmOpen())closeDm('esc');
+});
+/* 打开私信即时显示返回钮,不等巡检 */
+document.addEventListener('click',function(e){
+ var t=e.target;
+ if(t&&t.closest&&t.closest('[data-conv-dm],[data-chat]'))
+  setTimeout(syncBar,60);
+},true);
+try{
+ var mo=new MutationObserver(function(){heal();});
+ mo.observe(document.body,{attributes:true,attributeFilter:['class']});
+ var p=$('nxChatPage');
+ if(p)mo.observe(p,{attributes:true,attributeFilter:['hidden']});
+}catch(e){}
+heal();setInterval(heal,800);
+window.NX120={ver:VER,decide:decide120,close:closeDm,
+ state:function(){return{ver:VER,open:dmOpen(),acts:acts,
+  lastAct:lastAct,pushed:pushed,
+  barVisible:!!($('nx120BackBar')&&
+   $('nx120BackBar').style.display!=='none'),
+  badgeShown:false,privateChatContentTouched:false};}};
+})();
