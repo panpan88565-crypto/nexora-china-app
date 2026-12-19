@@ -691,6 +691,7 @@ window.NX_WALL63={endsAt:END,blocked:alive,exitApp:exitApp};
  document.addEventListener("pointerdown",function(ev){
   var b=ev.target.closest&&ev.target.closest(".nx-kb-voice-btn");
   if(!b)return;
+  if(window.__NX124)return;/* NX124单owner,旧原生让位 */
   ev.preventDefault();ev.stopPropagation();ev.stopImmediatePropagation();
   if(busy){
    try{window.NexoraNative&&NexoraNative.stopVoiceInput&&NexoraNative.stopVoiceInput();}catch(e){}
@@ -914,6 +915,7 @@ window.NX_WALL63={endsAt:END,blocked:alive,exitApp:exitApp};
  document.addEventListener("pointerdown",function(e){
   var btn=e.target&&e.target.closest?e.target.closest(".nx-kb-voice-btn"):null;
   if(!btn)return;
+  if(window.__NX124)return;/* NX124单owner,旧ASR让位 */
   e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();
   if(busy)return;
   if(recording&&rec&&rec.state!=="inactive"){rec.stop();return;}
@@ -13983,3 +13985,128 @@ window.NX122={ver:'4.18.122',state:function(){return{ver:'4.18.122',featOpen:!!d
 
 /* NX123 4.18.123 首帧硬截止+360首位:根因涓流缓冲增长重置stallSince,首帧耐心形同虚设,慢线永不切。360全库827已上传,信息流与精选均360首位(~44KB/s)低码率第二;未出帧2s硬截止必切线不看涓流。单owner不变,不叠看门狗。 */
 window.NX123={ver:'4.18.123',hardMs:2000,state:function(){return{ver:'4.18.123',hardMs:2000,first360:true,nx75:window.NX75&&NX75.state?NX75.state():null,cand776:window.NX75&&NX75.candidates?NX75.candidates(776):[]};}};
+
+/*NX124_START*/
+/* NX124 4.18.124 语音输入单owner修复:
+   根因:4.18.14原生语音handler最先注册,capture阶段stopImmediatePropagation,
+   4.18.17服务器ASR兜底handler永远执行不到;vivo原生SpeechRecognizer授权后
+   仍失败=语音死路。124两旧handler让位,单owner:优先录音上传服务器ASR
+   (接口实测活,空音频400 ASR_EMPTY),录音不可用/被拒自动切原生桥,
+   原生报错/12s无结果给出明确原因不再假装没听清。记住最后聚焦输入框上屏,
+   不再误插搜索框。 */
+(function(){
+ if(window.__NX124)return;window.__NX124=1;
+ var ASR="https://nexora-api.panpan88565.workers.dev/api/asr";
+ var rec=null,chunks=[],stream=null,recording=false,busy=false,mode="",lastError="",lastInput=null,nativeTimer=null,stopTimer=null;
+ function statusEl(){return document.querySelector(".nx-kb-voice-status");}
+ function setStatus(t){var el=statusEl();if(el){el.textContent=t;return;}
+  try{if(window.NX_DIALOG&&NX_DIALOG.toast)NX_DIALOG.toast(t);}catch(e){}}
+ function setOn(on){var bs=document.querySelectorAll(".nx-kb-voice-btn");
+  for(var i=0;i<bs.length;i++){if(on)bs[i].classList.add("on");else bs[i].classList.remove("on");}}
+ function remember(el){if(el&&(el.tagName==="INPUT"||el.tagName==="TEXTAREA"||el.isContentEditable))lastInput=el;}
+ document.addEventListener("focusin",function(e){remember(e.target);},true);
+ document.addEventListener("pointerdown",function(e){
+  var el=e.target&&e.target.closest?e.target.closest("input,textarea,[contenteditable='true']"):null;
+  if(el)remember(el);},true);
+ function target(){
+  if(lastInput&&document.contains(lastInput))return lastInput;
+  var a=document.activeElement;remember(a);
+  if(lastInput)return lastInput;
+  return document.querySelector("textarea,input[type='text'],input:not([type])");
+ }
+ function insertText(text){
+  if(!text)return false;var inp=target();if(!inp){setStatus("识别完成："+text);return false;}
+  try{inp.focus();}catch(e){}
+  if(inp.isContentEditable){
+   var ok=false;try{ok=document.execCommand("insertText",false,text);}catch(e){}
+   if(!ok)inp.textContent=(inp.textContent||"")+text;
+  }else{
+   var a=(typeof inp.selectionStart==="number")?inp.selectionStart:inp.value.length;
+   var b=(typeof inp.selectionEnd==="number")?inp.selectionEnd:a;
+   inp.value=inp.value.slice(0,a)+text+inp.value.slice(b);
+   try{inp.setSelectionRange(a+text.length,a+text.length);}catch(e){}
+  }
+  inp.dispatchEvent(new Event("input",{bubbles:true}));
+  inp.dispatchEvent(new Event("change",{bubbles:true}));
+  return true;
+ }
+ function cleanup(){if(stream){stream.getTracks().forEach(function(t){t.stop();});stream=null;}
+  rec=null;recording=false;if(stopTimer){clearTimeout(stopTimer);stopTimer=null;}}
+ function done(msg){busy=false;mode="";setOn(false);cleanup();if(msg)setStatus(msg);}
+ function hasRecorder(){return !!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia&&window.MediaRecorder);}
+ function hasNative(){return !!(window.NexoraNative&&NexoraNative.startVoiceInput);}
+ async function upload(blob){
+  busy=true;mode="asr-upload";setStatus("正在识别…");
+  for(var attempt=0;attempt<2;attempt++){
+   try{
+    var ctl=window.AbortController?new AbortController():null;
+    var timer=ctl?setTimeout(function(){try{ctl.abort();}catch(e){}},25000):null;
+    var r=await fetch(ASR,{method:"POST",headers:{"Content-Type":blob.type||"audio/webm"},body:blob,signal:ctl?ctl.signal:undefined});
+    if(timer)clearTimeout(timer);
+    var j=await r.json().catch(function(){return{};});
+    if(j&&j.text){insertText(j.text);done("识别完成，可继续点麦克风");return;}
+    lastError="asr-"+r.status+"-"+(j&&j.code||"");
+    if(r.status>=500&&attempt===0){setStatus("服务器忙，正在重试…");continue;}
+    done("没听清，请靠近麦克风再点一次");return;
+   }catch(e){lastError="asr-net-"+(e&&e.name||e);
+    if(attempt===0){setStatus("网络慢，正在重试识别…");continue;}
+    done("识别失败，请检查网络再点一次");return;}
+  }
+ }
+ async function startRecord(){
+  mode="asr-record";setStatus("正在打开麦克风…");
+  try{stream=await navigator.mediaDevices.getUserMedia({audio:true});}
+  catch(e){lastError="mic-"+(e&&e.name||e);
+   if(hasNative()){setStatus("录音不可用，切换系统语音…");startNative();return;}
+   done(e&&e.name==="NotAllowedError"?"麦克风未授权，请在系统设置允许奈索拉使用麦克风":"麦克风打开失败，请检查系统权限后重试");return;}
+  chunks=[];var mime="";
+  ["audio/webm;codecs=opus","audio/webm","audio/mp4","audio/ogg"].forEach(function(m){
+   if(!mime&&MediaRecorder.isTypeSupported&&MediaRecorder.isTypeSupported(m))mime=m;});
+  try{rec=new MediaRecorder(stream,mime?{mimeType:mime}:undefined);}
+  catch(e){lastError="recorder-"+(e&&e.name||e);cleanup();
+   if(hasNative()){startNative();return;}
+   done("此设备不支持录音识别");return;}
+  rec.ondataavailable=function(e){if(e.data&&e.data.size)chunks.push(e.data);};
+  rec.onerror=function(e){lastError="rec-error";done("录音失败，请再点一次");};
+  rec.onstop=function(){
+   var blob=new Blob(chunks,{type:(rec&&rec.mimeType)||mime||"audio/webm"});
+   cleanup();
+   if(blob.size<800){done("说话太短，没听清，再点一次");return;}
+   upload(blob);};
+  rec.start(200);recording=true;busy=true;setOn(true);
+  setStatus("正在听…再点一次停止识别");
+  stopTimer=setTimeout(function(){if(recording&&rec&&rec.state!=="inactive")rec.stop();},30000);
+ }
+ function startNative(){
+  mode="native";busy=true;setOn(true);setStatus("正在听…再点一次停止");
+  window.__nxVoiceResult=function(text){
+   if(nativeTimer)clearTimeout(nativeTimer);
+   if(text)insertText(text);done(text?"识别完成，可继续点麦克风":"没听清，请靠近麦克风再点一次");};
+  window.__nxVoiceError=function(err){
+   if(nativeTimer)clearTimeout(nativeTimer);lastError="native-"+(err||"error");
+   done("系统语音识别不可用，请检查麦克风权限后重试");};
+  var ok=false;
+  try{ok=NexoraNative.startVoiceInput("zh-CN");}catch(e){lastError="native-throw";}
+  if(!ok){lastError="native-start-false";done("系统语音识别启动失败，请检查麦克风权限");return;}
+  nativeTimer=setTimeout(function(){lastError="native-timeout";
+   try{NexoraNative.stopVoiceInput&&NexoraNative.stopVoiceInput();}catch(e){}
+   done("系统语音无响应，请再点一次");},12000);
+ }
+ document.addEventListener("pointerdown",function(e){
+  var btn=e.target&&e.target.closest?e.target.closest(".nx-kb-voice-btn"):null;
+  if(!btn)return;
+  e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();
+  if(recording&&rec&&rec.state!=="inactive"){rec.stop();return;}
+  if(mode==="native"&&busy){
+   try{NexoraNative.stopVoiceInput&&NexoraNative.stopVoiceInput();}catch(err){}
+   if(nativeTimer)clearTimeout(nativeTimer);done("已停止");return;}
+  if(busy)return;
+  if(hasRecorder())startRecord();
+  else if(hasNative())startNative();
+  else{lastError="no-recorder-no-native";setStatus("此设备语音输入不可用：无录音与系统识别");}
+ },true);
+ window.NX124={ver:"4.18.124",state:function(){return{ver:"4.18.124",mode:mode,busy:busy,
+  recording:recording,lastError:lastError,hasRecorder:hasRecorder(),hasNative:hasNative(),
+  lastInput:lastInput?(lastInput.tagName+(lastInput.id?"#"+lastInput.id:"")):null};}};
+})();
+/*NX124_END*/
