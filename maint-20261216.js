@@ -3479,7 +3479,7 @@ setInterval(function(){
   if(eta)eta.textContent=remainText(current);}
  if(expired(current,Date.now()))check(false);
 },200);
-setInterval(predownload,5000);
+/* NX108 predownload停用,预取只归NX84单队列 */
 try{new MutationObserver(function(){
  if(!blocked)return;killDismissible();silenceAll();
  if(document.body&&overlay&&overlay.parentNode!==document.body)
@@ -7250,6 +7250,7 @@ function autoRetry103(slide,v,s){
  /* NX103:不显示加载失败,只转圈+封面,退避自动重试一轮 */
  var old=slide.querySelector('.nx75-retry');if(old)old.remove();
  if(s.autoTimer)return;
+ if((s.autoRounds||0)>=4)return; /* NX108重试封顶4轮 */
  s.autoRounds=(s.autoRounds||0)+1;
  var delay=Math.min(2000*Math.pow(2,s.autoRounds-1),15000);
  log('auto-retry',s.id+' round'+s.autoRounds+' in'+delay);
@@ -8778,16 +8779,12 @@ function prio(dist,kind){
  if(kind==='whole')return 4;
  return 5;}
 /* 当前条健康度决定队列放行:未出帧/缓冲<2s让路首播 */
-function decideGate(s){
- if(!s||s.hidden||s.detail)return 'pause';
- if(s.userPaused)return 'run';
+function decideGate(s){ /* NX108:不偷跑,当前条优先 */
+ if(!s||s.hidden||s.detail||s.userPaused||s.paused)return 'pause';
  if(!s.framed)return 'pause';
- if(s.ahead<1&&!s.paused)return 'pause'; /* NX103:缓冲>=1s即预取下一条 */
+ if(s.ahead<4)return 'pause';
  return 'run';}
-function decideConc(s){ /* NX103:并发提前 */
- if(s.saveData||s.slow)return 1;
- if(!s.framed)return 1;
- return s.ahead>=15?3:(s.ahead>=5?2:1);}
+function decideConc(s){return 1;} /* NX108单并发 */
 /* 淘汰:最旧优先,精选/保护集不淘汰 */
 function evictList(idx,protect,capN,capB){
  var ids=Object.keys(idx).map(Number);
@@ -8908,20 +8905,15 @@ function scan(){
  var cn=conn();
  protectIds={};
  /* 当前+下2条blob预备,下1-4条入队 */
- for(var d=0;d<=4;d++){
+ for(var d=0;d<=1;d++){ /* NX108只下一条 */
   var sl=c.ss[c.idx+d];if(!sl)continue;
   var id=slideId(sl);if(!id)continue;
-  if(d<=3){protectIds[id]=1;prepareBlob(id);} /* NX103 blob预备下3条 */
+  protectIds[id]=1;prepareBlob(id); /* NX108当前+下一条 */
   if(d===0)continue;
   enqueue(id,d,'cover');
   enqueue(id,d,'head');
-  if(d<=2&&!cn.saveData&&!cn.slow)enqueue(id,d,'whole');} /* NX103 */
- /* P4补仓:DOM顺序后续条低整条,慢网/省流不补 */
- if(!cn.saveData&&!cn.slow){
-  var o=idx(),have=Object.keys(o).length;
-  for(var j=c.idx+2;j<c.ss.length&&have+queue.length<targetN();j++){
-   var wid=slideId(c.ss[j]);
-   if(wid&&!o[wid])enqueue(wid,j-c.idx,'whole');}}
+  if(d===1&&c.ahead>=10&&!cn.saveData&&!cn.slow)enqueue(id,d,'whole');} /* NX108整条仅下一条+缓冲>=10s */
+ /* NX108 P4整仓补货删除,不后台偷跑流量 */
  /* 过期清理:已滑过的head/cover任务丢弃 */
  queue=queue.filter(function(t){return t.dist>=1;});
  queue.sort(function(a,b){return a.p-b.p||a.dist-b.dist;});
@@ -8932,7 +8924,7 @@ function runTask(t){
   ?new AbortController():null;
  inflight[key]={ctl:ctl,id:t.id,kind:t.kind};
  var cn=conn();
- var headBytes=(t.dist===1&&!cn.saveData&&!cn.slow)?524287:262143;
+ var headBytes=262143; /* NX108首分片256KB */
  var finished=false;
  var done=function(){if(finished)return;finished=true;
   delete inflight[key];running--;
@@ -8983,16 +8975,19 @@ function tick(){try{
   if(lastIdx>=0){
    Object.keys(inflight).forEach(function(k){
     var f=inflight[k];
-    if(f&&f.ctl&&f.kind!=='whole'){try{f.ctl.abort();}catch(e){}}});
+    if(f&&f.ctl){try{f.ctl.abort();}catch(e){}}}); /* NX108全取消 */
    queue=[];}
   lastIdx=c.idx;}
  scan();
 }catch(e){}}
-tick();setInterval(tick,400); /* NX103扫描加速 */
+tick();setInterval(tick,1200); /* NX108扫描降频 */
 try{document.addEventListener('scroll',function(){
  setTimeout(tick,100);},true);
  document.addEventListener('visibilitychange',function(){
-  if(!document.hidden)setTimeout(tick,100);});}catch(e){}
+  if(document.hidden){queue=[];
+   Object.keys(inflight).forEach(function(k){var f=inflight[k];
+    if(f&&f.ctl){try{f.ctl.abort();}catch(e){}}});}
+  else setTimeout(tick,100);});}catch(e){} /* NX108后台停预取 */
 window.NX84.decideGate=decideGate;
 window.NX84.decideConc=decideConc;
 window.NX84.prio=prio;
@@ -12226,4 +12221,53 @@ window.NX107={ver:VER,featured:FEAT,decide:decide107,
    '.videoslide .nx107-feat').length;}catch(e){}
   return{ver:VER,featCount:Object.keys(FEAT).length,
    badgesInDom:n,badgeShown:false,privateChatTouched:false};}};
+})();
+/* NX108 4.18.108 卡顿+后台偷跑修(用户2026-12-19 09:15-09:16:
+   闪标/视频卡顿修复优化,别给服务器干崩了,别偷跑流量在后台)。
+   审计根因(418107实测代码):
+   1)NX84 P4补仓:scan每400ms把DOM后续所有条整条低码率入队,
+     直到仓满269条——刷视频同时后台整仓下载,抢当前条带宽
+     =卡顿,且偷跑流量(整条均值约2.2MB×上百条)。
+   2)NX103加速过头:缓冲>=1s就预取、并发最高3路、下一条
+     512KB首分片+下2条整条+下3条blob预备,慢网全挤当前条。
+   3)decideGate用户暂停=userPaused时反而run,暂停/停留也预取;
+     切后台只停pump不取消在途fetch,whole滑走也不取消。
+   4)旧predownload每5s无条件把当前起6条塞原生下载队列,
+     与NX84双头下载,不看hidden/暂停。
+   5)NX75 autoRetry103退避封顶15s无限轮,死源前台挂机
+     周期性整轮切线重试偷跑。
+   108(build108.py原地修,本模块只暴露纯决策+state取证):
+   - 预取单并发;当前未出帧/缓冲<4s/暂停/用户暂停/详情/
+     后台一律不预取,当前条独占带宽先播稳。
+   - 只预取下一条:封面+256KB首分片;缓冲>=10s才整条入仓
+     下一条;删P4整仓补货,下下条以后不下载。
+   - 滑条取消全部在途预取(含whole);切后台取消全部在途
+     预取+清队列,回前台再扫。predownload停用。
+   - autoRetry封顶4轮(2/4/8/15s)停,滑走滑回重置再试。
+   - NX84扫描400ms->1200ms降CPU抖动。
+   不碰src/play切线顺序/账号/广场/私聊/精选标107,版本号
+   不显示。边界:下一条整条入仓变保守,弱网下一条可能冷
+   启动靠首分片+低码率首线;不宣称已修好,真机verdict为准。 */
+(function(){'use strict';
+if(window.__NX418108)return;window.__NX418108=1;
+var VER='4.18.108';
+function gate108(s){ /* 纯函数:预取放行 */
+ s=s||{};
+ if(s.hidden||s.detail||s.userPaused||s.paused)return 'pause';
+ if(!s.framed)return 'pause';
+ if((s.ahead||0)<4)return 'pause';
+ return 'run';}
+function conc108(){return 1;} /* 单并发,当前条优先 */
+function whole108(s){ /* 整条入仓仅下一条且缓冲充足 */
+ s=s||{};
+ return s.dist===1&&!s.saveData&&!s.slow&&(s.ahead||0)>=10;}
+function retry108(round){return (round||0)<4;}
+window.NX108={ver:VER,gate:gate108,conc:conc108,
+ whole:whole108,retry:retry108,
+ state:function(){return{ver:VER,prefetchConc:1,
+  gateAheadSec:4,wholeAheadSec:10,wholeDist:1,
+  p4WarehouseFill:false,predownload:false,
+  autoRetryMaxRounds:4,scanMs:1200,
+  nx84:window.NX84&&NX84.state?NX84.state():null,
+  badgeShown:false,privateChatTouched:false};}};
 })();
