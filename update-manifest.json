@@ -3,7 +3,7 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "0efbeec73360e336038a5bc0b33cf60105454562894b24a3d567e0c1b892a06b",
+      "hash": "4dc4101dfe5a3aa571eb323327c1d50a2f83bea5347e3b61941440ab9f03c36f",
       "mirrors": [
         "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
@@ -11,14 +11,14 @@
         "https://fastly.jsdelivr.net/gh/panpan88565-crypto/nexora-china-app@main/maint-20261216.js"
       ],
       "path": "maint-20261216.js",
-      "size": 1138120,
+      "size": 1150038,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     }
   ],
-  "generatedAt": "2026-12-20T00:30:00+08:00",
+  "generatedAt": "2026-12-20T00:40:00+08:00",
   "minShellVersion": 36,
-  "notes": "主页作品点开能正常播放了，画面和作者标题不再乱跳轮换，白边破图和报错提示也清掉了，数据原样保留。",
-  "resourceVersion": "4.18.168",
+  "notes": "信息流按抖音样式规整了：顶栏频道、右侧点赞评论、底部作者标题和导航都顺眼了，横屏原比例黑边，数据原样保留。",
+  "resourceVersion": "4.18.169",
   "shellVersion": 72,
   "targetVersion": "4.18.6",
   "updatePolicy": {

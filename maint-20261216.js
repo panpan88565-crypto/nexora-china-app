@@ -20762,3 +20762,206 @@ window.NX168={ver:'4.18.168',openDetail:openDetail,
   diagForeground:false};}};
 })();
 /*NX168_END*/
+/* NX169 4.18.169 按抖音样式规整信息流
+   (用户2026-12-20 00:31「按照抖音一模一样的样式去改」,
+   对照录屏抖音:顶栏☰+团购/直播/关注/商城/精选/推荐
+   横滑选中白字下划线+右搜索;右侧头像红加号/点赞/评论/
+   收藏/分享竖排带计数;底部@作者+标题话题;底栏首页/朋友/
+   加号框/消息红圈/我;横屏原比例居中纯黑边,信息不压画面)。
+   只改样式布局,不删功能不删数据:频道/广场/商城入口、
+   互动点击、底栏路由全部保留原样,只换抖音式排版配色。
+   横屏黑边:feed模糊填充条隐藏,纯黑底contain,不放大
+   不剪切(167铁律);原生fit contain包装不变。
+   单活无重影无自动轮换(168)、报错破图白边全隐藏后台
+   (166/168)继续生效,169再以CSS兜底。无新interval。 */
+(function(){'use strict';if(window.__NX169)return;window.__NX169=1;
+try{localStorage.setItem('nx169ver','4.18.169');}catch(e){}
+var guardRuns=0,plusAdded=0,styleApplied=0;
+function diag(kind,msg){try{
+ var a=JSON.parse(localStorage.getItem('nx169diag')||'[]');
+ if(!Array.isArray(a))a=[];
+ a.push({at:Date.now(),kind:String(kind||''),
+  msg:String(msg||'').slice(0,160)});
+ while(a.length>30)a.shift();
+ localStorage.setItem('nx169diag',JSON.stringify(a));}catch(e){}}
+var CSS169=''
+ /* ===== 顶栏:透明压视频,频道横滑,选中白字下划线 ===== */
+ +'#nxTopbar{position:fixed!important;top:0!important;left:0!important;'
+ +'right:0!important;z-index:90!important;background:transparent!important;'
+ +'background-image:linear-gradient(rgba(0,0,0,.35),transparent)!important;'
+ +'border:0!important;box-shadow:none!important;'
+ +'padding-top:env(safe-area-inset-top,0px)!important;'
+ +'display:flex!important;align-items:center!important}'
+ +'#nxTopbar .nx-channels{display:flex!important;flex:1 1 auto!important;'
+ +'min-width:0!important;overflow-x:auto!important;overflow-y:hidden!important;'
+ +'scrollbar-width:none!important;-webkit-overflow-scrolling:touch!important;'
+ +'gap:20px!important;padding:10px 6px 8px!important;align-items:center!important}'
+ +'#nxTopbar .nx-channels::-webkit-scrollbar{display:none!important}'
+ +'#nxTopbar .nx-channels button,#nxTopbar [data-nx]{'
+ +'background:transparent!important;border:0!important;box-shadow:none!important;'
+ +'color:rgba(255,255,255,.72)!important;font-size:17px!important;'
+ +'font-weight:500!important;line-height:1.3!important;white-space:nowrap!important;'
+ +'padding:4px 1px 7px!important;margin:0!important;position:relative!important;'
+ +'text-shadow:0 1px 3px rgba(0,0,0,.6)!important;flex:0 0 auto!important}'
+ +'#nxTopbar .nx-channels button.active,#nxTopbar [data-nx].active{'
+ +'color:#fff!important;font-weight:700!important}'
+ +'#nxTopbar .nx-channels button.active::after,'
+ +'#nxTopbar [data-nx].active::after{content:""!important;'
+ +'position:absolute!important;left:50%!important;bottom:0!important;'
+ +'transform:translateX(-50%)!important;width:28px!important;height:3px!important;'
+ +'border-radius:2px!important;background:#fff!important}'
+ +'#nxTopbar .nx-search,#nxTopbar .nx-menu{flex:0 0 auto!important;'
+ +'color:#fff!important;background:transparent!important;border:0!important;'
+ +'font-size:20px!important;padding:8px 10px!important;'
+ +'text-shadow:0 1px 3px rgba(0,0,0,.6)!important}'
+ /* ===== 视频区:纯黑底,原比例contain,不放大不剪切 ===== */
+ +'#videoFeed,.videofeed,#page-feed,#videoSection{'
+ +'background:#000!important;border:0!important}'
+ +'#videoFeed .videoslide{background:#000!important;border:0!important;'
+ +'margin:0!important;padding:0!important;box-shadow:none!important}'
+ +'#videoFeed .videoslide video,#videoFeed .videoslide img.nx-poster,'
+ +'#videoFeed .videoslide img.nx-slide-img{object-fit:contain!important;'
+ +'object-position:center!important;transform:none!important;'
+ +'background:#000!important;border:0!important}'
+ /* 横屏纯黑边:feed模糊填充隐藏(详情页不受影响) */
+ +'#videoFeed .videoslide .nx-blur-fill{display:none!important}'
+ /* 原生接管期透明链不回退(147):黑底只在非原生期 */
+ +'body.nx-m3-on #videoFeed,body.nx-m3-on .videoslide,'
+ +'body.nx-m3-on #page-feed,body.nx-m3-on #videoSection'
+ +'{background:transparent!important}'
+ +'body.nx-m3-on .videoslide video{opacity:0!important}'
+ /* ===== 右侧互动列:头像+红加号/赞/评/藏/分享竖排 ===== */
+ +'#videoFeed .videoslide .videorail{position:absolute!important;'
+ +'right:6px!important;width:60px!important;'
+ +'bottom:calc(env(safe-area-inset-bottom,0px) + 78px)!important;'
+ +'display:flex!important;flex-direction:column!important;'
+ +'align-items:center!important;gap:18px!important;z-index:33!important;'
+ +'background:transparent!important;border:0!important;transform:none!important}'
+ +'#videoFeed .videorail>*{display:flex!important;'
+ +'flex-direction:column!important;align-items:center!important;gap:3px!important;'
+ +'background:transparent!important;border:0!important;box-shadow:none!important;'
+ +'color:#fff!important;font-size:13px!important;font-weight:600!important;'
+ +'line-height:1.2!important;text-align:center!important;'
+ +'text-shadow:0 1px 3px rgba(0,0,0,.7)!important;padding:0!important;margin:0!important}'
+ +'#videoFeed .videorail svg,#videoFeed .videorail .nx-rail-ico{'
+ +'width:40px!important;height:40px!important;'
+ +'filter:drop-shadow(0 1px 3px rgba(0,0,0,.55))!important}'
+ +'#videoFeed .videorail .nx-rail-avatar{width:48px!important;height:48px!important;'
+ +'border-radius:50%!important;border:2px solid #fff!important;'
+ +'object-fit:cover!important;background:#222!important}'
+ +'#videoFeed .videorail .nx169-plus{position:relative!important;'
+ +'margin-top:-11px!important;width:18px!important;height:18px!important;'
+ +'border-radius:50%!important;background:#fe2c55!important;color:#fff!important;'
+ +'font-size:14px!important;font-weight:700!important;line-height:18px!important;'
+ +'text-align:center!important;pointer-events:none!important;z-index:2!important}'
+ /* 点赞红/收藏黄(已激活态,类名兼容多种写法) */
+ +'#videoFeed .videorail .liked,#videoFeed .videorail .active-like,'
+ +'#videoFeed .videorail [data-liked="1"]{color:#fe2c55!important}'
+ +'#videoFeed .videorail .collected,#videoFeed .videorail .active-collect,'
+ +'#videoFeed .videorail [data-collected="1"]{color:#fac312!important}'
+ /* ===== 底部作者标题:左下,@作者+标题两行 ===== */
+ +'#videoFeed .videoslide .videometa{position:absolute!important;'
+ +'left:12px!important;right:84px!important;'
+ +'bottom:calc(env(safe-area-inset-bottom,0px) + 72px)!important;'
+ +'z-index:32!important;color:#fff!important;background:transparent!important;'
+ +'border:0!important;transform:none!important;max-height:170px!important;'
+ +'overflow:hidden!important;text-shadow:0 1px 3px rgba(0,0,0,.75)!important}'
+ +'#videoFeed .videometa .nx-author,#videoFeed .videometa .nx-author-row{'
+ +'font-size:17px!important;font-weight:700!important;color:#fff!important;'
+ +'line-height:1.35!important}'
+ +'#videoFeed .videometa .nx-caption{font-size:15px!important;'
+ +'font-weight:400!important;line-height:1.45!important;color:#fff!important;'
+ +'display:-webkit-box!important;-webkit-line-clamp:2!important;'
+ +'-webkit-box-orient:vertical!important;overflow:hidden!important;'
+ +'margin-top:5px!important}'
+ /* 进度条:底栏上方细线 */
+ +'#videoFeed .videoslide .nx-seek66{'
+ +'bottom:calc(env(safe-area-inset-bottom,0px) + 54px)!important;'
+ +'height:14px!important;z-index:34!important}'
+ /* 弹幕在顶栏下方,不飘顶栏 */
+ +'#videoFeed .videoslide .nx-danmaku-layer{'
+ +'top:calc(env(safe-area-inset-top,0px) + 52px)!important}'
+ /* ===== 底栏:黑底,首页/朋友/加号框/消息/我 ===== */
+ +'#tabs{position:fixed!important;left:0!important;right:0!important;'
+ +'bottom:0!important;z-index:91!important;background:#000!important;'
+ +'border:0!important;border-top:1px solid rgba(255,255,255,.08)!important;'
+ +'box-shadow:none!important;display:flex!important;align-items:center!important;'
+ +'height:calc(52px + env(safe-area-inset-bottom,0px))!important;'
+ +'padding-bottom:env(safe-area-inset-bottom,0px)!important;'
+ +'box-sizing:border-box!important}'
+ +'#tabs [data-tab]{flex:1 1 0!important;background:transparent!important;'
+ +'border:0!important;box-shadow:none!important;color:#9a9a9a!important;'
+ +'font-size:15px!important;font-weight:500!important;padding:8px 0!important;'
+ +'text-align:center!important;position:relative!important}'
+ +'#tabs [data-tab].active{color:#fff!important;font-weight:700!important}'
+ +'#tabs .nx-publish{flex:0 0 auto!important;width:46px!important;height:32px!important;'
+ +'margin:0 8px!important;border:2px solid #fff!important;border-radius:9px!important;'
+ +'background:transparent!important;color:#fff!important;font-size:22px!important;'
+ +'font-weight:600!important;line-height:28px!important;text-align:center!important;'
+ +'padding:0!important;box-shadow:none!important}'
+ /* ===== 白边破图报错全隐藏(兜底,168守卫继续) ===== */
+ +'#videoFeed img.nx168-broken,#videoFeed img[src=""],'
+ +'#videoFeed img:not([src]){display:none!important}'
+ +'#videoFeed .videoslide *{border-color:transparent}'
+ /* 单活无重影:非活条信息列瞬时隐藏,不淡入淡出叠影 */
+ +'#videoFeed .videoslide .videometa,#videoFeed .videoslide .videorail'
+ +'{transition:none!important}';
+function applyStyle(){try{
+ var st=document.getElementById('nx169style');
+ if(!st){st=document.createElement('style');st.id='nx169style';
+  (document.head||document.documentElement).appendChild(st);}
+ if(st.textContent!==CSS169){st.textContent=CSS169;styleApplied++;}
+ return true;}catch(e){return false;}}
+/* 头像红加号:只加视觉徽标,不绑点击,不动关注功能 */
+function ensurePlus(root){try{
+ root=root||document;if(!root.querySelectorAll)return 0;
+ var n=0,avs=root.querySelectorAll(
+  '#videoFeed .videorail .nx-rail-avatar');
+ for(var i=0;i<avs.length;i++){var av=avs[i];
+  var wrap=av.parentNode;if(!wrap||!wrap.querySelector)continue;
+  if(wrap.querySelector('.nx169-plus'))continue;
+  if(wrap.querySelector('.nx-vd-plus,.nx-follow-plus'))continue;
+  var p=document.createElement('span');
+  p.className='nx169-plus';p.textContent='+';
+  p.setAttribute('aria-hidden','true');
+  if(wrap.appendChild)wrap.appendChild(p);
+  n++;plusAdded++;}
+ return n;}catch(e){return 0;}}
+/* 频道点击后横滑居中(只认用户点击,不自动跳) */
+var clickBound=false;
+function bindChannelClick(){try{
+ if(clickBound||!document.addEventListener)return;
+ clickBound=true;
+ document.addEventListener('click',function(e){try{
+  var t=e.target;
+  var b=t&&t.closest?t.closest('#nxTopbar .nx-channels button'):null;
+  if(b&&b.scrollIntoView)
+   b.scrollIntoView({behavior:'smooth',inline:'center',block:'nearest'});
+ }catch(err){}},true);
+}catch(e){}}
+var queued=false;
+function guard(){guardRuns++;applyStyle();ensurePlus(document);
+ bindChannelClick();}
+function queue(){if(queued)return;queued=true;
+ setTimeout(function(){queued=false;guard();},250);}
+try{if(typeof MutationObserver!=='undefined'){
+ var ob=new MutationObserver(function(){queue();});
+ ob.observe(document.documentElement,
+  {childList:true,subtree:true});}}catch(e){}
+applyStyle();bindChannelClick();
+setTimeout(guard,600);setTimeout(guard,2000);
+window.NX169={ver:'4.18.169',css:CSS169,guard:guard,
+ ensurePlus:ensurePlus,applyStyle:applyStyle,
+ state:function(){return{ver:'4.18.169',style:'douyin',
+  topbar:'channels-scroll-underline',
+  rail:'avatar-plus-like-comment-collect-share',
+  meta:'author-caption-2line',
+  bottomNav:'home-friends-plus-messages-me',
+  fit:'contain',letterbox:'black',
+  enlarge:false,crop:false,stretch:false,
+  singleActive:true,autoRotate:false,
+  diagForeground:false,dataTouched:false,
+  guardRuns:guardRuns,plusAdded:plusAdded,
+  styleApplied:styleApplied};}};
+})();
+/*NX169_END*/
