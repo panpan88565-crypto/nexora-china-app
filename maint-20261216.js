@@ -5785,16 +5785,20 @@ window.NX_FEATBADGE66={featured:FEAT,decorate:decorate,
      (仅本机手动设置才生效, 默认关). */
 (function(){'use strict';try{
 if(window.NX_PSA66)return;window.NX_PSA66=true;
+/* NX157:公益10条原样内嵌(原广告原样式,contain+休息提示不变),
+   线路换cdn自定义域名(r2.dev开发域名限流,139根因);10条齐后
+   fetchManifest自动早退,不再被旧清单覆盖回r2.dev */
 var DEFAULT_ITEMS=[
- {id:'psa-01',title:'学习雷锋好榜样',url:'',cover:''},
- {id:'psa-02',title:'和为贵·共圆中国梦',url:'',cover:''},
- {id:'psa-03',title:'留一盏灯温暖他人',url:'',cover:''},
- {id:'psa-04',title:'感谢不平凡的自己',url:'',cover:''},
- {id:'psa-05',title:'幸福中国味',url:'',cover:''},
- {id:'psa-06',title:'FAMILY·爸爸妈妈我爱你们',url:'',cover:''},
- {id:'psa-07',title:'公德比赛今天起正式开赛',url:'',cover:''},
- {id:'psa-08',title:'诚于心，信于行',url:'',cover:''},
- {id:'psa-09',title:'别让你的父母感到孤独',url:'',cover:''}];
+ {id:'psa-01',title:'学习雷锋好榜样',url:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/psa-01-low.mp4',cover:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/covers/psa-01.jpg'},
+ {id:'psa-02',title:'和为贵·共圆中国梦',url:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/psa-02-low.mp4',cover:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/covers/psa-02.jpg'},
+ {id:'psa-03',title:'留一盏灯温暖他人',url:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/psa-03-low.mp4',cover:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/covers/psa-03.jpg'},
+ {id:'psa-04',title:'感谢不平凡的自己',url:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/psa-04-low.mp4',cover:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/covers/psa-04.jpg'},
+ {id:'psa-05',title:'幸福中国味',url:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/psa-05-low.mp4',cover:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/covers/psa-05.jpg'},
+ {id:'psa-06',title:'FAMILY·爸爸妈妈我爱你们',url:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/psa-06-low.mp4',cover:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/covers/psa-06.jpg'},
+ {id:'psa-07',title:'公德比赛今天起正式开赛',url:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/psa-07-low.mp4',cover:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/covers/psa-07.jpg'},
+ {id:'psa-08',title:'诚于心，信于行',url:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/psa-08-low.mp4',cover:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/covers/psa-08.jpg'},
+ {id:'psa-09',title:'别让你的父母感到孤独',url:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/psa-09-low.mp4',cover:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/covers/psa-09.jpg'},
+ {id:'psa-10',title:'两个国家，四个朋友',url:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/psa-10-low.mp4',cover:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/covers/psa-10.jpg'}];
 var AUTHOR='奈索拉公益官方号';
 var REST='刷了好一会儿啦，眼睛和肩颈都休息一下，喝口水再继续 💚';
 var LS='nexcn.psa66';
@@ -16931,7 +16935,7 @@ window.NX155={ver:'4.18.155',ensureAll:ensureAll,
    不清登录,不显版本号,诊断不回前台。 */
 (function(){'use strict';if(window.__NX156)return;window.__NX156=1;
 try{localStorage.setItem('nx156ver','4.18.156');}catch(e){}
-var SEED_N=250,LIB=817;
+var SEED_N=1000,LIB=817; /* NX158:扩1000种子 */
 var distributed=0,changedTotal=0,mergeWrapped=0,bootRefreshed=0,
     quotaFallback=0,tries=0;
 function idx(){return window.__NX152_INDEX||null;}
@@ -16939,7 +16943,7 @@ function lsJson(k){try{return JSON.parse(
  localStorage.getItem(k)||'null');}catch(e){return null;}}
 function hash(n){var h=Math.imul(n^0x9e3779b9,2654435761)>>>0;
  h^=h>>>15;h=Math.imul(h,2246822519)>>>0;h^=h>>>13;return h>>>0;}
-function seedId(i){return 'seed-u'+('00'+(i+1)).slice(-3);}
+function seedId(i){var n=i+1;return 'seed-u'+(n<1000?('00'+n).slice(-3):''+n);} /* NX158:1000不截断 */
 /* 确定性随机均衡分配:非精选编号哈希洗牌,种子序哈希洗牌,
    轮转发放 -> 775条/250人,每人3-4条,重启不漂移 */
 var ASSIGN=null;
@@ -16960,23 +16964,79 @@ function authorForNo(n){
  var m=assignMap();
  if(m[n])return m[n];
  return seedId(hash(n)%SEED_N);}
+function seedProfile(i){
+ var su=null;
+ try{var S=window.NEXORA_SEED;
+  if(S&&S.seedUserAt)su=S.seedUserAt(i);}catch(e){}
+ var id=seedId(i);
+ return{id:id,
+  name:(su&&su.name)||('奈索拉用户'+(i+1)),
+  username:(su&&su.username)||('nx'+(i+1)),
+  publicId:(su&&su.publicId)||('NXSEED'+(i+1)),
+  bio:(su&&su.bio)||'记录普通日子里的小确幸。',
+  avatar:'',cover:'',
+  city:(su&&su.city)||'',ipRegion:(su&&su.ipRegion)||'',
+  interest:(su&&su.interest)||'',
+  verify:(su&&su.verify)||null,
+  role:'user',bot:true,seed:true,
+  account_type:'demo',accountType:'demo',
+  followerBoost:0,profileLikeBoost:0,
+  email:id+'@nexora.local',pwHash:null,salt:'',
+  inviteCode:'',points:0,memberUntil:0,creditScore:90,strikes:0,
+  following:['nexora-official',seedId((i+1)%SEED_N),
+   seedId((i+13)%SEED_N),seedId((i+29)%SEED_N)],
+  collects:[],blocked:[],
+  privacy:{showCollects:true,allowDm:true},
+  createdAt:Date.now()-(30+(i%60))*864e5,
+  agreementVersion:'',simCountry:'CN'};}
 function distribute(db){
  var I=idx();
  if(!I||!db||!db.posts)return 0;
  var fset={},gset={};
  I.feat.forEach(function(n){fset[n]=1;});
  I.gated.forEach(function(n){gset[n]=1;});
+ db.users=db.users||[];
  var users={};
- (db.users||[]).forEach(function(u){if(u&&u.id)users[u.id]=u;});
- var changed=0,count=0;
+ db.users.forEach(function(u){if(u&&u.id)users[u.id]=u;});
+ /* 先算归属:817内非精选775条轮转1000种子(每人至多1条,
+    225人暂空待新视频);>817新入库按编号序分给当前最空的
+    种子(先填空位再均衡,精选新片不抢种子位) */
+ var plan=[],load={},future=[];
  db.posts.forEach(function(p){
   if(!p||!p.remoteVideo)return;
   var n=p.internalNo||0;
   if(!n){var mm=String(p.id||'').match(/internal-(\d+)/);
    n=mm?+mm[1]:0;}
-  if(!n||n>LIB)return;
-  if(fset[n])return; /* 精选42恒奈索拉精选,155口径 */
-  var aid=authorForNo(n),u=users[aid];
+  if(!n)return;
+  if(n<=LIB){
+   if(fset[n])return; /* 精选42恒奈索拉精选,155口径 */
+   var aid=authorForNo(n);
+   plan.push([p,n,aid]);load[aid]=(load[aid]||0)+1;
+  }else if(!p.featuredBoard&&!p.featured){
+   future.push([p,n]);
+  }});
+ future.sort(function(a,b){return a[1]-b[1];});
+ var order=[],i;
+ for(i=0;i<SEED_N;i++)order.push(i);
+ order.sort(function(a,b){return hash(a+100000)-hash(b+100000);});
+ future.forEach(function(it){
+  var best=order[0],bestLoad=load[seedId(best)]||0;
+  for(var k=1;k<order.length;k++){
+   var l=load[seedId(order[k])]||0;
+   if(l<bestLoad){best=order[k];bestLoad=l;if(!l)break;}}
+  var aid=seedId(best);
+  plan.push([it[0],it[1],aid]);load[aid]=(load[aid]||0)+1;});
+ /* 补建缺失种子资料(251..1000壳里没有;只建真正领到视频的,
+    空位225人不占本地库,新视频领到时再建) */
+ plan.forEach(function(it){
+  var aid=it[2];
+  if(!users[aid]){
+   var num=parseInt(aid.slice(6),10);
+   var u=seedProfile(num-1);
+   db.users.push(u);users[aid]=u;}});
+ var changed=0,count=0;
+ plan.forEach(function(it){
+  var p=it[0],n=it[1],aid=it[2],u=users[aid];
   count++;
   if(p.authorId!==aid)changed++;
   p.authorId=aid;
@@ -17064,3 +17124,221 @@ window.NX156={ver:'4.18.156',distribute:distribute,
    quotaFallback:quotaFallback,diagForeground:false};}};
 })();
 /*NX156_END*/
+
+
+/* NX157 4.18.157 发布日期+公益10条(用户2026-12-19 23:00-23:05
+   「奈索拉官方的公益休息广告提示呢」「必须要按原广告,原样式
+   上传」「还是那10条」「然后发布日期定在2026年11月初到今天」
+   「然后一起发出来吧」)。
+   实查:帖子发布日期字段=at(主页/瀑布流/详情均读at),远程入库
+   merge统一写at=now,817条全是同一时刻;公益NX_PSA66内嵌只有
+   9条空url,靠psa-manifest补第10条且url走r2.dev开发域名
+   (139已证限流),清单拉不到就永不插播。
+   157:817条确定性均匀分布2026-11-01..2026-12-19共49天
+   (编号哈希洗牌排名->按排名均分到天,每天16-17条;时分哈希
+   07:00-23:30,12-19封顶23:00不超今天;重启日期不漂移),
+   at/createdAt/publishedAt/updatedAt四字段同写;包装RR.merge
+   外层(156重分之后),后续merge不冲回同一时刻;>817新入库
+   保留真实入库时间不动。公益源头补齐10条+cdn线(见上),
+   原广告原样式:contain原比例、公益广告·休息提示徽标、
+   30-60分钟随机插播、禁下载/复制链接全部不变。
+   无interval,不清登录,不显版本号,诊断不回前台。 */
+(function(){'use strict';if(window.__NX157)return;window.__NX157=1;
+try{localStorage.setItem('nx157ver','4.18.157');}catch(e){}
+var LIB=817,DAYS=49; /* 2026-11-01 .. 2026-12-19 */
+var dated=0,changedTotal=0,mergeWrapped=0,bootRefreshed=0,tries=0;
+function lsJson(k){try{return JSON.parse(
+ localStorage.getItem(k)||'null');}catch(e){return null;}}
+function hash(n){var h=Math.imul(n^0x85ebca6b,2654435761)>>>0;
+ h^=h>>>15;h=Math.imul(h,2246822519)>>>0;h^=h>>>13;return h>>>0;}
+/* 确定性均匀分布:编号哈希洗牌排名,排名均分49天 */
+var RANK=null;
+function rankMap(){
+ if(RANK)return RANK;
+ var nums=[],i;
+ for(i=1;i<=LIB;i++)nums.push(i);
+ nums.sort(function(a,b){return hash(a)-hash(b);});
+ RANK={};
+ nums.forEach(function(n,r){RANK[n]=r;});
+ return RANK;}
+function dateForNo(n){
+ if(!n||n>LIB)return 0;
+ var r=rankMap()[n];
+ var day=Math.floor(r*DAYS/LIB); /* 0..48 */
+ var h=hash(n+700000);
+ var mins=7*60+(h%(16*60+30)); /* 07:00..23:29 */
+ if(day===DAYS-1&&mins>23*60)mins=23*60-(h%90); /* 今天封顶23:00 */
+ var d=new Date(2026,10,1+day,Math.floor(mins/60),mins%60,h%60);
+ return d.getTime();}
+function applyDates(db){
+ if(!db||!db.posts)return 0;
+ var changed=0,count=0;
+ db.posts.forEach(function(p){
+  if(!p||!p.remoteVideo)return;
+  var n=p.internalNo||0;
+  if(!n){var mm=String(p.id||'').match(/internal-(\d+)/);
+   n=mm?+mm[1]:0;}
+  if(!n||n>LIB)return;
+  var ts=dateForNo(n);count++;
+  if(p.at!==ts)changed++;
+  p.at=ts;p.createdAt=ts;p.publishedAt=ts;p.updatedAt=ts;
+ });
+ dated=count;changedTotal+=changed;
+ return changed;}
+function saveDb(db){
+ try{localStorage.setItem('nexcn.localdb',JSON.stringify(db));
+  return true;}catch(e){}
+ try{db.notifications=(db.notifications||[]).slice(-100);
+  db.activityLog=(db.activityLog||[]).slice(-100);
+  db.hotSnapshots={};
+  localStorage.setItem('nexcn.localdb',JSON.stringify(db));
+  return true;}catch(e){return false;}}
+function wrapMerge(){
+ var RR=window.NX_REMOTE_ROTATION;
+ if(!RR||!RR.merge)return false;
+ if(RR.merge.__nx157)return true;
+ var orig=RR.merge;
+ var f=function(db,manifests,now,rng){
+  var res=orig.apply(this,arguments);
+  try{applyDates(db);}catch(e){}
+  return res;};
+ f.__nx157=1;RR.merge=f;mergeWrapped=1;return true;}
+function counts(db){
+ var remote=0,inRange=0,perDay={},min=0,max=0;
+ var lo=new Date(2026,10,1).getTime();
+ var hi=new Date(2026,11,19,23,59,59).getTime();
+ ((db&&db.posts)||[]).forEach(function(p){
+  if(!p||!p.remoteVideo)return;
+  remote++;
+  var ts=p.at||0;
+  if(ts>=lo&&ts<=hi){inRange++;
+   var d=new Date(ts),k=(d.getMonth()+1)+'-'+d.getDate();
+   perDay[k]=(perDay[k]||0)+1;
+   if(!min||ts<min)min=ts;
+   if(ts>max)max=ts;}});
+ var vals=Object.keys(perDay).map(function(k){return perDay[k];});
+ return{remote:remote,inRange:inRange,days:vals.length,
+  perDayMin:vals.length?Math.min.apply(null,vals):0,
+  perDayMax:vals.length?Math.max.apply(null,vals):0,
+  min:min,max:max};}
+function boot(){
+ tries++;
+ if(!wrapMerge()){
+  if(tries<12)setTimeout(boot,500);return;}
+ try{
+  var db=lsJson('nexcn.localdb');
+  if(!db||!db.posts){if(tries<12)setTimeout(boot,500);return;}
+  var c=counts(db);
+  if(c.remote<LIB){ /* 等155全量入库,merge外层也会兜底 */
+   if(tries<12)setTimeout(boot,500);return;}
+  var changed=applyDates(db);
+  saveDb(db);
+  if(changed>0)setTimeout(function(){try{
+   if(window.NX_MANUAL_REFRESH&&NX_MANUAL_REFRESH.markManual)
+    NX_MANUAL_REFRESH.markManual();
+   if(window.NEXORA_APP&&NEXORA_APP.refresh){
+    bootRefreshed++;NEXORA_APP.refresh();}
+  }catch(e){}},300);
+ }catch(e){if(tries<12)setTimeout(boot,500);}}
+wrapMerge();
+if(document.readyState==='loading')
+ document.addEventListener('DOMContentLoaded',function(){
+  setTimeout(boot,1100);});
+else setTimeout(boot,1100);
+window.NX157={ver:'4.18.157',applyDates:applyDates,
+ dateForNo:dateForNo,
+ state:function(){
+  var db=lsJson('nexcn.localdb'),c=counts(db);
+  var fmt=function(ts){if(!ts)return'';
+   var d=new Date(ts);
+   return d.getFullYear()+'-'+(d.getMonth()+1)+'-'+d.getDate();};
+  return{ver:'4.18.157',library:LIB,remotePosts:c.remote,
+   datedInRange:c.inRange,days:c.days,
+   perDayMin:c.perDayMin,perDayMax:c.perDayMax,
+   earliest:fmt(c.min),latest:fmt(c.max),
+   psaItems:10,psaAuthor:'奈索拉公益官方号',
+   mergeWrapped:mergeWrapped,bootRefreshed:bootRefreshed,
+   diagForeground:false};}};
+})();
+/*NX157_END*/
+
+
+/* NX158 4.18.158 扩1000种子(用户2026-12-19 23:06
+   「现在不止分发给250个活跃用户」「现在扩大到1000个,
+   后面我还会继续传新视频」)。
+   实查:壳SEED_USER_COUNT=250,只物化seed-u001..250
+   (+1810静默seed-s);156分发池250人每人3-4条。
+   且seedId的slice(-3)会把1000截成seed-u000撞号。
+   158源头改156:SEED_N=1000,seedId四位不截断;
+   非精选775条确定性随机轮转1000种子,每人至多1条,
+   775人领到、225人空位预留给后续新视频;
+   seed-u251..1000壳里无资料,领到视频时按壳seedUserAt
+   同款生成补建(名字/号/IP/认证一致,头像留空走UI生成
+   头像池,紧凑记录不爆本地库配额;空位不预建占库);
+   >817新入库视频按编号序分给当前最空种子,先填225
+   空位再均衡(精选新片恒精选号不抢位),重启归属不漂移。
+   精选42/公益10/发布日期/年龄门只搜索口径不变;
+   种子仍demo不计真实用户/互动。无interval,不清登录,
+   不显版本号,诊断不回前台。 */
+(function(){'use strict';if(window.__NX158)return;window.__NX158=1;
+try{localStorage.setItem('nx158ver','4.18.158');}catch(e){}
+var POOL=1000,bootRefreshed=0,tries=0;
+function lsJson(k){try{return JSON.parse(
+ localStorage.getItem(k)||'null');}catch(e){return null;}}
+function counts(db){
+ var remote=0,feat=0,seedPosts=0,future=0,perSeed={},seedUsers=0;
+ ((db&&db.users)||[]).forEach(function(u){
+  if(u&&/^seed-u\d+$/.test(u.id||''))seedUsers++;});
+ ((db&&db.posts)||[]).forEach(function(p){
+  if(!p||!p.remoteVideo)return;
+  remote++;
+  if(p.featuredBoard)feat++;
+  var n=p.internalNo||0;
+  if(!n){var mm=String(p.id||'').match(/internal-(\d+)/);
+   n=mm?+mm[1]:0;}
+  if(/^seed-u\d+$/.test(p.authorId||'')){
+   seedPosts++;perSeed[p.authorId]=(perSeed[p.authorId]||0)+1;
+   if(n>817)future++;}});
+ var vals=Object.keys(perSeed).map(function(k){return perSeed[k];});
+ return{remote:remote,feat:feat,seedPosts:seedPosts,future:future,
+  seedAuthors:vals.length,seedUsers:seedUsers,
+  perSeedMin:vals.length?Math.min.apply(null,vals):0,
+  perSeedMax:vals.length?Math.max.apply(null,vals):0};}
+function boot(){
+ tries++;
+ try{
+  var db=lsJson('nexcn.localdb');
+  if(!db||!db.posts){if(tries<12)setTimeout(boot,500);return;}
+  var c=counts(db);
+  if(c.remote<817){if(tries<12)setTimeout(boot,500);return;}
+  /* 156 boot(900ms)通常已按1000池分完;若作者仍挤在
+     250池(seedAuthors<=250且seedPosts>=775)兜底重分一次 */
+  if(c.seedPosts>=775&&c.seedAuthors>250)return;
+  if(window.NX156&&NX156.distribute){
+   var changed=NX156.distribute(db);
+   try{localStorage.setItem('nexcn.localdb',JSON.stringify(db));}
+   catch(e){}
+   if(changed>0)setTimeout(function(){try{
+    if(window.NX_MANUAL_REFRESH&&NX_MANUAL_REFRESH.markManual)
+     NX_MANUAL_REFRESH.markManual();
+    if(window.NEXORA_APP&&NEXORA_APP.refresh){
+     bootRefreshed++;NEXORA_APP.refresh();}
+   }catch(e){}},300);
+  }else if(tries<12)setTimeout(boot,500);
+ }catch(e){if(tries<12)setTimeout(boot,500);}}
+if(document.readyState==='loading')
+ document.addEventListener('DOMContentLoaded',function(){
+  setTimeout(boot,1300);});
+else setTimeout(boot,1300);
+window.NX158={ver:'4.18.158',
+ state:function(){
+  var db=lsJson('nexcn.localdb'),c=counts(db);
+  return{ver:'4.18.158',seedPool:POOL,remotePosts:c.remote,
+   featuredBoard:c.feat,seedPosts:c.seedPosts,
+   seedAuthors:c.seedAuthors,seedUsers:c.seedUsers,
+   emptyReserved:POOL-c.seedAuthors,
+   perSeedMin:c.perSeedMin,perSeedMax:c.perSeedMax,
+   futureAssigned:c.future,bootRefreshed:bootRefreshed,
+   diagForeground:false};}};
+})();
+/*NX158_END*/

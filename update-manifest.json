@@ -3,7 +3,7 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "e501f2e6fb9e043b743d7b783c4b65c59e5a487c89d0fd1a717104360d3d7193",
+      "hash": "d5e4fd0831279d66598bdf5459ed11e1bbbc3b86c6ff336a4f8c823907b53386",
       "mirrors": [
         "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
@@ -11,14 +11,14 @@
         "https://fastly.jsdelivr.net/gh/panpan88565-crypto/nexora-china-app@main/maint-20261216.js"
       ],
       "path": "maint-20261216.js",
-      "size": 963904,
+      "size": 976920,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     }
   ],
-  "generatedAt": "2026-12-19T23:10:00+08:00",
+  "generatedAt": "2026-12-19T23:20:00+08:00",
   "minShellVersion": 36,
-  "notes": "156:817分给随机种子用户:非精选775条确定性随机均衡分给250个活跃种子(每人3-4条,重启不漂移),精选42恒奈索拉精选,年龄门7种子名下只搜索,官号只留非远程作品;清单保持单文件;含113-155全部",
-  "resourceVersion": "4.18.156",
+  "notes": "158:扩1000种子:非精选775条确定性随机轮转1000个种子用户(775人各1条,225空位预留新视频;251-1000号领到视频时补建资料),>817新入库先填空位再均衡,精选42/公益10/发布日期不变;清单保持单文件;含113-157全部",
+  "resourceVersion": "4.18.158",
   "shellVersion": 72,
   "targetVersion": "4.18.6",
   "updatePolicy": {
