@@ -3,7 +3,7 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "93b8ad0b5b8d01d33b884da79ded0c354122a4180c4facd11c43513d777b0aa8",
+      "hash": "c7b736cd7522c76bb78bceeeef12aac8bda9c3d021be09fcfdc2a716b639b790",
       "mirrors": [
         "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
@@ -11,14 +11,14 @@
         "https://fastly.jsdelivr.net/gh/panpan88565-crypto/nexora-china-app@main/maint-20261216.js"
       ],
       "path": "maint-20261216.js",
-      "size": 942964,
+      "size": 948324,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     }
   ],
-  "generatedAt": "2026-12-19T22:45:00+08:00",
+  "generatedAt": "2026-12-19T22:55:00+08:00",
   "minShellVersion": 36,
-  "notes": "153删启动黑屏:启动动画写死0.55s淡出不等feed,feed渲染前露视频加载中黑占位;maint首帧同步铺品牌遮罩,就绪(封面/出帧/登录/更新弹窗)即淡出,6s硬上限;清单保持单文件;含113-152全部",
-  "resourceVersion": "4.18.153",
+  "notes": "154账号同步误报误杀:无效邮箱不再抢发同步弹失败toast,全角邮箱归一+回填;后台流量闸豁免login-sync/archive小JSON;已同步不重复POST防限流;清单保持单文件;含113-153全部",
+  "resourceVersion": "4.18.154",
   "shellVersion": 72,
   "targetVersion": "4.18.6",
   "updatePolicy": {

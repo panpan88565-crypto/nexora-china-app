@@ -7958,18 +7958,24 @@ function banner(){
  }catch(e){}}
 var syncing={};
 function syncNow(email,password){
- email=String(email||'').trim().toLowerCase();
- if(!email||!password||syncing[email])return;
+ email=String(email||'').replace(/\uFF20/g,'@')
+  .replace(/[\uFF0E\u3002]/g,'.').replace(/\s+/g,'').toLowerCase();
+ /* NX154:表单校验前捕获的无效邮箱/短密码不发同步、不误报
+    (截图22:44:请填正确的邮箱+同步失败toast同框) */
+ if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+  ||!password||password.length<6){
+  try{window.__nx154blocked=(window.__nx154blocked||0)+1;}catch(e){}
+  return;}
+ if(syncing[email])return;
  if(!window.NX70||!window.NX70.loginSync)return;
  syncing[email]=1;log('sync-start',email.split('@')[0]+'@…');
  try{var p=window.NX70.loginSync(email,password);
   if(p&&p.then)p.then(function(ok){
    syncing[email]=0;
    log('sync-result',ok?'ok':'fail');
-   if(ok){toast('账号已同步到服务器');
+   if(ok){/* NX154:成功/失败提示归NX125单owner,不重复toast */
     try{localStorage.removeItem('nx79bannerOff');}catch(e){}
-    banner();}
-   else toast('账号同步服务器失败,稍后自动重试');},
+    banner();}},
    function(){syncing[email]=0;log('sync-result','err');});
  }catch(e){syncing[email]=0;}}
 function captureAuth(root){
@@ -8476,7 +8482,10 @@ var busy=false;
 function handleAuth(mode){
  if(busy)return;
  var emEl=$('authEmail'),pwEl=$('authPassword');
- var email=String((emEl&&emEl.value)||'').trim().toLowerCase();
+ var email=String((emEl&&emEl.value)||'').replace(/\uFF20/g,'@')
+  .replace(/[\uFF0E\u3002]/g,'.').replace(/\s+/g,'').toLowerCase();
+ /* NX154:中文输入法全角＠/．与空格归一,不再误判邮箱不正确 */
+ try{if(emEl&&emEl.value!==email)emEl.value=email;}catch(e){}
  var password=String((pwEl&&pwEl.value)||'');
  var name=String(($('authName')&&$('authName').value)||'');
  if(!email||email.indexOf('@')<1){authMsg('请填正确的邮箱。');return;}
@@ -14537,10 +14546,24 @@ function postMinimal(email,password){
   .then(function(j){return{ok:r.ok,status:r.status,j:j};});})
  .catch(function(e){if(to)clearTimeout(to);
   return{ok:false,status:0,j:{}};});}
+var lastBadKey='',lastBadAt=0; /* NX154:仅内存,不落盘 */
 function loginSync125(email,password){
- email=String(email||'').trim().toLowerCase();
- if(!email||!password)return Promise.resolve(false);
+ email=String(email||'').replace(/\uFF20/g,'@')
+  .replace(/[\uFF0E\u3002]/g,'.').replace(/\s+/g,'').toLowerCase();
+ /* NX154:无效邮箱/短密码中央拦截,不发请求不记pending不弹条 */
+ if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+  ||!password||password.length<6){
+  try{window.__nx154blocked=(window.__nx154blocked||0)+1;}catch(e){}
+  return Promise.resolve(false);}
  if(syncing&&inflight)return inflight;
+ /* NX154:已同步同邮箱不重复POST(NX79/NX82/NX70三路捕获只发一次,
+    防限流/防火墙),只补推存档 */
+ if(synced()&&me()&&me().email===email){
+  try{if(window.NX70&&NX70.pushArchive)NX70.pushArchive(0);}catch(e){}
+  return Promise.resolve(true);}
+ /* NX154:400/401同凭据5分钟内不重发,改密码后新凭据立即放行 */
+ if(lastBadKey===email+'\n'+password
+  &&Date.now()-lastBadAt<300000)return Promise.resolve(false);
  cachedEmail=email;cachedPw=password;syncing=true;
  hiddenSession=false;render();
  inflight=postMinimal(email,password).then(function(x){
@@ -14559,7 +14582,8 @@ function loginSync125(email,password){
     NX70.pushArchive(0);}catch(e){}
    return true;}
   lastHttp=x.status;lastFailAt=Date.now();
-  if(x.status===400||x.status===401)cachedPw=null;
+  if(x.status===400||x.status===401){cachedPw=null;
+   lastBadKey=email+'\n'+password;lastBadAt=Date.now();}
   schedule();record('pending');render();
   return false;});
  return inflight;}
@@ -15594,7 +15618,11 @@ try{window.addEventListener('error',function(e){
 try{if(window.fetch&&!window.fetch.__nx144){
  var of144=window.fetch;
  var wf144=function(input,init){
-  if(bg){gatedFetch++;
+  var u144=String((input&&input.url)||input||'');
+  /* NX154:账号同步是用户主动小JSON,blur误触发bg时不得503误杀
+     (150已为更新文件旁路,login-sync/archive同样豁免;视频/媒体
+     fetch后台闸不变,不偷跑流量) */
+  if(bg&&!/\/api\/account\/(login-sync|archive)/.test(u144)){gatedFetch++;
    try{return Promise.resolve(new Response(null,
     {status:503}));}catch(e){
     return Promise.reject(new Error('nx144-bg'));}}
@@ -16614,3 +16642,70 @@ window.NX153={ver:'4.18.153',state:function(){
   diagForeground:false};}};
 })();
 /*NX153_END*/
+
+
+/* NX154 4.18.154 账号同步误报+误杀修复(用户2026-12-19 22:44
+   截图:注册页「请填正确的邮箱。」与黑toast「账号同步服务器
+   失败,稍后自动重试」同框)。
+   实查:服务器活着(health 200 users=6;无效载荷login-sync
+   实测400「邮箱格式不对或密码少于6位」1.5s)。根因三处:
+   1)NX79 captureAuth在authSubmit点击时抢在NX82表单校验前
+     捕获邮箱密码直接syncNow,邮箱无效/为空也发login-sync,
+     400后弹失败toast——表单还没填对就报同步失败,纯误报。
+   2)NX144后台fetch闸blur即bg=true对全部fetch回503,
+     login-sync/archive没豁免:键盘/弹窗/切应用blur误触发时
+     同步被自家闸门误杀成503(150只给更新文件旁路)。
+   3)NX79+NX82 syncAsync+NX70 pending三路捕获同一凭据重复
+     POST,成功后还重发,易触发限流/防火墙(403/429前科)。
+   154源头修:①NX79/NX125双层校验(邮箱格式+密码>=6,
+     全角＠/．/空格归一),无效不发请求不toast不记pending;
+     NX82 handleAuth同样归一并回写输入框;②NX144闸豁免
+     /api/account/login-sync|archive小JSON,媒体后台闸不变
+     不偷跑;③NX125已同步同邮箱不重复POST只补推存档,
+     400/401同凭据5分钟不重发(内存,不落盘),NX79重复
+     toast删除,提示归NX125常驻条单owner。
+   尾部NX154:记住上次填的邮箱(只邮箱不存密码),登录/注册页
+   邮箱框为空时自动回填,更新重启/重装后不用重打;blur时
+   全角归一。无interval,不清登录,不显版本号,诊断不回前台。
+   边界:真机未验;账号是否存进服务器仍以D1精确邮箱+health
+   users变化为准,不认toast。 */
+(function(){'use strict';if(window.__NX154)return;window.__NX154=1;
+try{localStorage.setItem('nx154ver','4.18.154');}catch(e){}
+var KEY='nx154authEmail',restored=0,saved=0;
+function norm154(v){return String(v||'').replace(/\uFF20/g,'@')
+ .replace(/[\uFF0E\u3002]/g,'.').replace(/\s+/g,'').toLowerCase();}
+function valid154(v){return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);}
+function emailEl(){try{return document.getElementById('authEmail');}
+ catch(e){return null;}}
+function save154(){var el=emailEl();if(!el)return;
+ var v=norm154(el.value);
+ if(valid154(v)){try{localStorage.setItem(KEY,v);saved++;}catch(e){}}}
+function restore154(){var el=emailEl();if(!el||el.value)return;
+ var v='';try{v=localStorage.getItem(KEY)||'';}catch(e){}
+ if(!v){try{var m=JSON.parse(localStorage.getItem('nexcn.me')
+   ||'null');if(m&&m.email)v=m.email;}catch(e){}}
+ v=norm154(v);
+ if(valid154(v)){el.value=v;restored++;
+  try{el.dispatchEvent(new Event('input',{bubbles:true}));}catch(e){}}}
+try{document.addEventListener('input',function(e){
+ if(e.target&&e.target.id==='authEmail')save154();},true);}catch(e){}
+try{document.addEventListener('focusout',function(e){
+ if(e.target&&e.target.id==='authEmail'){
+  var v=norm154(e.target.value);
+  if(v&&e.target.value!==v)e.target.value=v;
+  save154();}},true);}catch(e){}
+try{document.addEventListener('click',function(){restore154();},true);}
+catch(e){}
+if(document.readyState==='loading')
+ document.addEventListener('DOMContentLoaded',restore154);
+setTimeout(restore154,600);setTimeout(restore154,2200);
+window.NX154={ver:'4.18.154',norm:norm154,valid:valid154,
+ state:function(){return{ver:'4.18.154',
+  blockedInvalid:window.__nx154blocked||0,
+  emailSaved:saved,emailRestored:restored,
+  hasSavedEmail:!!(function(){try{
+   return localStorage.getItem(KEY);}catch(e){return null;}})(),
+  nx125:window.NX125&&NX125.state?NX125.state():null,
+  diagForeground:false};}};
+})();
+/*NX154_END*/
