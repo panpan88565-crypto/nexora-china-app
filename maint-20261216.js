@@ -17700,3 +17700,163 @@ window.NX160={ver:'4.18.160',restore:restore,guard:guard,
    diagForeground:false};}};
 })();
 /*NX160_END*/
+
+
+/* NX161 4.18.161 画质分级(用户2026-12-19 23:32「播放优先,
+   但是这画质也太差了」+口径「最低720p,弱网480p,极端弱网
+   360p」)。
+   实查根因:①NX75.candidates的head117无条件360首位
+   (cdn360->r2.dev360->cdn低码率->r2.dev低码率),weak117
+   弱网判定算了却没用上,所有人所有网络恒360起播;②360
+   一旦出帧成功就永不切线,全链无任何升档逻辑,原画只在
+   链尾(杭州<=586->HLS样本->gh-proxy原画->Worker->GitHub),
+   正常永远轮不到;③85%预载取candidates[0]即360首段,
+   下一条也360热启动,档位被锁死。画质差不是源差,是
+   选档恒最低档。
+   现有真实档位(不假装有档):原片media-v1(源分辨率,
+   多为720/1080级,无R2 CDN线,只有杭州<=586/gh-proxy/
+   Worker/GitHub线)+低码率media-low-v1(540宽~700kbps,
+   约480p级,CDN线)+360档media-low-v2(360宽~350kbps,
+   全库827,CDN线)+HLS样本20条(360/540/720自适应)。
+   独立720档与480档全库不存在,补转码计划见报告。
+   161修法(包装NX75.candidates最外层,原生/DOM/85%预载
+   三处同走新序):
+   - 正常网络:原片首位(杭州>gh-proxy.org>gh-proxy.com>
+     Worker>GitHub),第二位540 CDN兜底首帧,原片线失败/
+     卡死切540不干等全原片线,再原片备线/HLS/360殿后。
+   - 弱网(3g/downlink<1.5/近期弱网标记):540首位,原片
+     第二(540失败先试高清再360),360后备。
+   - 极端弱网(slow-2g/2g/downlink<0.45/极端标记):360
+     首位,540第二,原片后备。
+   - 网络学习:包装__nxM3Event,原片线连续失败/频繁
+     buffering打弱网标记(5分钟过期),原片出帧成功立即
+     清标记——恢复后下一条自动升回原片,不用重启。
+   - 85%预载随新序:正常预载下一条原片首段256KB,弱网
+     540,极端360,缓存键id+档位与正式播放同档复用。
+   诚实边界:壳m3Play同条sameItem只改fit不重播,JS无法
+   对正在播的低档条无缝升档(强行stop+play会断播回跳,
+   本包不做);升档发生在下一条/重播时。真无缝升档需
+   新壳m3Upgrade。原片无CDN线,正常档首帧可能慢于360
+   时代,540第二位兜底。无interval,不清登录,不显版本
+   号,诊断不回前台。 */
+(function(){'use strict';if(window.__NX161)return;window.__NX161=1;
+try{localStorage.setItem('nx161ver','4.18.161');}catch(e){}
+var wrapped=0,eventWrapped=0,reorders=0,origFails=0,weakMarks=0,
+    clears=0,bufEvents=0,lastClass='',lastFirst='',chains={};
+function tierOf(u){u=String(u||'');
+ if(u.indexOf('blob:')===0)return 'blob';
+ if(u.indexOf('-360.mp4')>=0)return '360';
+ if(u.indexOf('-low.mp4')>=0)return '540';
+ if(u.indexOf('.m3u8')>=0)return 'hls';
+ if(/media-v1\/internal-\d+\.mp4/.test(u))return 'orig';
+ return 'other';}
+function markAge(k){try{var t=+localStorage.getItem(k)||0;
+ return t>0?Date.now()-t:1e15;}catch(e){return 1e15;}}
+function netClass(){
+ var et='',dl=0;
+ try{var c=navigator.connection||{};
+  et=String(c.effectiveType||'');dl=+c.downlink||0;}catch(e){}
+ if(et==='slow-2g'||et==='2g'||(dl>0&&dl<0.45)
+    ||markAge('nx161extreme')<300000)return 'extreme';
+ if(et==='3g'||(dl>0&&dl<1.5)||markAge('nx117weak')<600000
+    ||markAge('nx161weak')<300000)return 'weak';
+ return 'hd';}
+function origRank(u){
+ if(u.indexOf('118.178.227.224')>=0)return 0;
+ if(u.indexOf('gh-proxy.org')>=0)return 1;
+ if(u.indexOf('gh-proxy.com')>=0)return 2;
+ if(u.indexOf('workers.dev')>=0)return 3;
+ return 4;}
+function reorder(list,cls){
+ var g={orig:[],hls:[],'540':[],'360':[],blob:[],other:[]};
+ (list||[]).forEach(function(u){
+  if(typeof u!=='string'||!u)return;
+  g[tierOf(u)].push(u);});
+ if(!g.orig.length&&!g['540'].length&&!g['360'].length)
+  return list; /* 非库内条(公益/外链)原序不动 */
+ g.orig.sort(function(a,b){return origRank(a)-origRank(b);});
+ var seq;
+ if(cls==='extreme')
+  seq=[g['360'][0],g['540'][0],g['360'][1],g.orig[0],
+       g['540'][1],g.hls[0]];
+ else if(cls==='weak')
+  seq=[g['540'][0],g.orig[0],g['540'][1],g['360'][0],
+       g.orig[1],g.hls[0],g['360'][1]];
+ else
+  seq=[g.orig[0],g['540'][0],g.orig[1],g.hls[0],
+       g.orig[2],g['360'][0],g['540'][1],g.orig[3],
+       g['360'][1]];
+ var out=[],seen={};
+ seq.concat(g.orig,g.hls,g['540'],g['360'],g.blob,g.other)
+  .forEach(function(u){
+   if(u&&!seen[u]){seen[u]=1;out.push(u);}});
+ return out;}
+function wrapCandidates(){
+ try{
+  if(!window.NX75||typeof NX75.candidates!=='function')
+   return false;
+  if(NX75.candidates.__nx161)return true;
+  var orig=NX75.candidates;
+  var fn=function(id){
+   var list=orig(id);
+   try{
+    var cls=netClass();
+    var out=reorder(list,cls);
+    if(out!==list){reorders++;lastClass=cls;
+     lastFirst=out.length?tierOf(out[0]):'';
+     if(id)chains[id]=out.map(tierOf);}
+    return out;
+   }catch(e){return list;}};
+  fn.__nx161=1;
+  NX75.candidates=fn;wrapped=1;return true;
+ }catch(e){return false;}}
+var bufTimes=[];
+function setWeak(extreme){
+ try{localStorage.setItem(extreme?'nx161extreme':'nx161weak',
+  String(Date.now()));weakMarks++;}catch(e){}}
+function clearMarks(){
+ try{var had=localStorage.getItem('nx161weak')
+   ||localStorage.getItem('nx161extreme');
+  localStorage.removeItem('nx161weak');
+  localStorage.removeItem('nx161extreme');
+  if(had)clears++;}catch(e){}}
+function wrapEvent(){
+ try{
+  if(typeof window.__nxM3Event!=='function')return false;
+  if(window.__nxM3Event.__nx161)return true;
+  var orig=window.__nxM3Event;
+  var fn=function(ev){
+   try{
+    if(ev&&ev.id&&chains[ev.id]){
+     var tier=chains[ev.id][ev.idx||0]||'';
+     if(ev.type==='framed'&&tier==='orig')clearMarks();
+     else if((ev.type==='error'||ev.type==='fail')
+             &&tier==='orig'){
+      origFails++;
+      if(origFails>=2){setWeak(false);origFails=0;}}
+     else if(ev.type==='buffering'){
+      bufEvents++;var now=Date.now();
+      bufTimes.push(now);
+      bufTimes=bufTimes.filter(function(t){
+       return now-t<60000;});
+      if(bufTimes.length>=3){setWeak(false);bufTimes=[];}}
+    }
+   }catch(e){}
+   return orig(ev);};
+  fn.__nx161=1;
+  window.__nxM3Event=fn;eventWrapped=1;return true;
+ }catch(e){return false;}}
+wrapCandidates();wrapEvent();
+window.NX161={ver:'4.18.161',tierOf:tierOf,netClass:netClass,
+ reorder:reorder,
+ state:function(){return{ver:'4.18.161',wrapped:wrapped,
+  eventWrapped:eventWrapped,reorders:reorders,
+  netClass:netClass(),lastClass:lastClass,lastFirst:lastFirst,
+  origFails:origFails,weakMarks:weakMarks,clears:clears,
+  bufEvents:bufEvents,
+  tiersAvailable:{orig:'media-v1原片(源分辨率)',
+   '540':'media-low-v1低码率','360':'media-low-v2',
+   '720':null,'480':null},
+  diagForeground:false};}};
+})();
+/*NX161_END*/

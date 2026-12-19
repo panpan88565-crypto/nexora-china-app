@@ -3,7 +3,7 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "91ea6ac71a1849dfb9fa5b841f4daad15666cecdfaedb6446877d23d0084b735",
+      "hash": "7d1649884cf36d2401f6a4f1a04a99a268a72d089cf95deae46702514bdbccfa",
       "mirrors": [
         "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
@@ -11,14 +11,14 @@
         "https://fastly.jsdelivr.net/gh/panpan88565-crypto/nexora-china-app@main/maint-20261216.js"
       ],
       "path": "maint-20261216.js",
-      "size": 992878,
+      "size": 999592,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     }
   ],
-  "generatedAt": "2026-12-19T23:30:00+08:00",
+  "generatedAt": "2026-12-19T23:40:00+08:00",
   "minShellVersion": 36,
-  "notes": "优化了视频推荐与播放体验,修复了若干小问题。",
-  "resourceVersion": "4.18.160",
+  "notes": "画质提升了,正常网络优先高清播放。",
+  "resourceVersion": "4.18.161",
   "shellVersion": 72,
   "targetVersion": "4.18.6",
   "updatePolicy": {
