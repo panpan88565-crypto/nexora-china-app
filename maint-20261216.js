@@ -21562,3 +21562,148 @@ window.NX171={ver:'4.18.171',css:CSS171,guard:guard,
   freezeRecoveries:freezeRecoveries};}};
 })();
 /*NX171_END*/
+/* NX172 4.18.172 顶栏推荐可见+底栏抖音加号框
+   (用户2026-12-20 01:11确认:170截图两差距并进下一包,
+   审计过关再下发。①顶栏「推荐」被挤出屏幕外:频道序
+   团购/直播/关注/商城/广场/精选/推荐,推荐在末尾,
+   初始scrollLeft=0,169只在点击后居中,首进推荐不可见。
+   ②底栏中间还是青红相机图标:169已给.nx-publish白边
+   加号框CSS,但按钮内相机img/svg盖满,框与加号都看不见)。
+   172:首进/选中变化时把选中频道(推荐)横滑居中到可视区,
+   只动频道容器scrollLeft,不滚页面不刷新;用户手动横滑
+   频道后不强拉(只认手动),点频道仍居中。底栏中间:
+   藏按钮内相机图,补白色加号,46x32白边圆角框(抖音式),
+   点击路由原样不动。只改样式布局,不删功能不删数据,
+   无新interval,不清登录,不显版本号。 */
+(function(){'use strict';if(window.__NX172)return;window.__NX172=1;
+try{localStorage.setItem('nx172ver','4.18.172');}catch(e){}
+var guardRuns=0,centered=0,plusFixed=0,styleApplied=0,
+    userScrolled=false,lastCenteredKey='';
+function diag(kind,msg){try{
+ var a=JSON.parse(localStorage.getItem('nx172diag')||'[]');
+ if(!Array.isArray(a))a=[];
+ a.push({at:Date.now(),kind:String(kind||''),
+  msg:String(msg||'').slice(0,160)});
+ while(a.length>30)a.shift();
+ localStorage.setItem('nx172diag',JSON.stringify(a));}catch(e){}}
+/* 纯函数:选中频道居中所需scrollLeft(钳制在可滚范围) */
+function centerScrollLeft(o){
+ if(!o)return 0;
+ var max=Math.max(0,(o.scrollWidth||0)-(o.clientWidth||0));
+ var want=(o.btnLeft||0)+(o.btnWidth||0)/2-(o.clientWidth||0)/2;
+ if(want<0)want=0;if(want>max)want=max;
+ return Math.round(want);}
+/* 纯函数:按钮是否已完整可见 */
+function fullyVisible(o){
+ if(!o)return false;
+ var left=(o.btnLeft||0)-(o.scrollLeft||0);
+ return left>=-1&&left+(o.btnWidth||0)<=(o.clientWidth||0)+1;}
+var CSS172=''
+ /* 顶栏:频道容器可横滑,选中不被挤出;间距略收保推荐露脸 */
+ +'#nxTopbar .nx-channels{gap:18px!important;'
+ +'scroll-padding:0 12px!important}'
+ +'#nxTopbar .nx-channels button,#nxTopbar [data-nx]'
+ +'{flex:0 0 auto!important}'
+ /* 底栏中间:抖音白色加号框,相机图藏掉 */
+ +'#tabs .nx-publish{flex:0 0 auto!important;width:46px!important;'
+ +'height:32px!important;margin:0 8px!important;'
+ +'border:2px solid #fff!important;border-radius:9px!important;'
+ +'background:transparent!important;color:#fff!important;'
+ +'font-size:22px!important;font-weight:600!important;'
+ +'line-height:28px!important;text-align:center!important;'
+ +'padding:0!important;box-shadow:none!important;'
+ +'display:flex!important;align-items:center!important;'
+ +'justify-content:center!important;overflow:hidden!important}'
+ +'#tabs .nx-publish img,#tabs .nx-publish svg,'
+ +'#tabs .nx-publish canvas,#tabs .nx-publish .nx-camera-ico'
+ +'{display:none!important}'
+ +'#tabs .nx-publish .nx172-plus{color:#fff!important;'
+ +'font-size:22px!important;font-weight:600!important;'
+ +'line-height:1!important;pointer-events:none!important}';
+function applyStyle(){try{
+ var st=document.getElementById('nx172style');
+ if(!st){st=document.createElement('style');st.id='nx172style';
+  (document.head||document.documentElement).appendChild(st);}
+ if(st.textContent!==CSS172){st.textContent=CSS172;styleApplied++;}
+ return true;}catch(e){return false;}}
+/* 选中频道居中:只动容器scrollLeft;用户手动滑过不强拉,
+   选中项变化(点频道/切板块)时重新居中 */
+function centerActive(force){try{
+ var bar=document.querySelector('#nxTopbar .nx-channels');
+ if(!bar)return false;
+ var btn=bar.querySelector('button.active,[data-nx].active')
+  ||bar.querySelector('button[data-nx="recommend"]');
+ if(!btn){var bs=bar.querySelectorAll('button');
+  for(var i=0;i<bs.length;i++)
+   if((bs[i].textContent||'').trim()==='推荐'){btn=bs[i];break;}}
+ if(!btn)return false;
+ var key=(btn.textContent||'').trim();
+ if(userScrolled&&!force&&key===lastCenteredKey)return false;
+ var o={scrollWidth:bar.scrollWidth,clientWidth:bar.clientWidth,
+  scrollLeft:bar.scrollLeft,btnLeft:btn.offsetLeft,
+  btnWidth:btn.offsetWidth};
+ if(!o.clientWidth||!o.btnWidth)return false;
+ if(fullyVisible(o)&&key===lastCenteredKey)return true;
+ var want=centerScrollLeft(o);
+ if(Math.abs(want-bar.scrollLeft)>1){
+  bar.scrollLeft=want;centered++;
+  diag('center',key+'->'+want);}
+ lastCenteredKey=key;
+ return fullyVisible({btnLeft:o.btnLeft,btnWidth:o.btnWidth,
+  clientWidth:o.clientWidth,scrollLeft:bar.scrollLeft});
+}catch(e){return false;}}
+/* 底栏加号:藏相机图,无加号字则补;不绑/不解点击 */
+function fixPublish(root){try{
+ root=root||document;if(!root.querySelectorAll)return 0;
+ var n=0,ps=root.querySelectorAll('#tabs .nx-publish');
+ for(var i=0;i<ps.length;i++){var p=ps[i];
+  var medias=p.querySelectorAll('img,svg,canvas');
+  for(var j=0;j<medias.length;j++)
+   if(medias[j].style)medias[j].style.display='none';
+  var txt=(p.textContent||'').replace(/\s/g,'');
+  if(txt.indexOf('+')<0&&txt.indexOf('＋')<0){
+   var s=document.createElement('span');
+   s.className='nx172-plus';s.textContent='+';
+   s.setAttribute('aria-hidden','true');
+   p.appendChild(s);n++;plusFixed++;}}
+ return n;}catch(e){return 0;}}
+var bound=false;
+function bind(){try{
+ if(bound||!document.addEventListener)return;bound=true;
+ /* 用户手动横滑频道:标记,不再强拉 */
+ document.addEventListener('touchmove',function(e){try{
+  var t=e.target;
+  if(t&&t.closest&&t.closest('#nxTopbar .nx-channels'))
+   userScrolled=true;}catch(err){}},{passive:true,capture:true});
+ /* 点频道:允许重新居中(169点击居中继续) */
+ document.addEventListener('click',function(e){try{
+  var t=e.target;
+  var b=t&&t.closest?t.closest('#nxTopbar .nx-channels button'):null;
+  if(b){userScrolled=false;lastCenteredKey='';
+   setTimeout(function(){centerActive(true);},60);}
+ }catch(err){}},true);
+}catch(e){}}
+var queued=false;
+function guard(){guardRuns++;applyStyle();fixPublish(document);
+ centerActive(false);bind();}
+function queue(){if(queued)return;queued=true;
+ setTimeout(function(){queued=false;guard();},250);}
+try{if(typeof MutationObserver!=='undefined'){
+ var ob=new MutationObserver(function(){queue();});
+ ob.observe(document.documentElement,
+  {childList:true,subtree:true});}}catch(e){}
+applyStyle();bind();
+setTimeout(guard,300);setTimeout(guard,1000);
+setTimeout(guard,2500);
+window.NX172={ver:'4.18.172',css:CSS172,guard:guard,
+ centerActive:centerActive,fixPublish:fixPublish,
+ centerScrollLeft:centerScrollLeft,fullyVisible:fullyVisible,
+ state:function(){return{ver:'4.18.172',
+  recommendCentered:lastCenteredKey==='推荐',
+  lastCenteredKey:lastCenteredKey,
+  publishPlus:true,publishStyle:'douyin-white-plus-box',
+  userScrolled:userScrolled,centered:centered,
+  plusFixed:plusFixed,guardRuns:guardRuns,
+  diagForeground:false,dataTouched:false};}};
+})();
+/*NX172_END*/

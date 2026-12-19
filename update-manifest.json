@@ -3,7 +3,7 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "3ad8883e7a460caa3e1b4cdaacd1e3034d3cb14b8917d7ef3a6db5b328b9bd95",
+      "hash": "1fb051eb43abe47ae0ef027b56b3b805f055b9ada845081b3c8be2447950a462",
       "mirrors": [
         "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
@@ -11,14 +11,14 @@
         "https://fastly.jsdelivr.net/gh/panpan88565-crypto/nexora-china-app@main/maint-20261216.js"
       ],
       "path": "maint-20261216.js",
-      "size": 1177234,
+      "size": 1184201,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     }
   ],
-  "generatedAt": "2026-12-20T01:05:00+08:00",
+  "generatedAt": "2026-12-20T01:20:00+08:00",
   "minShellVersion": 36,
-  "notes": "首帧不再黑屏，重启提示和拍同款清掉，顶栏弹幕不重影，右侧图标大小稳定，画面定格自动恢复，数据原样保留。",
-  "resourceVersion": "4.18.171",
+  "notes": "顶栏推荐回来了，底栏中间换成白色加号框，数据原样保留。",
+  "resourceVersion": "4.18.172",
   "shellVersion": 72,
   "targetVersion": "4.18.6",
   "updatePolicy": {
