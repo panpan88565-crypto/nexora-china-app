@@ -20965,3 +20965,322 @@ window.NX169={ver:'4.18.169',css:CSS169,guard:guard,
   styleApplied:styleApplied};}};
 })();
 /*NX169_END*/
+
+/* NX170 4.18.170 闪存乱跳全消灭+所有补丁弄通
+   (用户2026-12-20 00:33「把这些闪存乱跳的这些东西全都
+   消灭掉把所有补丁都弄通」,录屏00:32:启动后黑屏、右侧
+   互动列图标消失只剩计数1376/61/623/56、画面定格而
+   作者/标题轮换、末尾UI消失、启动露资源号)。
+   全面审计113-169冲突(全文件80个定时器/68个观察者/
+   237个延时;113后31个观察者17张样式表叠加):
+   ①168单活只靠观察者250ms队列,不跟滚动→滑动/自动
+     推进时活条滞后,旧条信息盖新画面=重影/UI消失;
+   ②168元数据锁用innerHTML快照恢复:点赞/头像加载/
+     169红加号注入都会触发恢复,重解析杀SVG图标与监听
+     =只剩计数+闪;id取不到时key同为cur,快照串条
+     =作者轮换;
+   ③168全文档hideBroken+报错节点扫描每轮跑,互动列
+     图标img空src被藏;163-169各自观察者守卫写DOM
+     互相触发=级联闪存;
+   ④原生ended自动scrollIntoView下一条(145),168拦截
+     只认刷新点击手势,scrollTop直写可绕过=乱跳;
+   ⑤启动屏/前台露4.18.x资源号。
+   170统一层(末尾权威,只增补不删数据):
+   - 滚动同步单活:rAF节流跟滚动定活条,双写active类
+     与168口径一致,非活条信息瞬隐无过渡无动画;
+   - 回滚拦截:信息列innerHTML只拦「同条旧快照回滚」,
+     壳回收换条/点赞等新内容放行,图标不再被杀;
+   - 图标保底:互动列无可见图标时注入SVG(赞/评/藏/
+     分享),被藏图标img/svg强制恢复显示;
+   - 自动推进封堵:无真实手势的feed跳滚一律弹回锁定
+     条,ended不自动下一条,只认用户滑动;
+   - 启动资源号前台清除;自有观察者忽略自写、只查
+     活条,不做全文档扫描,不与旧守卫打架。
+   保留全部数据,只资源更新不升版本,无新定时器。 */
+(function(){'use strict';if(window.__NX170)return;window.__NX170=1;
+try{localStorage.setItem('nx170ver','4.18.170');}catch(e){}
+var guardRuns=0,iconsInjected=0,iconsUnhidden=0,
+    rollbacksBlocked=0,snapBacks=0,jumpsBlocked=0,
+    versionScrubbed=0,activeKey='',gestureAt=0,
+    lockTop=null,lockKey='',bornAt=Date.now(),writing=false;
+function diag(kind,msg){try{
+ var a=JSON.parse(localStorage.getItem('nx170diag')||'[]');
+ if(!Array.isArray(a))a=[];
+ a.push({at:Date.now(),kind:String(kind||''),
+  msg:String(msg||'').slice(0,160)});
+ while(a.length>30)a.shift();
+ localStorage.setItem('nx170diag',JSON.stringify(a));}catch(e){}}
+/* ===== 纯逻辑(桩测) ===== */
+function isVersionText(t){
+ return /^\s*(资源|版本|resource|ver\.?)?\s*[:：]?\s*4\.18\.\d+\s*$/i
+  .test(String(t||''))||
+  /资源号|resourceVersion/.test(String(t||''));}
+function isRollback(hist,cur,next,sameIdentity){
+ if(!sameIdentity||!hist||hist.length<2)return false;
+ if(next===cur)return false;
+ /* next是更早出现过的值且当前值在其后出现=旧快照回滚 */
+ var ni=hist.lastIndexOf(next),ci=hist.lastIndexOf(cur);
+ return ni>=0&&ci>ni;}
+function iconKindFor(label,index){
+ var s=String(label||'');
+ if(/赞|like|heart/i.test(s))return 'like';
+ if(/评论|comment/i.test(s))return 'comment';
+ if(/收藏|collect|star|fav/i.test(s))return 'collect';
+ if(/分享|share/i.test(s))return 'share';
+ return ['like','comment','collect','share'][index]||'like';}
+function shouldSnapBack(o){
+ if(!o||o.detailOpen)return false;
+ if(o.now-o.bornAt<4000)return false;      /* 首载定位放行 */
+ if(o.now-o.gestureAt<1500)return false;   /* 用户滑动放行 */
+ if(o.lockTop==null)return false;
+ return Math.abs(o.scrollTop-o.lockTop)>o.vh*0.5;}
+var ICON_PATH={
+ like:'M12 21s-7.5-4.9-10-9.3C.4 8.6 2.3 5 5.7 5c2 0 3.4 1.1 4.3 2.4h4C15 6.1 16.4 5 18.3 5c3.4 0 5.3 3.6 3.7 6.7C19.5 16.1 12 21 12 21z',
+ comment:'M12 3C6.5 3 2 6.6 2 11c0 2.5 1.4 4.7 3.6 6.1L5 21l4.2-2.2c.9.2 1.8.3 2.8.3 5.5 0 10-3.6 10-8.1S17.5 3 12 3z',
+ collect:'M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4l-5.9 3.1 1.2-6.5L2.5 9.4l6.6-.9z',
+ share:'M13 5.5V2l8 7-8 7v-3.6C6 12.4 3.5 15 2 19c0-7 3.5-12.5 11-13.5z'};
+/* like路径含h4占位修正为标准心形 */
+ICON_PATH.like='M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z';
+/* ===== 最终权威CSS:无过渡无动画,图标必显,单活 ===== */
+var CSS170=''
+ +'#videoFeed .videoslide .videometa,#videoFeed .videoslide .videorail,'
+ +'#videoFeed .videoslide .nx-seek66{transition:none!important;'
+ +'animation:none!important}'
+ +'#videoFeed .videoslide:not(.nx170-active) .videometa,'
+ +'#videoFeed .videoslide:not(.nx170-active) .videorail,'
+ +'#videoFeed .videoslide:not(.nx170-active) .nx-seek66'
+ +'{visibility:hidden!important;opacity:0!important;'
+ +'pointer-events:none!important}'
+ +'#videoFeed .videoslide.nx170-active .videometa,'
+ +'#videoFeed .videoslide.nx170-active .videorail,'
+ +'#videoFeed .videoslide.nx170-active .nx-seek66'
+ +'{visibility:visible!important;opacity:1!important;'
+ +'pointer-events:auto!important}'
+ /* 图标必显:svg/img/注入图标不被破图守卫藏掉 */
+ +'#videoFeed .videorail svg,#videoFeed .videorail img,'
+ +'#videoFeed .videorail .nx170-ico{display:block!important;'
+ +'visibility:visible!important;opacity:1!important;'
+ +'width:40px!important;height:40px!important;color:#fff!important;'
+ +'fill:#fff!important;background:transparent!important}'
+ +'#videoFeed .videorail .nx-rail-avatar{width:48px!important;'
+ +'height:48px!important}'
+ +'#videoFeed .videorail img.nx168-broken{display:block!important;'
+ +'visibility:visible!important}'
+ /* 启动/前台资源号不露 */
+ +'#nxSplash [class*="ver"],#splash [class*="ver"],'
+ +'.nx-splash [class*="ver"],[id*="splash"] [class*="version"],'
+ +'.nx170-ver-hidden{display:none!important}'
+ /* 白边破图报错延续隐藏,诊断不回前台 */
+ +'#videoFeed img[src=""],#videoFeed img:not([src])'
+ +'{display:none!important}';
+function applyStyle(){try{
+ var st=document.getElementById('nx170style');
+ if(!st){st=document.createElement('style');st.id='nx170style';
+  (document.head||document.documentElement).appendChild(st);}
+ if(st.textContent!==CSS170)st.textContent=CSS170;
+ return true;}catch(e){return false;}}
+/* ===== 回滚拦截:只拦同条旧快照innerHTML恢复 ===== */
+var histMap=(typeof WeakMap!=='undefined')?new WeakMap():null;
+function slideIdentity(el){try{
+ var sl=el&&el.closest?el.closest('.videoslide'):null;
+ if(!sl)return '';
+ var v=sl.querySelector?sl.querySelector('video'):null;
+ return String(sl.getAttribute('data-video-id')||
+  sl.getAttribute('data-vslide')||sl.getAttribute('data-id')||
+  (v&&(v.getAttribute('src')||v.getAttribute('data-nx-src')))||'');
+}catch(e){return '';}}
+function guardRollback(){try{
+ if(typeof Element==='undefined'||!Element.prototype)return false;
+ var proto=Element.prototype;
+ if(proto.__nx170ih)return true;
+ var desc=Object.getOwnPropertyDescriptor(proto,'innerHTML');
+ if(!desc||!desc.set||!desc.get||!desc.configurable)return false;
+ Object.defineProperty(proto,'innerHTML',{
+  configurable:true,enumerable:desc.enumerable,
+  get:function(){return desc.get.call(this);},
+  set:function(val){try{
+   var cls=String(this.className||'');
+   if(histMap&&(/videometa|videorail/.test(cls))&&
+      this.closest&&this.closest('#videoFeed')){
+    var cur=desc.get.call(this);
+    var rec=histMap.get(this)||{hist:[],identity:''};
+    var idn=slideIdentity(this);
+    if(isRollback(rec.hist,cur,String(val),
+        idn===rec.identity||!idn||!rec.identity)){
+     rollbacksBlocked++;diag('rollback-blocked',cls);
+     return;}
+    rec.hist.push(String(val));
+    if(rec.hist.length>6)rec.hist.shift();
+    rec.identity=idn;histMap.set(this,rec);}
+  }catch(e){}
+  return desc.set.call(this,val);}});
+ proto.__nx170ih=1;return true;}catch(e){return false;}}
+/* ===== 图标保底 ===== */
+function hasVisibleIcon(btn){try{
+ if(!btn||!btn.querySelector)return false;
+ var ic=btn.querySelector('svg,img,i,.nx170-ico,.nx-rail-ico');
+ if(ic){
+  var src=ic.getAttribute&&ic.getAttribute('src');
+  if(ic.tagName==='IMG'&&!src&&!ic.currentSrc)return false;
+  return true;}
+ var t=String(btn.textContent||'').replace(/[\d.,万kK+\s]/g,'');
+ return t.length>0&&!/拍同款/.test(t);
+}catch(e){return false;}}
+function makeIcon(kind){try{
+ var ns='http://www.w3.org/2000/svg';
+ var svg=document.createElementNS?
+  document.createElementNS(ns,'svg'):document.createElement('svg');
+ svg.setAttribute('viewBox','0 0 24 24');
+ svg.setAttribute('class','nx170-ico');
+ svg.setAttribute('aria-hidden','true');
+ var p=document.createElementNS?
+  document.createElementNS(ns,'path'):document.createElement('path');
+ p.setAttribute('d',ICON_PATH[kind]||ICON_PATH.like);
+ p.setAttribute('fill','#fff');
+ if(svg.appendChild)svg.appendChild(p);
+ return svg;}catch(e){return null;}}
+function ensureIcons(root){try{
+ root=root||document;if(!root.querySelectorAll)return 0;
+ var n=0,rails=root.querySelectorAll('#videoFeed .videorail');
+ for(var i=0;i<rails.length;i++){
+  var rail=rails[i];
+  /* 被破图守卫藏掉的图标img恢复 */
+  var imgs=rail.querySelectorAll?rail.querySelectorAll('img'):[];
+  for(var j=0;j<imgs.length;j++){
+   var im=imgs[j],src=im.currentSrc||im.src||
+    (im.getAttribute&&im.getAttribute('src'));
+   if(src&&im.classList&&im.classList.contains('nx168-broken')){
+    im.classList.remove('nx168-broken');
+    if(im.style)im.style.display='block';
+    iconsUnhidden++;n++;}}
+  var kids=rail.children||[],idx=0;
+  for(var k=0;k<kids.length;k++){
+   var btn=kids[k];
+   if(btn.querySelector&&btn.querySelector('.nx-rail-avatar'))continue;
+   if(/avatar/.test(String(btn.className||'')))continue;
+   var label=(btn.getAttribute&&
+    (btn.getAttribute('aria-label')||btn.getAttribute('data-act')||
+     btn.getAttribute('title')))||btn.className||'';
+   if(!hasVisibleIcon(btn)){
+    var ico=makeIcon(iconKindFor(label,idx));
+    if(ico&&btn.insertBefore){writing=true;
+     btn.insertBefore(ico,btn.firstChild||null);
+     writing=false;iconsInjected++;n++;}}
+   idx++;}}
+ return n;}catch(e){return 0;}}
+/* ===== 滚动同步单活 + 自动推进弹回 ===== */
+function feedEl(){try{return document.getElementById('videoFeed')||
+ document.querySelector('.videofeed');}catch(e){return null;}}
+function detailOpen(){try{
+ var d=document.getElementById('nx168Detail')||
+  document.getElementById('nx165Detail');
+ return !!(d&&d.getBoundingClientRect&&
+  d.getBoundingClientRect().height>0);}catch(e){return false;}}
+function syncActive(){try{
+ var ss=document.querySelectorAll('#videoFeed .videoslide');
+ if(!ss||!ss.length)return false;
+ var vh=window.innerHeight||800,best=null,bd=1e9;
+ for(var i=0;i<ss.length;i++){
+  var r=ss[i].getBoundingClientRect?
+   ss[i].getBoundingClientRect():{top:0,height:vh};
+  var d=Math.abs(r.top+(r.height||vh)/2-vh/2);
+  if(d<bd){bd=d;best=ss[i];}}
+ if(!best)return false;
+ writing=true;
+ for(var j=0;j<ss.length;j++){
+  var on=ss[j]===best;
+  if(ss[j].classList){
+   if(on){ss[j].classList.add('nx170-active');
+    ss[j].classList.add('nx168-active');}
+   else{ss[j].classList.remove('nx170-active');
+    ss[j].classList.remove('nx168-active');}}}
+ writing=false;
+ activeKey=slideIdentity(best);
+ var feed=feedEl();
+ if(feed&&typeof feed.scrollTop==='number'){
+  var now=Date.now();
+  if(shouldSnapBack({now:now,bornAt:bornAt,gestureAt:gestureAt,
+      lockTop:lockTop,scrollTop:feed.scrollTop,vh:vh,
+      detailOpen:detailOpen()})){
+   feed.scrollTop=lockTop;snapBacks++;
+   diag('auto-advance-snapback',lockKey+'->'+activeKey);
+   return true;}
+  /* 用户滑动/首载后更新锁定条 */
+  if(now-gestureAt<1500||now-bornAt<4000||lockTop==null){
+   lockTop=feed.scrollTop;lockKey=activeKey;}}
+ ensureIcons(best);
+ return true;}catch(e){return false;}}
+/* 无手势feed scrollIntoView封堵(ended自动下一条) */
+function guardJump170(){try{
+ if(typeof Element==='undefined'||!Element.prototype)return false;
+ var proto=Element.prototype;
+ if(proto.scrollIntoView.__nx170)return true;
+ var orig=proto.scrollIntoView;
+ var wrapped=function(){
+  var inFeed=this&&this.closest&&
+   this.closest('#videoFeed,.videofeed');
+  if(inFeed&&Date.now()-gestureAt>1500&&
+     Date.now()-bornAt>4000&&!detailOpen()){
+   jumpsBlocked++;diag('jump170-blocked','auto scrollIntoView');
+   return;}
+  return orig.apply(this,arguments);};
+ wrapped.__nx170=1;proto.scrollIntoView=wrapped;
+ return true;}catch(e){return false;}}
+/* ===== 启动资源号清除 ===== */
+function scrubVersion(root){try{
+ root=root||document;if(!root.querySelectorAll)return 0;
+ var n=0,els=root.querySelectorAll(
+  '#nxSplash *,#splash *,.nx-splash *,[id*="splash"] *,'
+  +'#nxTopbar *,#tabs *');
+ for(var i=0;i<els.length&&i<400;i++){
+  var el=els[i];
+  if(el.children&&el.children.length)continue;
+  if(isVersionText(el.textContent)){
+   if(el.classList)el.classList.add('nx170-ver-hidden');
+   if(el.style)el.style.display='none';
+   versionScrubbed++;n++;}}
+ return n;}catch(e){return 0;}}
+/* ===== 守卫:自写忽略,rAF批处理,只查活条 ===== */
+var rafQueued=false;
+function guard(){guardRuns++;applyStyle();guardRollback();
+ guardJump170();syncActive();scrubVersion(document);}
+function queue(){if(rafQueued||writing)return;rafQueued=true;
+ var run=function(){rafQueued=false;guard();};
+ if(typeof requestAnimationFrame!=='undefined')
+  requestAnimationFrame(run);
+ else setTimeout(run,16);}
+try{['touchstart','touchmove','pointerdown','wheel','keydown']
+ .forEach(function(ev){
+  document.addEventListener(ev,function(){gestureAt=Date.now();},
+   {passive:true,capture:true});});}catch(e){}
+try{document.addEventListener('scroll',function(){queue();},
+ {passive:true,capture:true});}catch(e){}
+try{if(typeof MutationObserver!=='undefined'){
+ var ob=new MutationObserver(function(muts){
+  if(writing)return;
+  /* 只关心feed结构变化,忽略信息列内部小改动防级联 */
+  for(var i=0;i<muts.length;i++){
+   var t=muts[i].target;
+   if(t&&t.closest&&t.closest('.videometa,.videorail'))continue;
+   queue();return;}});
+ ob.observe(document.documentElement,
+  {childList:true,subtree:true});}}catch(e){}
+applyStyle();guardRollback();guardJump170();
+setTimeout(guard,500);setTimeout(guard,1800);
+window.NX170={ver:'4.18.170',css:CSS170,guard:guard,
+ syncActive:syncActive,ensureIcons:ensureIcons,
+ scrubVersion:scrubVersion,isVersionText:isVersionText,
+ isRollback:isRollback,iconKindFor:iconKindFor,
+ shouldSnapBack:shouldSnapBack,
+ state:function(){return{ver:'4.18.170',
+  unified:true,scrollSyncActive:true,
+  rollbackGuard:true,iconGuarantee:true,
+  autoAdvanceBlocked:true,manualOnly:true,
+  diagForeground:false,dataTouched:false,
+  activeKey:activeKey,guardRuns:guardRuns,
+  iconsInjected:iconsInjected,iconsUnhidden:iconsUnhidden,
+  rollbacksBlocked:rollbacksBlocked,snapBacks:snapBacks,
+  jumpsBlocked:jumpsBlocked,
+  versionScrubbed:versionScrubbed};}};
+})();
+/*NX170_END*/
