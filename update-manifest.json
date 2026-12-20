@@ -3,7 +3,7 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "a9c5066672150138b8893a01635ecbe8ca3126f0dbc57d132663fa02b63535cd",
+      "hash": "e60655c6c886dc36138af76d983ee55e48b1666e6b69737af491c47d0837542f",
       "mirrors": [
         "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
@@ -11,14 +11,14 @@
         "https://fastly.jsdelivr.net/gh/panpan88565-crypto/nexora-china-app@main/maint-20261216.js"
       ],
       "path": "maint-20261216.js",
-      "size": 1013023,
+      "size": 1010459,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     }
   ],
-  "generatedAt": "2026-12-20T12:40:00+08:00",
+  "generatedAt": "2026-12-20T12:52:00+08:00",
   "minShellVersion": 36,
-  "notes": "这次更新：修好没点就自己乱切视频的问题，刷视频更稳。登录和你的内容都会保留。",
-  "resourceVersion": "4.18.204",
+  "notes": "这次更新：修好视频自己乱跳的问题，只有你点推荐才会刷新。登录和你的内容都会保留。",
+  "resourceVersion": "4.18.205",
   "shellVersion": 87,
   "targetVersion": "4.18.21",
   "updatePolicy": {

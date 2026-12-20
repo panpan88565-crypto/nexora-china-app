@@ -1826,46 +1826,38 @@ window.NX_WALL63={endsAt:END,blocked:alive,exitApp:exitApp};
   {childList:true,subtree:true,characterData:true});}catch(e){}
 })();
 
-/* __NX_MAINT_MANUALREFRESH__ 4.18.33 手动刷新才刷新,禁止强制刷新
-   用户2026-12-16:刷着刷着卡顿/莫名强制刷新,更容易音频串到下一条;
-   要用户自己点刷新才刷新。已装包自动刷新源:整点loadFeed、回前台
-   rotation.refresh、批次刷完refresh、batchChanged重建、滑到底整屏
-   重建、starter每分钟重试。修:信息流有真实视频时,非手动的
-   rotation.refresh/NEXORA_APP.refresh/loadFeed/loadVideoFeed一律延后
-   (只记pending,不拉清单不重建);手动=仅主动点推荐(194收窄,下拉/点其它板块不授权);空流/starter兜底/只剩<=2条的恢复放行
-   (首装与永不空不受影响);滑到底触发变量封顶30不再自动重建,只提示
-   手动刷下一批;万一仍被内部代码整屏重建,恢复到原来那条并掐其余
-   视频声音,不跳回顶部不串音。源码social.js/remote-rotation.js同步。 */
-(function(){if(window.__NX_MAINT_MANUALREFRESH__)return;window.__NX_MAINT_MANUALREFRESH__=1;
- var lastManual=0,pendingManualUntil=0;
- var anchorId='',anchorAt=0,lastTouch=0,anchorRestores=0;/*204防跳锚点*/
- function markManual(){lastManual=Date.now();}
- function isManual(){return Date.now()-lastManual<2500;}/*194:手动记忆只认点推荐,窗口收窄*/
- var lastNav=0;
+/* __NX_MAINT_MANUALREFRESH__ 205整段删了重写(用户2026-12-20
+   12:49「把这删了,全部重写」P0乱跳转事故;录屏78段帧变约21次
+   大跳变)。旧段(4.18.33起层层叠补)整段删除: track全量测距、
+   锚点回跳、guardRebuild观察器、capAndHint全部不存在了。
+   新逻辑只有一条: 只有用户真人点「推荐」才发一张单次令牌,
+   第一笔刷新调用消费掉;其余任何自动刷新/重建调用一律延后
+   不执行(空流无真实视频时放行恢复,首装/永不空不受影响)。
+   本段永不写scrollTop、永不删/搬条、零MutationObserver、
+   零常驻定时器——跳转次数结构上为零,不靠巡检压。 */
+(function(){if(window.__NX_MAINT_MANUALREFRESH__)return;
+ window.__NX_MAINT_MANUALREFRESH__=1;
+ var tokenUntil=0; /* 单次手动令牌到期时刻,消费即清零 */
+ function markManual(){tokenUntil=Date.now()+6000;}
+ function isManual(){return Date.now()<tokenUntil;}
  function feedEl(){return document.getElementById("videoFeed");}
- function slides(){var f=feedEl();return f?[].slice.call(f.querySelectorAll(".videoslide")):[];}
- function recovery(){ /* 空流/兜底/残缺:放行自动恢复,不算强制刷新 */
-  var ss=slides();
+ function recovery(){ /* 只看前几条,不全量扫描817条 */
+  var f=feedEl();if(!f)return true;
+  var ss=f.querySelectorAll(".videoslide");
   if(!ss.length)return true;
-  var real=ss.filter(function(s){return !/^starter-/.test(s.dataset.vslide||"")&&
-   s.querySelector("video");});
-  return real.length===0;}/*204:有真实视频在看绝不自动重建,空流才恢复*/
+  for(var i=0;i<Math.min(ss.length,5);i++){
+   if(!/^starter-/.test(ss[i].dataset.vslide||"")
+    &&ss[i].querySelector("video"))return false;}
+  return true;}
  function allowed(opts){
+  if((window.__nxFlowUnseen||0)>30)window.__nxFlowUnseen=30;
   if(opts&&opts.manual)return true;
   if(isManual())return true;
-  if(Date.now()<pendingManualUntil)return true;
   return recovery();}
- document.addEventListener("click",function(e){
-  var t=e.target;if(!t||!t.closest)return;
-  /*194:只有主动点推荐才授权刷新;点其它板块/tab只记导航,
-    不再被记成手动刷新(记忆逻辑修正),下拉也不授权*/
-  if(t.closest("[data-channel]")||t.closest('#tabs [data-tab]')||
-     t.closest("#nxTopbar button"))lastNav=Date.now();
-  var rec=t.closest('[data-nx="recommend"],[data-channel="recommend"]');
-  if(!rec){var tb=t.closest("#nxTopbar button");
-   if(tb&&(tb.textContent||"").trim()==="推荐")rec=tb;}
-  if(rec&&e.isTrusted){markManual();startRecAnim(rec);}/*204:合成click不授权刷新*/
- },true);
+ function consume(){ /* 第一笔手动刷新消费令牌,后续自动调用无令牌 */
+  if(isManual()){tokenUntil=0;return true;}return false;}
+ /* 抖音式刷新双点:仅真人点推荐时显示,一次性timeout收尾,
+    首条真换了才提示,不轮询不扫描 */
  var recAnim=null;
  function startRecAnim(btn){try{
   if(recAnim||!btn||!document.head)return;
@@ -1884,17 +1876,20 @@ window.NX_WALL63={endsAt:END,blocked:alive,exitApp:exitApp};
     +"border-radius:6px;z-index:9999;pointer-events:none;opacity:0;"
     +"transition:opacity .25s;white-space:nowrap}";
    document.head.appendChild(st);}
-  var ss=slides();
+  var f=feedEl(),first=f&&f.querySelector(".videoslide");
   recAnim={btn:btn,html:btn.innerHTML,w:btn.style.minWidth,
-   t0:Date.now(),preId:ss.length?(ss[0].dataset.vslide||""):""};
+   preId:first?(first.dataset.vslide||""):""};
   if(btn.offsetWidth)btn.style.minWidth=btn.offsetWidth+"px";
   btn.innerHTML='<span class="nx-rec-dots" aria-label="正在刷新"><i></i><i></i></span>';
+  setTimeout(function(){endRecAnim();},900);
  }catch(e){recAnim=null;}}
- function endRecAnim(changed){try{
+ function endRecAnim(){try{
   if(!recAnim)return;var a=recAnim;recAnim=null;
   if(a.btn&&a.btn.isConnected!==false){a.btn.innerHTML=a.html;
    a.btn.style.minWidth=a.w||"";}
-  if(!changed)return;
+  var f=feedEl(),first=f&&f.querySelector(".videoslide");
+  var firstId=first?(first.dataset.vslide||""):"";
+  if(!firstId||!a.preId||firstId===a.preId)return;
   var old=document.getElementById("nxRecToast");
   if(old&&old.parentNode)old.parentNode.removeChild(old);
   var t=document.createElement("div");t.id="nxRecToast";
@@ -1904,92 +1899,37 @@ window.NX_WALL63={endsAt:END,blocked:alive,exitApp:exitApp};
    setTimeout(function(){if(t.parentNode)t.parentNode.removeChild(t);},300);
   },1600);
  }catch(e){}}
- function wrapRotation(){
-  var R=window.NX_REMOTE_ROTATION;
-  if(!R||typeof R.refresh!=="function"||R.refresh.__nxManualOnly)return;
-  var orig=R.refresh;
+ document.addEventListener("click",function(e){
+  if(!e.isTrusted)return; /* 合成click永不授权 */
+  var t=e.target;if(!t||!t.closest)return;
+  var rec=t.closest('[data-nx="recommend"],[data-channel="recommend"]');
+  if(!rec){var tb=t.closest("#nxTopbar button");
+   if(tb&&(tb.textContent||"").trim()==="推荐")rec=tb;}
+  if(rec){markManual();startRecAnim(rec);}
+ },true);
+ function wrapFn(obj,k,deferred){
+  if(!obj||typeof obj[k]!=="function"||obj[k].__nxManualOnly)return;
+  var orig=obj[k];
   var f=function(fetchFn,opts){
-   if(!allowed(opts)){window.__NX_PENDING_REFRESH=1;
-    return Promise.resolve({added:0,removed:0,fallback:true,
-     deferred:true,manualOnly:true});}
-   if(isManual()||(opts&&opts.manual))
-    pendingManualUntil=Date.now()+6000;/*204:pending收窄*/
-   else if(Date.now()<pendingManualUntil)pendingManualUntil=0;/*204:pending单次消费*//*194:pending收窄*/ /* 清单拉取慢,随后的重建仍算手动 */
-   window.__NX_PENDING_REFRESH=0;
-   return orig.apply(this,arguments);};
-  f.__nxManualOnly=1;R.refresh=f;}
- function wrapApp(obj){
-  if(!obj)return;
-  ["refresh","loadFeed","loadVideoFeed"].forEach(function(k){
-   if(typeof obj[k]!=="function"||obj[k].__nxManualOnly)return;
-   var orig=obj[k];
-   var f=function(){
-    if(!allowed()){window.__NX_PENDING_REFRESH=1;
-     return Promise.resolve(false);}
-    if(Date.now()<pendingManualUntil)pendingManualUntil=0;
-    return orig.apply(this,arguments);};
-   f.__nxManualOnly=1;obj[k]=f;});}
- function wrapAll(){wrapRotation();wrapApp(window.NEXORA_APP);
-  wrapApp(window.NX46_HOOKS);}
+   if(consume()||(opts&&opts.manual)||recovery()){
+    window.__NX_PENDING_REFRESH=0;
+    return orig.apply(this,arguments);}
+   window.__NX_PENDING_REFRESH=1;
+   return Promise.resolve(deferred);};
+  f.__nxManualOnly=1;obj[k]=f;}
+ function wrapAll(){
+  var R=window.NX_REMOTE_ROTATION;
+  if(R)wrapFn(R,"refresh",{added:0,removed:0,fallback:true,
+   deferred:true,manualOnly:true});
+  [window.NEXORA_APP,window.NX46_HOOKS].forEach(function(o){
+   ["refresh","loadFeed","loadVideoFeed"].forEach(function(k){
+    wrapFn(o,k,false);});});}
  wrapAll();
  var wn=0;var wiv=setInterval(function(){wrapAll();
-  if(++wn>80)clearInterval(wiv);},250);
- /* 滑到底自动整屏重建封死:触发条件变量封顶,只提示手动刷 */
- var hintFor="";
- function capAndHint(){wrapAll();/*194:守卫常驻防重赋值失效*/
-  if((window.__nxFlowUnseen||0)>30)window.__nxFlowUnseen=30;
-  var f=feedEl();if(!f||f._nxManualHint)return;f._nxManualHint=1;
-  var lastHint=0;
-  f.addEventListener("scroll",function(){
-   if(Date.now()-lastHint<8000)return;
-   var ss=slides();if(ss.length<10)return;
-   if(f.scrollTop+f.clientHeight>=f.scrollHeight-40){
-    var key=(ss[0]&&ss[0].dataset.vslide)||"";
-    if(hintFor===key)return;hintFor=key;lastHint=Date.now();
-    /*202:817全入推荐池,删滑到底提示*/}
-  },{passive:true});}
- capAndHint();setInterval(capAndHint,500);
- /* 兜底:内部代码仍整屏重建(整点等)时恢复原位置+掐其余声音 */
-/*198:记忆权限最小化,不再记录当前条*/
- function track(){
-  var f=feedEl();if(!f)return;
-  var ss=slides();if(!ss.length)return;
-  var mid=f.scrollTop+f.clientHeight/2,best=0,bd=1e18;
-  ss.forEach(function(s,i){var d=Math.abs((s.offsetTop+s.offsetHeight/2)-mid);
-   if(d<bd){bd=d;best=i;}});
-   /*204:停稳对齐才记锚点(滑动/过渡不记,防记错条)*/
-   if(Math.abs(ss[best].offsetTop-f.scrollTop)<4
-    &&!(window.__nxSwiping&&Date.now()-(window.__nxSwipeAt||0)<1500)){
-    anchorId=ss[best].dataset.vslide||'';anchorAt=Date.now();}
-  /*194抖音刷新样式:挂既有track判定结束,不新增定时器;真换条才提示*/
-  if(recAnim){var el=Date.now()-recAnim.t0;var firstId=ss.length?(ss[0].dataset.vslide||""):'';if(el>=900&&firstId&&recAnim.preId&&firstId!==recAnim.preId)endRecAnim(true);else if(el>=3500)endRecAnim(false);}}
- setInterval(track,700);
- function guardRebuild(){
-  var f=feedEl();if(!f||f._nxManualGuard)return;f._nxManualGuard=1;
-  try{new MutationObserver(function(muts){
-   var big=muts.some(function(m){return m.addedNodes.length>=3||
-    m.removedNodes.length>=3;});
-   if(!big||allowed()||Date.now()-lastNav<3000)return;/*194:用户切板块不误恢复*/
-    var ss=slides();if(!ss.length)return;
-    /*204:壳内部直调重建绕过守卫时,回到重建前同一条,不乱切;
-      用户刚触摸/滑动中不抢,手动刷新/切板块上面已放行不恢复*/
-    if(anchorId&&Date.now()-lastTouch>1500){
-     var tgt=null;ss.forEach(function(x){
-      if((x.dataset.vslide||'')===anchorId)tgt=x;});
-     if(tgt&&Math.abs(f.scrollTop-tgt.offsetTop)>(f.clientHeight||0)*0.5){
-      f.scrollTop=tgt.offsetTop;anchorRestores++;}}
-   /*198:不按记忆拉回旧条,不动scrollTop;只静音非当前条防串音*/
-   ss.forEach(function(s){var v=s.querySelector("video");
-    if(v&&Math.abs(f.scrollTop-s.offsetTop)>4){
-     try{v.pause();v.muted=true;}catch(e){}}});
-  }).observe(f,{childList:true});}catch(e){}}
- guardRebuild();setInterval(guardRebuild,1000);
- document.addEventListener('pointerdown',function(e){
-  try{if(e.target&&e.target.closest&&e.target.closest('#videoFeed'))
-   lastTouch=Date.now();}catch(err){}},true);/*204*/
+  if(++wn>80)clearInterval(wiv);},250); /* 启动期防重赋值,后自停 */
  window.NX_MANUAL_REFRESH={markManual:markManual,allowed:allowed,
-   isManual:isManual,anchor:function(){return{id:anchorId,at:anchorAt,
-   restores:anchorRestores};}};/*204*/
+  isManual:isManual,
+  anchor:function(){return{id:"",at:0,restores:0};}}; /*205:锚点已删,兼容壳*/
 })();
 
 /* 4.18.34 audio bleed round 3 (user recording 12:36: previous video's
@@ -5688,14 +5628,13 @@ function pickItem(){
 function cleanupOldPsa(keep){
  try{var f=feed();if(!f)return;
   slides().forEach(function(s){
-   if(isPsaSlide(s)&&s!==keep){
-    var h=s.offsetHeight||f.clientHeight||0;
-    var above=s.offsetTop<f.scrollTop-4;
+   /*205:上方/当前公益条不动,不写scrollTop补偿,只清下方2屏外*/
+   if(isPsaSlide(s)&&s!==keep
+     &&s.offsetTop>f.scrollTop+(f.clientHeight||0)*2){
     try{var v=s.querySelector('video');if(v){v.pause();
      v.removeAttribute('src');v.load();}}catch(e){}
-    s.remove();
-    if(above&&h)f.scrollTop=Math.max(0,f.scrollTop-h);
-   }});}catch(e){}}
+     s.remove();
+    }});}catch(e){}}
 function buildSlide(item){
  var slide=document.createElement('div');
  slide.className='videoslide nx-psa-slide';
@@ -15150,8 +15089,9 @@ window.__nxM3Event=function(ev){
   else if(ev.type==='buffering'){lastInfo='buffering';if(M.framedId){M.framedId=0;clearFramed194();try{document.body.classList.remove('nx-m3-framed');}catch(e){}}}
   else if(ev.type==='ended'){
    lastInfo='ended';
-   var an193=false;try{an193=JSON.parse(localStorage.getItem(
-    'nexcn.playback')||'{}').autoNext===true;}catch(e){}
+    var an193=false;try{an193=JSON.parse(localStorage.getItem(
+     'nexcn.playback')||'{}').autoNext===true
+     &&localStorage.getItem('nx204autoNextExplicit')==='1';}catch(e){}/*205*/
    if(an193){var cur3=current();
     var nxt3=cur3&&cur3.all[cur3.idx+1];
     if(nxt3)nxt3.scrollIntoView({behavior:'smooth'});}
@@ -16758,7 +16698,7 @@ try{document.addEventListener('click',function(e){try{
  var icon=btn.querySelector('.on');
  if(share||!icon)recordSignal(like?'like':col?'collect':'share',slide);
 }catch(err){}},true);}catch(e){}
-function reorderUpcoming(){try{
+function reorderUpcoming(){return;/*205:重排段删除,不搬条不扫描*/try{
  if(transOn||menuOpen()||(window.__nxSwiping&&Date.now()-(window.__nxSwipeAt||0)<1500)||Date.now()<(window.__nxSwipeUntil||0))return;/*194:滑动不重排*/
  var feed=document.getElementById('videoFeed');if(!feed)return;
  var slides=[].slice.call(feed.querySelectorAll('.videoslide'));
@@ -17735,3 +17675,21 @@ window.NX204={ver:'4.18.204',autoNextReset:reset,
  state:function(){return{ver:'4.18.204',autoNextReset:reset,
   manualOnly:true,dataTouched:false};}};})();
 /*NX204_END*/
+
+/* NX205 4.18.205 P0乱跳转事故:推荐跳转段整段删了重写。
+   用户12:42-12:49连续跳转20次、卡顿没法下滑、重开更诡异,
+   「把这删了,全部重写」「跳转次数压到零」。
+   删:旧手动刷新模块整段(track700ms全量817测距/锚点回跳/
+   guardRebuild观察器/capAndHint500ms)、偏好重排搬DOM段、
+   公益清理scrollTop补偿。重写:单次手动令牌,只有真人点推荐
+   才刷新一笔,其余自动刷新/重建一律延后不执行;本段零
+   scrollTop/零删条/零搬条/零observer/零常驻interval。
+   204已删的垃圾跳条/重复删当前/合成click授权等保留。
+   保817/精选42/种子2500/账号/登录/旧UI,数据零触碰。 */
+(function(){'use strict';if(window.__NX205)return;window.__NX205=1;
+try{localStorage.setItem('nx205ver','4.18.205');}catch(e){}
+window.NX205={ver:'4.18.205',
+ state:function(){return{ver:'4.18.205',jumpSegmentRewritten:true,
+  programmaticScrollInGuard:false,manualOnly:true,
+  dataTouched:false};}};})();
+/*NX205_END*/
