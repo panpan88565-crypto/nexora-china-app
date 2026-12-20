@@ -1,9 +1,9 @@
 {
-  "apkUrl": "https://github.com/panpan88565-crypto/nexora-china-app/releases/download/v4.18.6/nexora-china-app-v4.18.6.apk",
+  "apkUrl": "https://github.com/panpan88565-crypto/nexora-china-app/releases/download/v4.18.21/nexora-china-app-v4.18.21.apk",
   "app": "nexora-china",
   "files": [
     {
-      "hash": "5dd99d11001e00af8ba75bb14a25849abb35b557555de3bf33959493d4f3bbd1",
+      "hash": "65ea3ea5c7b44f836ce2cfa08a5e4bcb7ac3b7ff49b44a7ba94549d53eb601ca",
       "mirrors": [
         "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
@@ -11,16 +11,16 @@
         "https://fastly.jsdelivr.net/gh/panpan88565-crypto/nexora-china-app@main/maint-20261216.js"
       ],
       "path": "maint-20261216.js",
-      "size": 849092,
+      "size": 877093,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     }
   ],
-  "generatedAt": "2026-12-20T02:55:00+08:00",
+  "generatedAt": "2026-12-20T08:57:00+08:00",
   "minShellVersion": 36,
-  "notes": "资源热更新（非APK更新）：白边/左上小标识彻底删除，启动后小黑屏完全禁用，小问题提示删除禁用诊断只记后台；旧UI/功能/视频/精选/种子/广场/账号数据原样保留。",
-  "resourceVersion": "4.18.181",
-  "shellVersion": 72,
-  "targetVersion": "4.18.6",
+  "notes": "资源热更新(非APK更新):广场顶栏字色调跟其他板块一样;修切条弹幕消失(暂停/黑屏不再误清弹幕,层空补发);修黑屏无封面(封面加载成功恢复可见,原生失败恢复封面);删启动小黑屏加载文案(全文档扫除,不只feed内);作者声明/风险提示放标题下方(截图样式)不与弹幕重叠;新增热力助推胶囊在用户名上方,计数只记真实点击;视频全部原比例不放大不裁剪;含182的Media3桥;旧UI/功能/视频/精选/种子/广场/账号数据原样保留。 快速加载轻量项(源站preconnect去重/封面优先级,不塞重插件不偷流量);广场种子人设名字地点语言话题同源对齐,话题避政治;全部原比例,入库最高1080p30帧。 热力助推+声明位置按截图。",
+  "resourceVersion": "4.18.183",
+  "shellVersion": 87,
+  "targetVersion": "4.18.21",
   "updatePolicy": {
     "forceBelow": "4.13.0",
     "note": "4.13.0以前强制更新;4.13.0-4.17.15只提示不强制",
