@@ -3,21 +3,21 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "42d8413b75e4a31949d0f39d99d61e71f0a0d9f8f4a8d5e56d72ddfd08293f61",
+      "hash": "ddfc988fc762e1bd8c0788d491943e6ac3b738e4ebb5e724a7bf4febd43beaac",
       "mirrors": [
         "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.org/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
       ],
       "path": "maint-20261216.js",
-      "size": 1010570,
-      "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js?v=4.18.253"
+      "size": 1013003,
+      "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js?v=4.18.254"
     }
   ],
-  "generatedAt": "2026-12-20T22:27:57+08:00",
+  "generatedAt": "2026-12-20T22:36:53+08:00",
   "minShellVersion": 36,
-  "notes": "这次更新：修复长按菜单滑不动、滑不到底、退不出的问题，关掉重开也能正常滑。后台静默更新，重启生效，不弹窗、不需手动下载，保留登录与数据。",
-  "resourceVersion": "4.18.253",
+  "notes": "这次更新：修复刷视频乱切、切条时界面闪烁消失、只循环几条视频的问题。后台静默更新，重启生效，不弹窗、不需手动下载，保留登录与数据。",
+  "resourceVersion": "4.18.254",
   "shellVersion": 89,
   "targetVersion": "4.18.23",
   "updatePolicy": {
