@@ -3,7 +3,7 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "27dcbd758e7e3669dc9f184a2c81520c70a1e78e0739e838cfccfae56a23b55a",
+      "hash": "3bbf77c2f590ac2089f09247b8d01a47473e95737561013626c673092da02185",
       "mirrors": [
         "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
@@ -11,14 +11,14 @@
         "https://fastly.jsdelivr.net/gh/panpan88565-crypto/nexora-china-app@main/maint-20261216.js"
       ],
       "path": "maint-20261216.js",
-      "size": 913626,
+      "size": 954211,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     }
   ],
-  "generatedAt": "2026-12-20T10:30:00+08:00",
+  "generatedAt": "2026-12-20T11:18:00+08:00",
   "minShellVersion": 36,
-  "notes": "189候选(未下发):底层删黑屏白边破图创建代码——加载圈CSS/节点/显形删、灰垫nx81-ph样式+两处创建删、splash黑底规则删、精选正在加载盖层删、slide/feed 100vw/100dvh冲突源头统一100%、视频封面精选详情cover裁切源头改contain、alt封面头像破图字样清零、精选破图占位图标删、FULLSCREEN整段删、藏video规则删、splash即建即删、旧页签团购直播同城热点源头删、版本徽标调用删、killLoading全文档扫描删、破图重建环断、离屏跳渲染删;不叠新巡检,定时器112->111观察者44不变。保817/精选42/种子2500/账号/旧UI/公益10条15-30分钟。诚实边界:maint执行前原生黑段/壳窗口底色资源层管不到,需壳层配合,禁令下不动壳。真机未验。",
-  "resourceVersion": "4.18.189",
+  "notes": "192候选(未下发):190画质(全库817+精选42+公益10原画优先,1080p30封顶,弱网降档)+191bug:公益只在15-30分钟随机休息提醒插播,不进推荐/主页主动展播,禁弹幕,可点赞评论互动保留;评论/弹幕贴题随机风格;广场历史对话保存,种子身份-语言-话题同源话题丰富;启动缩短去黑尾;串条封盖;feed全屏填满,公益/精选contain;长按拓展菜单恢复(推荐/不感兴趣/倍速/清屏/识别/省流/稍后/保存/缓存/弹幕/定时/连播/后台等,自有检测防滑动接管失效,倍速放行);偏好推荐按点赞/收藏/关注/偏好话题/停留/不感兴趣打分,只重排当前条之后未看条,公益锚点不动,不自动刷新。保817/精选42/种子2500/账号/旧UI。真机未验。",
+  "resourceVersion": "4.18.192",
   "shellVersion": 87,
   "targetVersion": "4.18.21",
   "updatePolicy": {

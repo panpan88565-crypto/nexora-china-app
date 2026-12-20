@@ -1,4 +1,4 @@
-/*189:底层删黑屏白边破图创建代码(加载圈/灰垫/splash黑底/精选加载文案/100vw冲突/cover裁切/alt破图字样源头删改,不叠巡检;保817/精选42/种子2500/账号/旧UI/公益188)未下发真机未验*/
+/*192:汇总190全库/精选/公益原画优先1080p30封顶+191bug:公益只在15-30分钟随机休息提醒插播(不进推荐/主页展播,禁弹幕,可点赞评论,互动保留)+评论弹幕贴题随机风格+广场历史保存/身份语言话题同源话题丰富+启动缩短去黑尾+串条封盖+feed全屏填满(公益精选contain)+长按拓展菜单恢复(自有检测/倍速放行)+偏好推荐(点赞收藏关注话题停留打分只重排后续条);保817/精选42/种子2500/账号/旧UI)未下发真机未验*/
 /* NX77 (4.18.77) HEAD:76部署后真机仍seen报错。排查:线上raw已是
    76(实测),故或旧资源缓存未重启,或净化在maint尾部太晚——壳
    脚本(social/a1/remote-rotation)先于maint注入执行,a1的round
@@ -1056,7 +1056,7 @@ window.NX_WALL63={endsAt:END,blocked:alive,exitApp:exitApp};
  /* low-bitrate variant: internal-XXX.mp4 -> internal-XXX-low.mp4, only swap if it really exists */
  var lowCache=ls("nexcn.lowUrlOk",{});
  function lowUrl(u){return /internal-\d+\.mp4($|\?)/.test(u)?u.replace(/(internal-\d+)\.mp4/,"$1-low.mp4"):"";}
- function trySwap(v){var u=v.currentSrc||v.src;if(!u)return;if(window.NX_SINGLE_PLAYER&&v!==NX_SINGLE_PLAYER.current())return;
+ function trySwap(v){return;/*190:停用拼错URL的即时换源,省流在候选构造生效*/var u=v.currentSrc||v.src;if(!u)return;if(window.NX_SINGLE_PLAYER&&v!==NX_SINGLE_PLAYER.current())return;
   if(eff()){var lu=lowUrl(u);if(!lu||u.indexOf("-low.mp4")>=0)return;
    if(lowCache[lu]===0)return;
    var go=function(){if(!eff()||!v.isConnected)return;if(window.NX_SINGLE_PLAYER&&v!==NX_SINGLE_PLAYER.current())return;var t=v.currentTime||0,was=!v.paused;
@@ -3724,7 +3724,7 @@ function killSplash(){var el=document.getElementById('nexoraSplash');
  if(el){el.remove();return true;}return false;}/*189:splash即建即删不等待*/
 var boot=Date.now();
 setTimeout(function(){splashDone=true;
- try{sessionStorage.setItem('nx48splash','1');}catch(e){}killSplash();},1400);
+ try{sessionStorage.setItem('nx48splash','1');}catch(e){}killSplash();},600);/*192:启动缩短*/
 try{new MutationObserver(function(){killSplash();})
  .observe(document.documentElement,{childList:true,subtree:true});}catch(e){}
 /* reload burst guard: >1 reload/20s in same session is the loop */
@@ -4312,7 +4312,11 @@ function candidates(u){
     round trips per video. Non-migrated: mirror orig first directly. */
  var MIG65=null;/*69:全库R2低码率首发*/
  if(MIG65&&!MIG65[idOf(t)])return[MIRROR+GH+ot,MIRROR2+GH+ot,CN+'/media/'+ot];
- var out=[R2+'/'+lt,CN+'/media/'+lt,MIRROR+GH+ot,MIRROR2+GH+ot,CN+'/media/'+ot];
+ var cap200=[18,23,37,49,52,55,57,58,62,68,69,113,224,230,261,270,308,749,775,817].indexOf(idOf(t))>=0?'https://cdn.wanglingyouwelcomeyou.xyz/hls-v1/cap1080/'+ot.split('/')[1]:null;
+ var low360s=R2+'/media-low-v2/'+ot.split('/')[1].replace('.mp4','-360.mp4');
+ var save190=false;try{save190=!!(window.NX_LOWDATA&&NX_LOWDATA.effective());}catch(e){}
+ var out=save190?[R2+'/'+lt,low360s,cap200||MIRROR+GH+ot,MIRROR2+GH+ot,CN+'/media/'+ot]
+  :[cap200||MIRROR+GH+ot,R2+'/'+lt,low360s,MIRROR2+GH+ot,CN+'/media/'+ot];/*190原画优先*/
  return out.filter(function(x,i){return out.indexOf(x)===i;});}
 function probeLow(){
  if(Date.now()-lowChecked<600000)return;lowChecked=Date.now();
@@ -4451,8 +4455,11 @@ function candidates(orig){
     guaranteed-404 R2-low/Hangzhou-low hops, mirror orig first. */
  var MIG65=null;/*69:全库R2低码率首发*/
  if(MIG65&&!MIG65[idOf(t)])return[MIRROR+GH+ot,MIRROR2+GH+ot,CN+'/media/'+ot];
- var out=[R2+'/'+lt,CN+'/media/'+lt,MIRROR+GH+ot,
-  MIRROR2+GH+ot,CN+'/media/'+ot];
+ var cap200=[18,23,37,49,52,55,57,58,62,68,69,113,224,230,261,270,308,749,775,817].indexOf(idOf(t))>=0?'https://cdn.wanglingyouwelcomeyou.xyz/hls-v1/cap1080/'+ot.split('/')[1]:null;
+ var low360s=R2+'/media-low-v2/'+ot.split('/')[1].replace('.mp4','-360.mp4');
+ var save190=false;try{save190=!!(window.NX_LOWDATA&&NX_LOWDATA.effective());}catch(e){}
+ var out=save190?[R2+'/'+lt,low360s,cap200||MIRROR+GH+ot,MIRROR2+GH+ot,CN+'/media/'+ot]
+  :[cap200||MIRROR+GH+ot,R2+'/'+lt,low360s,MIRROR2+GH+ot,CN+'/media/'+ot];/*190原画优先*/
  return out.filter(function(u,i){return out.indexOf(u)===i;});}
 /* 冻结/卡顿决策(与cnstore55.js decide同逻辑) */
 function decide(s){
@@ -4641,10 +4648,12 @@ window.__nxStore55=window.NX_STREAM55;
  var IDS=[777,776,684,683,682,681,679,678,677,676,675,674,673,672,671,670,669,668,667,666,665,664,663,661,660,659,658,657,656,655,653,651,643,641,633,629,626,625,624,623,622];
  function esc(s){return String(s||'').replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
  function lowUrl(id){return R2+'/media-low-v1/internal-'+id+'-low.mp4';}
- function lines(id){return[lowUrl(id), /*4.18.65: featured orig not on R2 yet, low first (was 404 hop)*/
-  CN+'/media/media-low-v1/internal-'+id+'-low.mp4',
-  'https://gh-proxy.org/https://github.com/panpan88565-crypto/nexora-china-app/releases/download/media-v1/internal-'+id+'.mp4',
-  CN+'/media/media-v1/internal-'+id+'.mp4'];}
+ function lines(id){var cap200=[18,23,37,49,52,55,57,58,62,68,69,113,224,230,261,270,308,749,775,817].indexOf(+id)>=0?'https://cdn.wanglingyouwelcomeyou.xyz/hls-v1/cap1080/internal-'+id+'.mp4':null;
+  var save190=false;try{save190=!!(window.NX_LOWDATA&&NX_LOWDATA.effective());}catch(e){}
+  var orig=cap200||'https://gh-proxy.org/https://github.com/panpan88565-crypto/nexora-china-app/releases/download/media-v1/internal-'+id+'.mp4';
+  var low360=R2+'/media-low-v2/internal-'+id+'-360.mp4';
+  return save190?[lowUrl(id),low360,orig,CN+'/media/media-v1/internal-'+id+'.mp4']
+   :[orig,lowUrl(id),low360,CN+'/media/media-v1/internal-'+id+'.mp4'];}/*190精选原画优先*/
  function play(id){
   var old=document.getElementById('nxFeatPlayer');if(old)old.remove();
   document.querySelectorAll('#videoFeed video').forEach(function(v){try{v.muted=true;v.pause();}catch(e){}});
@@ -5536,16 +5545,16 @@ if(window.NX_PSA66)return;window.NX_PSA66=true;
 /* NX188:公益10条原样内嵌恢复(清洁基线177冲掉157源头,
    9条空url永不插播);cdn线,原广告原样式contain+休息提示 */
 var DEFAULT_ITEMS=[
- {id:'psa-01',title:'学习雷锋好榜样',url:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/psa-01-low.mp4',cover:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/covers/psa-01.jpg'},
- {id:'psa-02',title:'和为贵·共圆中国梦',url:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/psa-02-low.mp4',cover:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/covers/psa-02.jpg'},
- {id:'psa-03',title:'留一盏灯温暖他人',url:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/psa-03-low.mp4',cover:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/covers/psa-03.jpg'},
- {id:'psa-04',title:'感谢不平凡的自己',url:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/psa-04-low.mp4',cover:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/covers/psa-04.jpg'},
- {id:'psa-05',title:'幸福中国味',url:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/psa-05-low.mp4',cover:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/covers/psa-05.jpg'},
- {id:'psa-06',title:'FAMILY·爸爸妈妈我爱你们',url:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/psa-06-low.mp4',cover:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/covers/psa-06.jpg'},
- {id:'psa-07',title:'公德比赛今天起正式开赛',url:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/psa-07-low.mp4',cover:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/covers/psa-07.jpg'},
- {id:'psa-08',title:'诚于心，信于行',url:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/psa-08-low.mp4',cover:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/covers/psa-08.jpg'},
- {id:'psa-09',title:'别让你的父母感到孤独',url:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/psa-09-low.mp4',cover:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/covers/psa-09.jpg'},
- {id:'psa-10',title:'两个国家，四个朋友',url:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/psa-10-low.mp4',cover:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/covers/psa-10.jpg'}];
+ {id:'psa-01',title:'学习雷锋好榜样',url:'https://cdn.wanglingyouwelcomeyou.xyz/hls-v1/psa-orig/psa-01.mp4',cover:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/covers/psa-01.jpg'},
+ {id:'psa-02',title:'和为贵·共圆中国梦',url:'https://cdn.wanglingyouwelcomeyou.xyz/hls-v1/psa-orig/psa-02.mp4',cover:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/covers/psa-02.jpg'},
+ {id:'psa-03',title:'留一盏灯温暖他人',url:'https://cdn.wanglingyouwelcomeyou.xyz/hls-v1/psa-orig/psa-03.mp4',cover:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/covers/psa-03.jpg'},
+ {id:'psa-04',title:'感谢不平凡的自己',url:'https://cdn.wanglingyouwelcomeyou.xyz/hls-v1/psa-orig/psa-04.mp4',cover:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/covers/psa-04.jpg'},
+ {id:'psa-05',title:'幸福中国味',url:'https://cdn.wanglingyouwelcomeyou.xyz/hls-v1/psa-orig/psa-05.mp4',cover:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/covers/psa-05.jpg'},
+ {id:'psa-06',title:'FAMILY·爸爸妈妈我爱你们',url:'https://cdn.wanglingyouwelcomeyou.xyz/hls-v1/psa-orig/psa-06.mp4',cover:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/covers/psa-06.jpg'},
+ {id:'psa-07',title:'公德比赛今天起正式开赛',url:'https://cdn.wanglingyouwelcomeyou.xyz/hls-v1/psa-orig/psa-07.mp4',cover:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/covers/psa-07.jpg'},
+ {id:'psa-08',title:'诚于心，信于行',url:'https://cdn.wanglingyouwelcomeyou.xyz/hls-v1/psa-orig/psa-08.mp4',cover:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/covers/psa-08.jpg'},
+ {id:'psa-09',title:'别让你的父母感到孤独',url:'https://cdn.wanglingyouwelcomeyou.xyz/hls-v1/psa-orig/psa-09.mp4',cover:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/covers/psa-09.jpg'},
+ {id:'psa-10',title:'两个国家，四个朋友',url:'https://cdn.wanglingyouwelcomeyou.xyz/hls-v1/psa-orig/psa-10.mp4',cover:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/covers/psa-10.jpg'}];
 var AUTHOR='奈索拉公益';
 var REST='刷了好一会儿啦，眼睛和肩颈都休息一下，喝口水再继续 💚';
 var LS='nexcn.psa66';
@@ -5656,13 +5665,17 @@ function buildSlide(item){
   +'controlslist="nodownload noplaybackrate" disablepictureinpicture '
   +(item.cover?'poster="'+esc(item.cover)+'" ':'')
   +'src="'+esc(item.url)+'"></video>'
-  +'<div class="nx-psa-badge">公益广告 · 休息提示</div>'
+  +'<div class="nx-psa-badge">公益广告 · 休息提醒</div>'
   +'<div class="videometa"><span class="nx-author-row">'
   +'<span class="nx-author">@'+esc(AUTHOR)+'</span></span>'
   +'<div class="nx-caption">'+esc(item.title||'公益广告')
-  +'｜'+esc(REST)+' #公益广告 #休息一下</div></div>'
+  +'｜'+esc(REST)+' #公益广告 #休息提醒</div></div>'
   +'<div class="videoprogress"><i></i></div>';
  try{var v=slide.querySelector('video');
+  v.addEventListener('error',function(){try{
+   if(v.dataset.nxPsaLow)return;v.dataset.nxPsaLow='1';
+   v.src='https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/'
+    +item.id+'-low.mp4';v.load();}catch(e){}},true);/*190原画失败回退low一次*/
   v.controls=false;v.disablePictureInPicture=true;
   v.setAttribute('controlsList','nodownload');
   v.addEventListener('contextmenu',function(e){
@@ -6724,11 +6737,7 @@ try{var proto=HTMLMediaElement.prototype;
    configurable:true,enumerable:true,
    get:function(){return prevGet.call(this);},
    set:function(val){
-    try{if(this.tagName==='VIDEO'&&val&&!this.dataset.nx72orig){
-     var li=lowOf(val);
-     if(li){this.dataset.nx72low=li.id;
-      this.dataset.nx72origUrl=String(val);
-      val=li.low;}}}catch(e){}
+    /*190:停用低码率首播改写,原画src原样下传*/
     prevSet.call(this,val);}});
   proto.__nx72src=1;}}catch(e){}
 /* 低码率不存在(老视频未传完): 回退原地址,只回退一次 */
@@ -6744,7 +6753,7 @@ document.addEventListener('error',function(e){
   var p=v.play&&v.play();if(p&&p.catch)p.catch(function(){});
  }}catch(x){}},true);
 /* 已在播的原画条目: 还没出帧/刚开始且卡住才切低码率,顺播不打扰 */
-function scanStuck(){
+function scanStuck(){return;/*190:不再把原画条压回540,卡顿切线归NX75候选顺序*/
  document.querySelectorAll('#videoFeed video,.videoslide video')
  .forEach(function(v){
   try{var s=v.currentSrc||v.src||'';
@@ -6986,7 +6995,7 @@ function tick(){
    img.style.display=(v.readyState>=2&&!v.paused)?'none':'block';}
   if(s===cur){
    /* 低码率首播:未出帧且原画时切低码率一次 */
-   if(v.readyState<2&&!v.__nx74low){
+   if(false&&v.readyState<2&&!v.__nx74low){/*190停用*/
     var low=lowOf(v.getAttribute('src')||'');
     if(low&&String(v.getAttribute('src')).indexOf('-low')<0){
      v.__nx74low=1;var ct=v.currentTime||0;v.src=low;
@@ -7080,8 +7089,16 @@ function candidates(id){if(!id)return[];var p=pad81(id);
     hls92=R2+'/hls-v1/internal-'+p+'/master.m3u8';}}catch(e){}
  var cn102=(+id>=1&&+id<=586)?CN+'/media/media-v1/internal-'+p+'.mp4':null;
  var low360=(+id>=1&&+id<=827)?R2+'/media-low-v2/internal-'+p+'-360.mp4':null;/*184:360兜底线*/
- var all=[low102].concat(low360?[low360]:[],cn102?[cn102]:[],hls92?[hls92]:[],net); /* NX102:R2低码率优先,<=586杭州原画后备,其后HLS样本/gh-proxy原画镜像/低重试/github原画 */
- return bl?[bl].concat(all):all;} /* NX102:本地仓blob(低码率)首位秒开,R2低码率次之,杭州后备,失败有限切线 */
+ /*190:全库原画优先1080p30封顶。超标20条(60fps/4K)首位cap1080转码档,其余原片首位;
+   省流/弱网(eff)才540首发。失败顺序540->360->原画镜像,HLS殿后不抢档。*/
+ var cap200=[18,23,37,49,52,55,57,58,62,68,69,113,224,230,261,270,308,749,775,817].indexOf(+id)>=0?'https://cdn.wanglingyouwelcomeyou.xyz/hls-v1/cap1080/internal-'+p+'.mp4':null;
+ var origBest=cap200||((+id<=586&&cn102)?cn102:M1+GH+'media-v1/internal-'+p+'.mp4');
+ var origMirrors=[M1+GH+'media-v1/internal-'+p+'.mp4',M2+GH+'media-v1/internal-'+p+'.mp4',cn102,GH+'media-v1/internal-'+p+'.mp4']
+  .filter(function(u,i,a){return u&&u!==origBest&&a.indexOf(u)===i;});
+ var save190=false;try{save190=!!(window.NX_LOWDATA&&NX_LOWDATA.effective());}catch(e){}
+ var all=save190?[low102].concat(low360?[low360]:[],[origBest],origMirrors,hls92?[hls92]:[])
+  :[origBest].concat(bl?[bl]:[],[low102],low360?[low360]:[],origMirrors,hls92?[hls92]:[]);
+ return all;} /*190:原画/cap首位,blob540只作降档资产不再锁档*/
 /* 纯决策函数(可单测):输入当前条状态,输出唯一动作 */
 function decide(s){
  if(!s||s.userPaused||s.ended||s.hidden||s.detailPlaying)return 'none';
@@ -7289,9 +7306,7 @@ function tick(){
     return;}
    /* 当前条 */
    if(detail){if(!v.paused)pauseRaw(v);return;}
-   var bl84=(window.NX84&&NX84.blobUrl&&s.id)?NX84.blobUrl(s.id):null;
-   if(bl84&&v.getAttribute('src')!==bl84&&!s.framed&&(v.currentTime||0)<0.5)
-    applyLine(v,s,0,'nx84-blob-local');
+   if(false){}/*190:blob540不再强制拉回锁档,降档顺序自然走到*/
    else if(!v.getAttribute('src')&&s.pending)adopt(v,s.pending,'pending-current');
    else if(s.id&&!v.getAttribute('src'))applyLine(v,s,s.idx,'src-missing');
    else if(s.id&&!s.framed&&!s.switches&&!s.idx&&(v.currentTime||0)<0.5
@@ -8518,8 +8533,9 @@ wrapProp('volume',function(v,val,cur){
  if(gestureOn(v))return val;
  blocked.volume++;return null;});
 wrapProp('playbackRate',function(v,val){
- if(+val!==1)blocked.rate++;
- return 1;});
+ var r=+val; /*192:长按菜单倍速放行0.75-3*/
+ if(!(r>=0.5&&r<=3)){blocked.rate++;return 1;}
+ return r;});
 function rawSet(v,name,val){var f=NX83['_raw_'+name];
  if(f){try{f.call(v,val);return;}catch(e){}}
  try{v[name]=val;}catch(e){}}
@@ -8931,7 +8947,7 @@ function runTask(t){
   setTimeout(function(){if(inflight[key])done();},8000);
   return;}
  if(t.kind==='head'){
-  rawFetch(lowUrl(t.id),{headers:{Range:'bytes=0-'+headBytes},
+  rawFetch([18,23,37,49,52,55,57,58,62,68,69,113,224,230,261,270,308,749,775,817].indexOf(+t.id)>=0?'https://cdn.wanglingyouwelcomeyou.xyz/hls-v1/cap1080/internal-'+pad(t.id)+'.mp4':'https://gh-proxy.org/https://github.com/panpan88565-crypto/nexora-china-app/releases/download/media-v1/internal-'+pad(t.id)+'.mp4',{headers:{Range:'bytes=0-'+headBytes},/*190预载原画首段*/
    credentials:'omit',signal:ctl?ctl.signal:undefined})
   .then(function(r){return r.blob();})
   .then(function(){doneHead[t.id]=1;log('head',t.id);})
@@ -11383,43 +11399,49 @@ function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){
  return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
 
 /* 一、种子多语言原句+中文译文(轮换出现,保证语言覆盖) */
-var LINES=[
- ['en','The featured videos today are great!','今天的精选视频很好看！'],
- ['de','Die Videos hier sind wirklich schön.','这里的视频真的很好看。'],
- ['fr','Bonjour, je regarde depuis Paris !','你好，我在巴黎看！'],
- ['es','¡Qué bonitos son los vídeos de viajes!','旅行视频真好看！'],
- ['it','Ciao a tutti, che bella atmosfera!','大家好，氛围真好！'],
- ['pt','Olá, adoro os vídeos de pôr do sol.','你好，我喜欢日落视频。'],
- ['pl','Cześć wszystkim, pozdrowienia z Warszawy!','大家好，来自华沙的问候！'],
- ['nl','Hallo, wat een leuke video’s hier.','你好，这里的视频真有意思。'],
- ['sv','Hej alla, hälsningar från Stockholm!','大家好，来自斯德哥尔摩的问候！'],
- ['el','Γεια σας, χαιρετισμούς από την Αθήνα!','你好，来自雅典的问候！'],
- ['cs','Ahoj všichni, zdravím z Prahy!','大家好，来自布拉格的问候！'],
- ['ro','Salut tuturor, salutări din București!','大家好，来自布加勒斯特的问候！'],
- ['hu','Sziasztok, üdvözlet Budapestről!','大家好，来自布达佩斯的问候！'],
- ['fi','Hei kaikille, terveisiä Helsingistä!','大家好，来自赫尔辛基的问候！'],
- ['da','Hej alle sammen, hilsen fra København!','大家好，来自哥本哈根的问候！'],
- ['no','Hei alle, hilsen fra Oslo!','大家好，来自奥斯陆的问候！'],
- ['ja','こんにちは、東京から見ています！','你好，我在东京看！'],
- ['ko','안녕하세요, 서울에서 보고 있어요!','你好，我在首尔看！'],
- ['mn','Сайн байна уу, Улаанбаатараас мэндчилж байна!','你好，来自乌兰巴托的问候！'],
- ['ar','مرحبًا بالجميع، تحياتي من الرياض!','大家好，来自利雅得的问候！'],
- ['fa','سلام به همه، از تهران تماشا می‌کنم!','大家好，我在德黑兰看！'],
- ['tr','Merhaba herkese, İstanbul’dan selamlar!','大家好，来自伊斯坦布尔的问候！'],
- ['he','שלום לכולם, דרישת שלום מתל אביב!','大家好，来自特拉维夫的问候！'],
- ['hi','नमस्ते सभी को, दिल्ली से देख रहा हूँ!','大家好，我在德里看！'],
- ['ur','السلام علیکم، کراچی سے دیکھ رہا ہوں!','你好，我在卡拉奇看！'],
- ['bn','হ্যালো সবাইকে, ঢাকা থেকে দেখছি!','大家好，我在达卡看！'],
- ['si','ආයුබෝවන් හැමෝටම, කොළඹ සිට බලනවා!','大家好，我在科伦坡看！'],
- ['ru','Всем привет, смотрю из Москвы!','大家好，我在莫斯科看！'],
- ['kk','Сәлем барлығына, Алматыдан қарап отырмын!','大家好，我在阿拉木图看！'],
- ['uk','Привіт усім, дивлюся з Києва!','大家好，我在基辅看！'],
- ['th','สวัสดีทุกคน ดูจากกรุงเทพฯ ครับ!','大家好，我在曼谷看！'],
- ['vi','Xin chào mọi người, mình xem từ Hà Nội!','大家好，我在河内看！'],
- ['id','Halo semua, menonton dari Jakarta!','大家好，我在雅加达看！'],
- ['fil','Kumusta sa lahat, nanonood mula Maynila!','大家好，我在马尼拉看！'],
- ['ms','Hai semua, menonton dari Kuala Lumpur!','大家好，我在吉隆坡看！'],
- ['zh','广场越来越热闹了，一起聊聊吧','广场越来越热闹了，一起聊聊吧']
+var LINES=[/*192:身份-语言-话题同源,话题丰富,不再只有问候/在哪里看*/
+ ['zh','今天煮了碗担担面，花椒放多了嘴巴发麻，你们吃辣到什么程度？','今天煮了碗担担面，花椒放多了嘴巴发麻，你们吃辣到什么程度？','小雨','@xiaoyu_102','成都'],
+ ['zh','周末想去青城山走走，山上现在冷不冷，要不要带厚外套？','周末想去青城山走走，山上现在冷不冷，要不要带厚外套？','阿哲','@azhe_118','成都'],
+ ['zh-TW','今天去夜市吃了蚵仔煎，還是老味道最對味','今天去夜市吃了蚵仔煎，还是老味道最对味','怡君','@yijun_126','台北'],
+ ['en','Rainy morning here, perfect for coffee and a good playlist. What are you listening to?','这里下雨的早晨，最适合咖啡配歌单。你们在听什么？','Emma Smith','@emma_131','Seattle'],
+ ['en','Tried a new trail last weekend, the view at the top was worth every step','上周末试了条新步道，山顶的风景值回每一步','Liam Johnson','@liam_142','Seattle'],
+ ['ja','今日は味噌汁に豆腐を多めに入れてみた、ほっとする味','今天味噌汤多放了豆腐，喝着很安心','鈴木 ゆき','@yuki_151','東京'],
+ ['ja','週末に公園で写真を撮りたいけど、朝と夕方どっちがきれいかな','周末想去公园拍照，早上和傍晚哪个更出片？','田中 れん','@ren_163','東京'],
+ ['ko','오늘 김치찌개 끓였는데 밥 두 공기 먹었어요, 다들 저녁 뭐 드셨어요?','今天煮了泡菜汤吃了两碗饭，大家晚饭吃的什么？','김서연','@seoyeon_171','서울'],
+ ['ko','주말에 한강 산책 가려는데 요즘 바람 많이 부나요?','周末想去汉江散步，最近风大吗？','박민준','@minjun_182','서울'],
+ ['es','Hoy hice tortilla de patatas, ¿con cebolla o sin cebolla?','今天做了土豆蛋饼，你们站加洋葱还是不加？','Lucía García','@lucia_191','Madrid'],
+ ['es','El fin de semana quiero pasear por el Retiro, ¿algún rincón favorito?','周末想去丽池公园散步，有推荐的角落吗？','Mateo Fernández','@mateo_203','Madrid'],
+ ['pt','Hoje comi um pastel de nata ainda quentinho, não há melhor','今天吃了刚出炉的蛋挞，没有比这更好的了','Beatriz Silva','@beatriz_214','Lisboa'],
+ ['pt','Quero fotografar o pôr do sol no rio este fim de semana, algum miradouro?','这周末想拍河边日落，有推荐的观景台吗？','Gabriel Santos','@gabriel_225','Lisboa'],
+ ['fr','Ce matin, croissant et café en terrasse, le bonheur simple','今早露台可颂配咖啡，简单的幸福','Camille Dubois','@camille_236','Lyon'],
+ ['fr','Je cherche un film drôle pour ce soir, vous conseillez quoi ?','今晚想看部喜剧电影，你们推荐什么？','Pierre Moreau','@pierre_247','Lyon'],
+ ['de','Heute gab es selbstgemachte Knödel, wie bei Oma','今天吃了自制丸子，像奶奶做的味道','Greta Müller','@greta_258','München'],
+ ['de','Am Wochenende will ich in die Berge, hat jemand eine leichte Route?','周末想进山，有人知道轻松一点的路线吗？','Hans Schmidt','@hans_269','München'],
+ ['it','Oggi pasta al pomodoro con basilico fresco, semplice e perfetta','今天番茄意面配新鲜罗勒，简单又完美','Giulia Rossi','@giulia_271','Milano'],
+ ['it','Consigli per fotografare la città al tramonto?','拍城市黄昏有什么技巧吗？','Marco Russo','@marco_282','Milano'],
+ ['ru','Сегодня сварила борщ, дома сразу уютнее стало','今天煮了罗宋汤，家里一下子暖和了','Аня Иванова','@anya_293','Москва'],
+ ['ru','В выходные хочу погулять в парке, кто знает тихие места?','周末想去公园走走，谁知道安静的地方？','Иван Петров','@ivan_304','Москва'],
+ ['ar','اليوم جربت وصفة جديدة للعشاء وطلعت لذيذة، ما طبقكم المفضل؟','今天试了新晚餐食谱很好吃，你们最喜欢什么菜？','فاطمة حسن','@fatima_315','دبي'],
+ ['ar','أحب المشي وقت الغروب، الأجواء هذه الأيام جميلة','喜欢黄昏散步，这几天气氛真好','أحمد علي','@ahmed_326','دبي'],
+ ['hi','आज घर पर दाल-चावल बनाया, सादा खाना ही सबसे अच्छा लगता है','今天在家做了扁豆饭，家常菜最好吃','प्रिया शर्मा','@priya_337','दिल्ली'],
+ ['hi','सप्ताहांत में पार्क में टहलने का मन है, मौसम कैसा रहेगा?','周末想去公园散步，天气会怎么样？','अर्जुन पटेल','@arjun_348','दिल्ली'],
+ ['bn','আজ বাসায় খিচুড়ি রান্না করলাম, বৃষ্টির দিনে দারুণ লাগে','今天在家煮了豆饭，雨天吃特别香','নুসরাত জাহান','@nusrat_359','ঢাকা'],
+ ['ur','آج گھر پر بریانی بنی، خوشبو سے پورا گھر مہک گیا','今天家里做了手抓饭，香味飘满屋','فاطمہ زہرا','@fatima_361','کراچی'],
+ ['id','Hari ini masak nasi goreng pedas, keringat langsung keluar','今天炒了辣味炒饭，汗都出来了','Sari Dewi','@sari_372','Jakarta'],
+ ['id','Akhir pekan mau jalan pagi di taman, ada yang rutin olahraga?','周末想去公园晨走，有人坚持运动吗？','Budi Santoso','@budi_383','Jakarta'],
+ ['vi','Sáng nay ăn phở nóng, trời se lạnh ăn là hợp nhất','今早吃了热河粉，微凉天气最适合','Lan Trần','@lan_394','Hà Nội'],
+ ['vi','Cuối tuần muốn đi dạo quanh hồ, ai có quán cà phê yên tĩnh không?','周末想环湖散步，有安静的咖啡馆推荐吗？','Minh Nguyễn','@minh_405','Hà Nội'],
+ ['th','วันนี้ทำต้มยำกุ้งเอง รสจัดจ้านถูกใจมาก','今天自己做了冬阴功，味道够劲','สุดา รักไทย','@suda_416','กรุงเทพฯ'],
+ ['th','สุดสัปดาห์อยากไปเดินสวนสาธารณะ อากาศเป็นยังไงบ้าง','周末想去公园走走，天气怎么样？','สมชาย ใจดี','@somchai_427','กรุงเทพฯ'],
+ ['tr','Bugün evde menemen yaptım, kahvaltının yıldızı oldu','今天在家做了番茄炒蛋，是早餐明星','Zeynep Kaya','@zeynep_438','İstanbul'],
+ ['tr','Hafta sonu sahilde yürüyüş planlıyorum, hava nasıl olur sizce?','周末计划海边散步，你们觉得天气如何？','Emre Yılmaz','@emre_449','İstanbul'],
+ ['fil','Nagluto ako ng adobo ngayon, extra rice talaga ang katapat','今天煮了阿多波，必须多添一碗饭','Maria Clara Santos','@maria_451','Manila'],
+ ['fil','Gusto kong maglakad sa baywalk sa weekend, kamusta ang panahon?','周末想去海湾步道走走，天气怎么样？','Juan Reyes','@juan_462','Manila'],
+ ['pl','Dziś ugotowałam pierogi, dom od razu pachnie dzieciństwem','今天煮了饺子，家里立刻有童年的味道','Zofia Nowak','@zofia_473','Warszawa'],
+ ['nl','Vanmorgen fietste ik langs de grachten, zo rustig en mooi','今早沿运河骑车，安静又漂亮','Sanne de Jong','@sanne_484','Amsterdam'],
+ ['sv','Idag bakade jag kanelbullar, hela köket doftar underbart','今天烤了肉桂卷，整个厨房都香','Astrid Larsson','@astrid_495','Stockholm'],
+ ['fa','امروز آش رشته درست کردم، هوای سرد با آش می‌چسبد','今天做了面条汤，冷天喝最舒服','زهرا موسوی','@zahra_506','تهران'],
+ ['si','අද ගෙදර කිරි බත් හැදුවා, උදේට හරිම රසයි','今天在家做了椰浆饭，早餐特别好吃','සඳුනි පෙරේරා','@sanduni_517','කොළඹ']
 ];
 try{if(window.NX96&&NX96.dict)LINES.forEach(function(x){
  if(x[0]!=='zh')NX96.dict[x[1]]=x[2];});}catch(e){}
@@ -11432,10 +11454,17 @@ function rewriteRow(row){
   cursor=(cursor+1)%LINES.length;
   var item=LINES[cursor];
   row.setAttribute('data-nx99seed',item[0]);
+  /*192:身份-语言-话题同源,覆盖NX94随机换身份造成的错位*/
+  try{var b192=row.querySelector('b');
+   if(b192&&item[3])b192.textContent=item[3];
+   var meta192=row.querySelector('.nx94meta');
+   if(meta192&&item[4])meta192.textContent=item[4]+' · '+item[5];
+   if(item[3])row.setAttribute('data-ava',
+    item[3].charAt(0).toUpperCase());}catch(e){}
   body.textContent=item[1];
   var old=row.querySelector?row.querySelector('.nx96tr'):null;
   if(old&&old.remove)old.remove();
-  if(item[0]!=='zh'){
+  if(item[0]!=='zh'&&item[0]!=='zh-TW'){/*192*/
    var d=document.createElement('div');d.className='nx96tr';
    d.setAttribute('data-nx96-for',item[1]);
    d.setAttribute('data-nx96-src','nx99dict');
@@ -11960,9 +11989,10 @@ function chain105(id,origUrl,blobUrl){ /* 纯函数,桩测:与playFeatured同口
  var GH='https://github.com/panpan88565-crypto/nexora-china-app'
   +'/releases/download/media-v1/internal-'+p+'.mp4';
  var out=[];
- [blobUrl,R2+'/media-low-v1/internal-'+p+'-low.mp4',
-  R2+'/media-low-v1/internal-'+p+'-low.mp4?r=105',
-  'https://gh-proxy.org/'+GH,origUrl,GH].forEach(function(u){
+ var cap200=[18,23,37,49,52,55,57,58,62,68,69,113,224,230,261,270,308,749,775,817].indexOf(+id)>=0?'https://cdn.wanglingyouwelcomeyou.xyz/hls-v1/cap1080/internal-'+p+'.mp4':null;
+ var save190=false;try{save190=!!(window.NX_LOWDATA&&NX_LOWDATA.effective());}catch(e){}
+ (save190?[blobUrl,R2+'/media-low-v1/internal-'+p+'-low.mp4',R2+'/media-low-v2/internal-'+p+'-360.mp4',cap200||('https://gh-proxy.org/'+GH),origUrl,GH]
+  :[cap200||('https://gh-proxy.org/'+GH),blobUrl,R2+'/media-low-v1/internal-'+p+'-low.mp4',R2+'/media-low-v2/internal-'+p+'-360.mp4',origUrl,GH]).forEach(function(u){/*190精选原画优先*/
    if(u&&out.indexOf(u)<0)out.push(u);});
  return out;}
 window.NX105={ver:VER,featured:FEAT.slice(),chain:chain105,
@@ -14919,13 +14949,13 @@ function idOf(u){var m=String(u||'').match(/internal-(\d{1,4})/);
 function filterCands(list){ /* 纯函数:只留 http(s),blob 本地仓不进原生 */
  return (list||[]).filter(function(u){
   return typeof u==='string'&&/^https?:\/\//.test(u);});}
-function fitOf(slide,v){ /*183:全部原比例contain,不放大不裁剪*/
+function fitOf(slide,v){ /*192:feed全屏填满cover(对标抖音/TikTok),公益/精选contain保原比例*/
  try{
   if(slide&&(slide.hasAttribute&&slide.hasAttribute('data-psa')))return 'contain';
   if(slide&&slide.classList&&slide.classList.contains('nx137-feat'))return 'contain';
   if(v&&v.hasAttribute&&v.hasAttribute('data-psa'))return 'contain';
  }catch(e){}
- return 'contain';}/*183:原比例*/
+ return 'cover';}/*192:全屏填满*/
 if(!bridge){window.NX182={ver:'4.18.182',native:false,
  filterCands:filterCands,fitOf:fitOf,
  state:function(){return{ver:'4.18.182',native:false};}};return;}
@@ -14939,8 +14969,11 @@ function slides(){try{return Array.prototype.slice.call(
  document.querySelectorAll('#videoFeed .videoslide'));}catch(e){return[];}}
 function slideId(slide){
  var v=slide&&slide.querySelector('video');
- return idOf(v&&(v.getAttribute('src')||v.getAttribute('data-nx-src')
-  ||v.currentSrc))||idOf(slide&&slide.getAttribute('data-video-id'));}
+ return idOf(slide&&slide.getAttribute('data-vslide'))
+  ||idOf(slide&&slide.getAttribute('data-video-id'))
+  ||idOf(slide&&slide.getAttribute('data-id'))
+  ||idOf(v&&(v.getAttribute('src')||v.getAttribute('data-nx-src')
+  ||v.currentSrc));}/*192:认条不认src防串条*/
 function current(){
  var ss=slides(),best=null,bi=-1,bd=1e9;
  ss.forEach(function(s,i){try{var r=s.getBoundingClientRect();
@@ -15659,8 +15692,7 @@ function fallbackDom(slide,id){try{
   var cands=[];try{if(window.NX75&&NX75.candidates)
    cands=NX75.candidates(id).filter(function(u){
     return /^https?:/.test(u);});}catch(e){}
-  var pick=cands.filter(function(u){return /-360\.mp4/.test(u);})[0]
-   ||cands[0];
+  var pick=cands[0];/*190:回退也原画优先,不专挑360*/
   if(pick&&v.getAttribute('src')!==pick){
    v.setAttribute('src',pick);try{v.load();}catch(e){}}
   /*186全排查:同id换源会被NX75吞,故不强换源;恢复原生进度,
@@ -15862,7 +15894,7 @@ function ensure(db){
  db.posts.forEach(function(p){if(p&&p.id)have[p.id]=p;});
  TITLES.forEach(function(title,i){
   var n=i+1,id='p-psa-'+pad2(n);
-  var url=CDN+'psa-'+pad2(n)+'-low.mp4';
+  var url='https://cdn.wanglingyouwelcomeyou.xyz/hls-v1/psa-orig/psa-'+pad2(n)+'.mp4';/*190原画*/
   var cover=CDN+'covers/psa-'+pad2(n)+'.jpg';
   var at=new Date(2026,10,1+i,12,0,0).getTime();
   var p=have[id];
@@ -15870,16 +15902,16 @@ function ensure(db){
    authorVerify:{type:'yellow',label:'奈索拉公益 · 官方公益号'},
    authorAvatar:'assets/official-gongyi.jpg',authorIpRegion:'中国香港',
    type:'video',city:'中国香港',topic:'公益',title:title,
-   text:title+'｜'+REST+' #公益广告 #休息一下',
+   text:title+'｜'+REST+' #公益广告 #休息提醒',
    videoUrl:url,images:[cover],remoteVideo:false,internalNo:0,
    psa:true,psaId:'psa-'+pad2(n),allowDownload:false,
    allowCopyLink:false,restPrompt:true,
-   sections:['profile-works','profile-daily'],daily:true,
+   sections:[],daily:false,flowArchived:true,/*192:公益只在15-30分钟休息提醒插播出现,不进推荐/主页主动展播;帖子与点赞评论保留*/
    featured:false,featuredBoard:false,discover:false,
    internalPush:false,hotCategory:'society',category:'society',
    contentRating:'general',ageGate:false,searchOnly:false,
    status:'approved',visibility:'public',commentPerm:'all',
-   sourceLabel:'公益广告 · 休息提示',
+   sourceLabel:'公益广告 · 休息提醒',
    likes:[],collects:[],comments:[],shares:0,views:0,
    realViews:0,realShares:0,likeTotal:0,commentTotal:0,
    at:at,createdAt:at,publishedAt:at,updatedAt:at};
@@ -15888,11 +15920,14 @@ function ensure(db){
   var before=JSON.stringify([p.authorId,p.videoUrl,p.sections]);
   p.authorId='bot-gongyi';p.author=p.author||'奈索拉公益';
   if(!p.title)p.title=title;
-  if(!p.videoUrl)p.videoUrl=url;
+  p.videoUrl=url;/*190:已有公益帖升级原画,互动保留*/
   if(!p.images||!p.images.length)p.images=[cover];
   p.psa=true;p.psaId='psa-'+pad2(n);p.remoteVideo=false;
   p.internalNo=0;p.featured=false;p.featuredBoard=false;
-  p.sections=['profile-works','profile-daily'];
+  p.sections=[];/*192:主页不主动展播,互动数据保留*/
+  p.flowArchived=true;p.daily=false;p.discover=false;p.internalPush=false;
+  p.text=title+'｜'+REST+' #公益广告 #休息提醒';
+  p.sourceLabel='公益广告 · 休息提醒';p.restPrompt=true;
   if(!p.at)p.at=at;
   if(!p.status)p.status='approved';
   if(!p.visibility)p.visibility='public';
@@ -15992,3 +16027,624 @@ window.NX188B={ver:'4.18.188',state:function(){return{
  ver:'4.18.188',endedAutoAdvance:false,whiteEdgeBars:true,
  greyPadBlack:true,oldTabsSealed:true,loadingKillObserver:true,
  killed:killed,dataTouched:false};}};})();
+
+/* NX192 汇总候选(未下发,真机未验):190画质+191bug。
+   公益:只在15-30分钟随机休息提醒插播出现,不进推荐/主页作品
+   主动展播(sections清空,帖子与点赞/评论数据保留),插播条禁
+   弹幕(层隐藏+生成入口丢弃+弹钮隐藏),可点赞可评论(写回
+   本地库对应公益帖,互动保留)。
+   评论/弹幕:按视频标题/话题分类生成,随机风格(提问/细节/
+   吐槽/回忆/求同款/玩梗),不偏离主题;种子评论数据层重写
+   一次(真人评论不动,作者/点赞/回复数不动),弹幕生成入口
+   改写+同条限流防重叠。
+   广场:历史对话本地持久化(关面板/切频道/重启恢复,去重
+   上限200条/频道);种子身份-语言-话题同源(NX99源头改)。
+   长按:自有检测恢复完整拓展菜单,倍速放行;偏好:点赞/收藏/
+   关注/话题/停留信号打分只重排后续条。
+   启动:缩短等待+去过渡黑尾;串条:slideId认data属性优先于
+   src,滑动过渡期slide不透明封住原生层;全屏:feed cover
+   填满,公益/精选/详情contain保原比例。
+   保817/精选42/种子2500/账号/登录/旧UI;无新interval。 */
+(function(){'use strict';if(window.__NX192)return;window.__NX192=1;
+try{localStorage.setItem('nx192ver','4.18.192');}catch(e){}
+var dmRewritten=0,dmDroppedPsa=0,dmThrottled=0,commentsRewritten=0,
+    plazaSaved=0,plazaRestored=0,psaRails=0,transOn=false;
+function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,
+ function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
+function hash(s){var h=2166136261;s=String(s||'');
+ for(var i=0;i<s.length;i++){h^=s.charCodeAt(i);
+  h=Math.imul(h,16777619);}return h>>>0;}
+function pick(arr,seed){return arr[hash(seed)%arr.length];}
+
+/* 一、贴题分类与随机风格文案(评论/弹幕共用) */
+var TOPICS=[
+ ['cat',/猫|喵|主子|橘猫|黑猫|三花|狸花/],
+ ['dog',/狗|柴犬|金毛|哈士奇|德牧|腊肠狗|小白狗|斑点狗/],
+ ['food',/美食|吃|面条|拉面|拌面|炒面|饭|火锅|烧烤|烤|煎|炸|蛋糕|寿司|拉面|饺子|包子|果子|西瓜|螃蟹|虾|牛排|芝士|辣椒|汤|菜|香肠|薯条|汉堡|披萨|甜品|咖啡|奶茶|喝茶/],
+ ['city',/城市|江面|江边|夜景|高楼|街道|夜市|地铁|机场|黄昏|晚霞|日落|夕阳|霓虹|天际线|码头|大桥|古镇|老街/],
+ ['snow',/雪|冰|冬|滑雪|极光/],
+ ['sea',/海|湖|河|江|水|浪|沙滩|海岛|瀑布|溪|泉|泳池/],
+ ['mountain',/山|森林|林间|草原|云海|日出|风景|田野|花海|樱花|村庄|乡村|公路/],
+ ['game',/方块|Minecraft|像素|游戏|电竞|键盘|折叠屏|机器人|特效|动画|动漫|cos|女仆|和服|汉服|格裙|穿搭|自拍|舞蹈|手势舞|变装|造型/],
+ ['animal',/兔|鸡|鸭|鹅|羊驼|长颈鹿|老虎|狮子|豹|鹿|驼鹿|海豹|企鹅|鹦鹉|仓鼠|鱼|虾|蟹|章鱼|乌龟|马|牛|羊|猪|熊猫|浣熊|狐狸|猞猁|白鹭|孔雀|变色龙|鳄鱼|蛇/],
+ ['music',/歌|音乐|弹吉他|拉小提琴|舞台|乐队|rap|唱/],
+ ['sport',/健身|运动|跑步|夜跑|骑行|摩托|机车|轮滑|球场|钓鱼|滑雪/]];
+function classify(text){var t=String(text||'');
+ for(var i=0;i<TOPICS.length;i++)if(TOPICS[i][1].test(t))return TOPICS[i][0];
+ return 'life';}
+var LINES={
+ cat:['这猫的表情我能看十遍','主子今天心情不错啊','它是不是在偷偷观察镜头','养猫的都懂这个眼神','这毛量，冬天抱着肯定暖和','猫条警告，它已经盯上了','我家那只也这样，装无辜一绝','这姿势一看就是家里的老大'],
+ dog:['这狗笑得比我还开心','眼神太清澈了，谁顶得住','它是不是听懂了什么','遛它的人体力肯定好','这耳朵一动我就知道有情况','好想揉一下这个脑袋','它走路的样子自带bgm','这才是真正的快乐小狗'],
+ food:['看饿了，这谁顶得住','这个火候一看就到位','求教程，我今晚就想复刻','隔着屏幕都闻到香味了','这一口下去不得香迷糊','食材处理得好干净','这家店在哪，想去打卡','吃货的快乐就是这么简单'],
+ city:['这个角度的城市太有感觉了','晚霞和灯光一起亮起来绝了','在这散步肯定很舒服','这画面可以直接当壁纸','城市的夜晚果然有魔力','水面倒影比实景还梦幻','想去现场站一会儿吹吹风','这条街晚上肯定很热闹'],
+ snow:['雪地里的一切都变安静了','这也太冷了但好好看','南方人表示羡慕哭了','踩雪的声音我都想象出来了','冬天就该有这个样子','这景色冻手也值得拍','雪后的光线真的绝','想堆个雪人在旁边'],
+ sea:['水声听着就解压','这水清得能看见底','想去边上坐一下午','海风的味道都飘过来了','这种地方适合发呆','浪花一层一层的太治愈','夏天就该去这种地方','看完心情都平静了'],
+ mountain:['这空气肯定特别清新','爬上去看到这景色值了','大自然的配色从不失手','想在这里露营一晚','云雾缭绕跟仙境似的','这种地方手机信号差但快乐多','周末就想往山里跑','看完想立刻出发'],
+ game:['这个操作有点东西','细节做得好认真','这造型还原度可以啊','看得我也想试一把','这波配合默契','老玩家一眼就懂','这画风越看越上头','求同款，我也想整一个'],
+ animal:['这小家伙太有灵气了','它看镜头的样子好认真','萌得我心都化了','这动作一看就练过','好想近距离看看它','它是不是在等投喂','这眼神里全是故事','大自然的演员就是自然'],
+ music:['这个旋律一响就上头','现场氛围肯定绝了','单曲循环预定','这嗓子/手艺是真功夫','听得我跟着晃起来了','求歌名，想加入歌单','音乐果然最治愈','这一段可以反复听'],
+ sport:['这体力我羡慕了','动起来整个人都精神','坚持下去肯定有效果','这姿势一看就专业','看完我也想出门活动','汗水不会骗人','这状态太好了','自律的人最帅/最美'],
+ life:['这日常看着好舒服','生活气息拉满','平平淡淡才是真','这画面让我想起小时候','记录生活的人最浪漫','这瞬间抓得好','看着看着就笑了','日子就该这样慢慢过']};
+var TAILS=['','！','哈哈','，真的','，谁懂啊','，爱了','，下次还来','，绝了'];
+function topicLine(title,seed){
+ var cat=classify(title);
+ var line=pick(LINES[cat]||LINES.life,seed+'|'+title);
+ return line+pick(TAILS,seed+'|tail');}
+function isSeedComment(c){
+ if(!c)return false;
+ var id=String(c.authorId||c.uid||c.userId||'');
+ if(/^(seed|bot)-/.test(id))return true;
+ if(c.seed===true||c.isSeed===true)return true;
+ return false;}
+function rewriteSeedComments(db){
+ if(!db||!db.posts)return 0;var n=0;
+ db.posts.forEach(function(p){
+  if(!p||p.nx192c)return;
+  var title=p.title||p.text||'';
+  (p.comments||[]).forEach(function(c,i){
+   if(!isSeedComment(c))return;
+   var txt=topicLine(title,(p.id||title)+'|c'+i);
+   if(c.text!==txt){c.text=txt;n++;}
+   (c.replies||[]).forEach(function(r,j){
+    if(!isSeedComment(r))return;
+    var rt=topicLine(title,(p.id||title)+'|r'+i+'-'+j);
+    if(r.text!==rt){r.text=rt;n++;}});});
+  p.nx192c=1;});
+ commentsRewritten+=n;return n;}
+
+/* 二、本地库读写(与NX188同口径,只增补不删除) */
+function lsJson(k){try{return JSON.parse(
+ localStorage.getItem(k)||'null');}catch(e){return null;}}
+function getDb(){var mem=null,sto=lsJson('nexcn.localdb');
+ try{if(window.NX_LOCAL&&NX_LOCAL.db)mem=NX_LOCAL.db();}catch(e){}
+ function score(d){return d?((d.posts||[]).length*2
+  +(d.users||[]).length):-1;}
+ return score(mem)>=score(sto)?mem:sto;}
+function saveDb(db){
+ try{if(window.NX_LOCAL&&NX_LOCAL.save
+   &&NX_LOCAL.save(db)!==false)return true;}catch(e){}
+ try{localStorage.setItem('nexcn.localdb',JSON.stringify(db));
+  return true;}catch(e){return false;}}
+var commentsDone=false;
+function bootComments(){try{
+ if(commentsDone)return;commentsDone=true;
+ var db=getDb();if(!db)return;
+ if(rewriteSeedComments(db)>0)saveDb(db);
+}catch(e){}}
+
+/* 三、样式:全屏填满/公益禁弹幕/过渡不透明/启动去黑尾/键盘防挤 */
+try{var st=document.createElement('style');st.id='nx192Style';
+ st.textContent=
+  '#videoFeed .videoslide video,#videoFeed .videoslide img.nx-poster,'
+ +'#videoFeed .videoslide img.nx-slide-img{object-fit:cover!important}'
+ +'.nx-psa-slide video,.nx-psa-slide img.nx-poster,'
+ +'.nx137-feat video,#nxVideoDetail video,.nx-feat-player video'
+ +'{object-fit:contain!important}'
+ +'body.nx192-trans .videoslide{background:#000!important}'
+ +'body.nx192-trans .videoslide img.nx-poster,'
+ +'body.nx192-trans .videoslide img.nx-slide-img'
+ +'{visibility:visible!important;opacity:1!important}'
+ +'.nx-psa-slide .nx-danmaku-layer{display:none!important}'
+ +'#nexoraSplash,[id*="Splash"]{transition:none!important;'
+ +'animation:none!important}'
+ +'html{background:#000}'
+ +'#nxVideoMenu,#nxDanmakuSheet{z-index:2147483640!important}'
+ +'#nxVideoMenu .nx-vmenu-panel{max-height:78dvh!important;overflow-y:auto!important}'
+ +'#nx88plaza input{min-width:0!important}'
+ +'#nx88plaza .nx93head b{overflow:hidden!important;'
+ +'text-overflow:ellipsis!important;white-space:nowrap!important}'
+ +'.nx192-psa-rail{position:absolute;right:8px;'
+ +'bottom:calc(env(safe-area-inset-bottom,0px) + 96px);z-index:45;'
+ +'display:flex;flex-direction:column;gap:16px;align-items:center}'
+ +'.nx192-psa-rail button{border:0;background:none;color:#fff;'
+ +'font-size:13px;font-weight:700;cursor:pointer;'
+ +'text-shadow:0 1px 4px rgba(0,0,0,.6);display:flex;'
+ +'flex-direction:column;align-items:center;gap:2px}'
+ +'.nx192-psa-rail .nx192-ic{font-size:34px;line-height:1}'
+ +'.nx192-psa-rail button.nx192-liked .nx192-ic{color:#fe2c55}'
+ +'.nx192-sheet{position:fixed;left:0;right:0;bottom:0;z-index:2147483646;'
+ +'background:#fff;color:#111;border-radius:16px 16px 0 0;'
+ +'max-height:62vh;display:flex;flex-direction:column;'
+ +'font-family:system-ui,sans-serif}'
+ +'.nx192-sheet h4{margin:0;padding:14px 16px 8px;font-size:15px}'
+ +'.nx192-sheet .nx192-list{flex:1;overflow-y:auto;padding:0 16px}'
+ +'.nx192-sheet .nx192-item{padding:8px 0;border-bottom:1px solid #f2f2f2;'
+ +'font-size:14px;line-height:1.5}'
+ +'.nx192-sheet .nx192-item b{color:#555;font-size:12px;display:block}'
+ +'.nx192-sheet .nx192-bar{display:flex;gap:8px;padding:10px 12px '
+ +'calc(env(safe-area-inset-bottom,0px) + 10px)}'
+ +'.nx192-sheet input{flex:1;min-width:0;border:1px solid #e5e5e5;'
+ +'border-radius:999px;padding:9px 14px;font-size:14px}'
+ +'.nx192-sheet .nx192-send{border:0;border-radius:999px;'
+ +'background:#fe2c55;color:#fff;padding:0 18px;font-weight:700}';
+ (document.head||document.documentElement).appendChild(st);}catch(e){}
+
+/* 四、弹幕入口:公益禁用,普通贴题改写+限流防重叠 */
+var lastDmBySlide={};
+function slideTitle(slide){try{
+ var cap=slide.querySelector('.nx-caption,.videometa');
+ return cap?cap.textContent.trim():'';}catch(e){return '';}}
+function wrapSpawn(){try{
+ if(!window.NX_VIDEO_MENU||!NX_VIDEO_MENU.spawnDanmaku
+  ||NX_VIDEO_MENU.__nx192wrap)return;
+ var orig=NX_VIDEO_MENU.spawnDanmaku;
+ NX_VIDEO_MENU.spawnDanmaku=function(slide,text,mine){
+  try{
+   if(slide&&slide.getAttribute&&slide.getAttribute('data-psa')){
+    dmDroppedPsa++;return;}
+   if(!mine&&slide){
+    var key=slide.getAttribute('data-vslide')||'feed';
+    var now=Date.now();
+    if(now-(lastDmBySlide[key]||0)<900){dmThrottled++;return;}
+    var layer=slide.querySelector('.nx-danmaku-layer');
+    if(layer&&layer.children.length>=6){dmThrottled++;return;}
+    lastDmBySlide[key]=now;
+    text=topicLine(slideTitle(slide),
+     key+'|'+now+'|'+Math.random());
+    dmRewritten++;}
+  }catch(e){}
+  return orig.call(this,slide,text,mine);};
+ NX_VIDEO_MENU.__nx192wrap=1;}catch(e){}}
+
+/* 五、公益插播条:点赞/评论(数据保留,写回本地库) */
+function psaPost(psaId){var db=getDb();if(!db)return{db:null,post:null};
+ var id='p-'+psaId,post=null;
+ (db.posts||[]).forEach(function(p){if(p&&p.id===id)post=p;});
+ return{db:db,post:post};}
+function likeState(psaId){try{
+ return localStorage.getItem('nx192psaLike:'+psaId)==='1';
+ }catch(e){return false;}}
+function toggleLike(psaId){try{
+ var on=!likeState(psaId);
+ localStorage.setItem('nx192psaLike:'+psaId,on?'1':'0');
+ return on;}catch(e){return false;}}
+function openPsaComments(psaId,title){try{
+ var old=document.getElementById('nx192Sheet');
+ if(old)old.remove();
+ var got=psaPost(psaId),post=got.post;
+ var comments=(post&&post.comments)||[];
+ var d=document.createElement('div');
+ d.className='nx192-sheet';d.id='nx192Sheet';
+ var items=comments.length?comments.map(function(c){
+  return '<div class="nx192-item"><b>'+esc(c.author||'用户')
+   +'</b>'+esc(c.text||'')+'</div>';}).join('')
+  :'<div class="nx192-item">还没有评论，来说第一句吧</div>';
+ d.innerHTML='<h4>'+esc(title||'公益广告')+' · 评论 '
+  +comments.length+'</h4><div class="nx192-list">'+items+'</div>'
+  +'<div class="nx192-bar"><input id="nx192In" '
+  +'placeholder="留下你的想法…"><button class="nx192-send" '
+  +'id="nx192Send">发送</button></div>';
+ document.body.appendChild(d);
+ var send=function(){try{
+  var inp=document.getElementById('nx192In');
+  var txt=(inp.value||'').trim();if(!txt)return;
+  var g2=psaPost(psaId);
+  if(g2.post){g2.post.comments=g2.post.comments||[];
+   g2.post.comments.push({author:'我',authorId:'me',
+    text:txt,at:Date.now()});
+   g2.post.commentTotal=g2.post.comments.length;
+   saveDb(g2.db);}
+  d.remove();openPsaComments(psaId,title);
+  refreshPsaRails();
+ }catch(e){}};
+ d.querySelector('#nx192Send').onclick=send;
+ d.querySelector('#nx192In').addEventListener('keydown',
+  function(e){if(e.key==='Enter')send();});
+}catch(e){}}
+function refreshPsaRails(){try{
+ document.querySelectorAll('.nx192-psa-rail').forEach(function(r){
+  var psaId=r.getAttribute('data-psa-id');
+  var got=psaPost(psaId),post=got.post;
+  var base=post?((post.likes||[]).length+(post.likeTotal||0)):0;
+  var liked=likeState(psaId);
+  var lb=r.querySelector('.nx192-like');
+  if(lb){lb.classList.toggle('nx192-liked',liked);
+   lb.querySelector('.nx192-n').textContent=base+(liked?1:0);}
+  var cb=r.querySelector('.nx192-cmt .nx192-n');
+  if(cb)cb.textContent=post?(post.comments||[]).length:0;});
+}catch(e){}}
+function ensurePsaRail(slide){try{
+ if(!slide||slide.querySelector('.nx192-psa-rail'))return;
+ var psaId=slide.getAttribute('data-psa');if(!psaId)return;
+ var layer=slide.querySelector('.nx-danmaku-layer');
+ if(layer)layer.remove();
+ slide.querySelectorAll('button').forEach(function(b){
+  if((b.textContent||'').trim()==='弹')b.style.display='none';});
+ var rail=document.createElement('div');
+ rail.className='nx192-psa-rail';
+ rail.setAttribute('data-psa-id',psaId);
+ rail.innerHTML='<button type="button" class="nx192-like">'
+  +'<span class="nx192-ic">♥</span><span class="nx192-n">0</span>'
+  +'</button><button type="button" class="nx192-cmt">'
+  +'<span class="nx192-ic">💬</span><span class="nx192-n">0</span>'
+  +'</button>';
+ slide.appendChild(rail);psaRails++;
+ rail.querySelector('.nx192-like').onclick=function(ev){
+  try{ev.stopPropagation();}catch(e){}
+  toggleLike(psaId);refreshPsaRails();};
+ rail.querySelector('.nx192-cmt').onclick=function(ev){
+  try{ev.stopPropagation();}catch(e){}
+  var cap=slide.querySelector('.nx-caption');
+  openPsaComments(psaId,cap?cap.textContent.split('｜')[0]:'公益广告');};
+ refreshPsaRails();
+}catch(e){}}
+
+/* 六、广场历史持久化:保存/恢复(去重,上限200/频道) */
+var HIST_KEY='nx192plazaHist';
+function loadHist(){var h=lsJson(HIST_KEY);
+ return (h&&typeof h==='object')?h:{};}
+function mergeHist(hist,channel,rows){
+ var list=Array.isArray(hist[channel])?hist[channel].slice():[];
+ var seen={};
+ list.forEach(function(r){seen[r.k]=1;});
+ rows.forEach(function(r){
+  if(!r||!r.k||seen[r.k])return;
+  seen[r.k]=1;list.push(r);plazaSaved++;});
+ hist[channel]=list.slice(-200);
+ return hist;}
+function curChannel(){try{
+ return (window.NX88&&NX88.state&&NX88.state().curChannel)
+  ||'全球大厅';}catch(e){return '全球大厅';}}
+function rowData(el){try{
+ var b=el.querySelector('b');
+ var body=el.querySelector('.nx94body,.nx163body,.nx96orig');
+ if(!b||!body)return null;
+ var name=b.textContent.trim(),text=body.textContent.trim();
+ if(!name||!text)return null;
+ var meta=el.querySelector('.nx94meta');
+ var tr=el.querySelector('.nx96txt');
+ return{k:hash(name+'|'+text).toString(36),name:name,
+  meta:meta?meta.textContent.trim():'',text:text,
+  tr:tr?tr.textContent.trim():'',at:Date.now()};
+}catch(e){return null;}}
+function savePlaza(){try{
+ var box=document.getElementById('nx88msgs');if(!box)return;
+ var rows=[];
+ box.querySelectorAll('.nx92seed-msg,.nx93msg,.nx93own')
+  .forEach(function(el){var r=rowData(el);if(r)rows.push(r);});
+ if(!rows.length)return;
+ var hist=mergeHist(loadHist(),curChannel(),rows);
+ try{localStorage.setItem(HIST_KEY,JSON.stringify(hist));}catch(e){}
+}catch(e){}}
+function restorePlaza(){try{
+ var box=document.getElementById('nx88msgs');if(!box)return;
+ if(box.getAttribute('data-nx192restored')===curChannel())return;
+ var list=loadHist()[curChannel()]||[];
+ if(!list.length)return;
+ var existing={};
+ box.querySelectorAll('.nx92seed-msg,.nx93msg,.nx93own')
+  .forEach(function(el){var r=rowData(el);if(r)existing[r.k]=1;});
+ var frag=document.createDocumentFragment(),added=0;
+ list.forEach(function(r){
+  if(existing[r.k])return;
+  var d=document.createElement('div');
+  d.className='nx92seed-msg nx93msg';
+  d.setAttribute('data-nx94seed','1');
+  d.setAttribute('data-nx99seed','hist');
+  d.setAttribute('data-ava',(r.name||'奈').charAt(0).toUpperCase());
+  d.innerHTML='<b>'+esc(r.name)+'</b> '
+   +(r.meta?'<span class="nx94meta">'+esc(r.meta)+'</span> ':'')
+   +'<br><span class="nx94body">'+esc(r.text)+'</span>'
+   +(r.tr?'<div class="nx96tr"><span class="nx96lab">中文译文</span>'
+     +'<span class="nx96txt">'+esc(r.tr)+'</span></div>':'');
+  frag.appendChild(d);added++;});
+ if(added){
+  if(box.firstChild)box.insertBefore(frag,box.firstChild);
+  else box.appendChild(frag);
+  plazaRestored+=added;}
+ box.setAttribute('data-nx192restored',curChannel());
+}catch(e){}}
+var plazaObs=null,plazaSaveQueued=false;
+function watchPlaza(){try{
+ var box=document.getElementById('nx88msgs');
+ if(!box||plazaObs)return;
+ restorePlaza();
+ plazaObs=new MutationObserver(function(){
+  if(plazaSaveQueued)return;plazaSaveQueued=true;
+  setTimeout(function(){plazaSaveQueued=false;savePlaza();},600);});
+ plazaObs.observe(box,{childList:true,subtree:true});
+}catch(e){}}
+
+/* 七、串条过渡封盖+启动残留清理(挂182既有tick,无新interval) */
+function tick192(){try{
+ wrapSpawn();watchPlaza();
+ document.querySelectorAll('.nx-psa-slide').forEach(ensurePsaRail);
+ var ss=document.querySelectorAll('#videoFeed .videoslide');
+ var best=0,h=window.innerHeight||0;
+ ss.forEach(function(s){var r=s.getBoundingClientRect();
+  if(r.height>0&&h)best=Math.max(best,
+   Math.max(0,Math.min(r.bottom,h)-Math.max(r.top,0))/r.height);});
+ var trans=ss.length>0&&best<0.92;
+ if(trans!==transOn){transOn=trans;
+  document.body.classList.toggle('nx192-trans',trans);}
+ reorderUpcoming();
+ var sp=document.getElementById('nexoraSplash');
+ if(sp)sp.remove();
+}catch(e){}}
+if(typeof window.__nx182tick==='function'){
+ var prevTick192=window.__nx182tick;
+ window.__nx182tick=function(){prevTick192();tick192();};
+}else{setInterval(tick192,700);}
+try{document.addEventListener('scroll',function(){
+ if(!transOn){transOn=true;
+  document.body.classList.add('nx192-trans');}
+ clearTimeout(tick192._st);
+ tick192._st=setTimeout(tick192,120);
+},true);}catch(e){}
+if(document.readyState==='loading')
+ document.addEventListener('DOMContentLoaded',function(){
+  setTimeout(bootComments,3500);});
+else setTimeout(bootComments,3500);
+
+/* 八、长按拓展功能恢复:壳social.js有完整菜单(推荐/转发日常/
+   合拍/不感兴趣/举报/倍速/清屏/识别图片/省流/稍后再看/保存/
+   缓存/听/投屏/电脑Pad/弹幕/定时/自动连播/后台音频/小窗),
+   触发只有pointerdown 550ms+位移>12px取消,真机滑动接管
+   pointercancel/手指微移即失效=长按没了。192自有检测:
+   touch+pointer双路,500ms,位移容差18px,公益条不弹(禁下载
+   口径不变),按钮/右栏/进度条不触发;打开后吞掉随后的click
+   防误暂停;菜单层级抬到最上。倍速另在build源头放行
+   (NX83曾把playbackRate强制1,菜单倍速点了也没用)。 */
+var pressT=null,pressSlide=null,pressXY=null,suppressClickUntil=0,
+    longPressOpened=0;
+function menuOpen(){try{var m=document.getElementById('nxVideoMenu');
+ return !!(m&&!m.hidden);}catch(e){return false;}}
+function openLongPress(slide){try{
+ if(!slide||slide.getAttribute('data-psa'))return false;
+ if(menuOpen())return true;
+ if(window.NX_VIDEO_MENU&&NX_VIDEO_MENU.open){
+  NX_VIDEO_MENU.open(slide);longPressOpened++;
+  suppressClickUntil=Date.now()+700;return true;}
+}catch(e){}return false;}
+function pressStart(e){try{
+ var t=e.target;if(!t||!t.closest)return;
+ var slide=t.closest('#videoFeed .videoslide');
+ if(!slide||slide.getAttribute('data-psa'))return;
+ if(t.closest('button,a,input,textarea,select,form,.videorail,'
+   +'.nx-seek66,.videoprogress,#nxVideoMenu,.nx192-sheet'))return;
+ var p=(e.touches&&e.touches[0])||e;
+ pressSlide=slide;pressXY=[p.clientX||0,p.clientY||0];
+ clearTimeout(pressT);
+ pressT=setTimeout(function(){pressT=null;
+  if(pressSlide===slide)openLongPress(slide);},500);
+}catch(err){}}
+function pressMove(e){try{
+ if(!pressT||!pressXY)return;
+ var p=(e.touches&&e.touches[0])||e;
+ var dx=(p.clientX||0)-pressXY[0],dy=(p.clientY||0)-pressXY[1];
+ if(dx*dx+dy*dy>324){clearTimeout(pressT);pressT=null;}
+}catch(err){}}
+function pressEnd(){if(pressT){clearTimeout(pressT);pressT=null;}}
+try{
+ document.addEventListener('pointerdown',pressStart,true);
+ document.addEventListener('touchstart',pressStart,{capture:true,passive:true});
+ document.addEventListener('pointermove',pressMove,true);
+ document.addEventListener('touchmove',pressMove,{capture:true,passive:true});
+ ['pointerup','pointercancel','touchend','touchcancel'].forEach(
+  function(ev){document.addEventListener(ev,pressEnd,true);});
+ document.addEventListener('contextmenu',function(e){try{
+  var t=e.target;if(!t||!t.closest)return;
+  var slide=t.closest('#videoFeed .videoslide');
+  if(slide&&!slide.getAttribute('data-psa')
+   &&!t.closest('button,a,input,form,#nxVideoMenu')){
+   e.preventDefault();openLongPress(slide);}
+ }catch(err){}},true);
+ document.addEventListener('click',function(e){
+  if(Date.now()<suppressClickUntil
+   &&!(e.target&&e.target.closest
+     &&e.target.closest('#nxVideoMenu'))){
+   e.preventDefault();e.stopPropagation();
+   if(e.stopImmediatePropagation)e.stopImmediatePropagation();}
+ },true);
+}catch(e){}
+
+/* 九、用户偏好推荐:信号以前只写不读(a1signals/prefs/
+   recommended/notInterested无人消费,排序纯批次随机)。
+   192消费真实信号打分:点赞/收藏/评论/分享/关注作者/
+   偏好话题/长按推荐/停留久=加权,不感兴趣/秒划=降权;
+   只重排当前条之后的未看条,当前条与公益插播位置不动,
+   不自动刷新不跳条;同类连排上限3防信息茧房,留探索位。
+   只读本地库+自有信号键,不删不改817/精选/种子/账号数据。 */
+var PREF_KEY='nx192prefSignals',prefWeights=null,prefSig='',prefById=null,prefDirty=0,prefUrgent=false,
+    prefReorders=0,prefMoved=0,dwellId='',dwellSince=0;
+var PREF_CAT={'美食':'food','旅行':'city','宠物':'cat','舞蹈':'game',
+ '音乐':'music','游戏':'game','手工':'life','自然':'mountain',
+ '汽车':'sport','时尚':'game','运动':'sport','日常':'life',
+ '搞笑':'life','影视':'game','城市':'city','萌宠':'cat'};
+function postCat(p){return classify(((p&&p.title)||'')+' '
+ +((p&&p.topic)||'')+' '+((p&&p.text)||''));}
+function computeWeights(db,me,signals,prefs,notInterested,recommended){
+ var w={cat:{},topic:{},author:{},block:{}};
+ function add(m,k,v){if(k)m[k]=(m[k]||0)+v;}
+ var byId={};((db&&db.posts)||[]).forEach(function(p){
+  if(p&&p.id)byId[p.id]=p;});
+ var meId=me&&me.id;
+ ((db&&db.posts)||[]).forEach(function(p){if(!p)return;
+  var c=postCat(p);
+  if(meId&&(p.likes||[]).indexOf(meId)>=0){
+   add(w.cat,c,3);add(w.topic,p.topic,2);add(w.author,p.authorId,1.5);}
+  if(meId&&(p.collects||[]).indexOf(meId)>=0){
+   add(w.cat,c,4);add(w.topic,p.topic,2.5);add(w.author,p.authorId,2);}
+  if(meId&&(p.comments||[]).some(function(cm){
+   return cm&&(cm.authorId===meId||cm.authorId==='me');})){
+   add(w.cat,c,2);add(w.author,p.authorId,1);}});
+ ((me&&me.following)||[]).forEach(function(id){add(w.author,id,5);});
+ ((prefs&&prefs.topics)||[]).forEach(function(t){
+  add(w.cat,PREF_CAT[t]||classify(t),4);add(w.topic,t,3);});
+ ((prefs&&prefs.blocked)||[]).forEach(function(t){
+  add(w.cat,PREF_CAT[t]||classify(t),-6);add(w.topic,t,-6);});
+ (signals||[]).slice(-300).forEach(function(s){if(!s)return;
+  var v=s.type==='like'?1:s.type==='pref'?0.6:s.type==='collect'?1.4
+   :s.type==='follow'?2:s.type==='share'?1.2:s.type==='recommend'?2
+   :s.type==='dislike'?-2.5:s.type==='dwell'?0.8:s.type==='skip'?-0.5:0;
+  if(!v)return;
+  add(w.cat,s.cat||(s.topic?classify(s.topic):''),v);
+  add(w.topic,s.topic,v*0.7);add(w.author,s.authorId,v*0.8);});
+ (recommended||[]).slice(0,100).forEach(function(id){
+  var p=byId[id];if(!p)return;
+  add(w.cat,postCat(p),2.5);add(w.author,p.authorId,1.5);});
+ (notInterested||[]).slice(0,100).forEach(function(id){
+  w.block[id]=1;var p=byId[id];if(!p)return;
+  add(w.cat,postCat(p),-3);add(w.author,p.authorId,-2);});
+ return w;}
+function scorePost(p,w){if(!p||!w)return 0;
+ if(w.block[p.id])return -999;
+ return (w.cat[postCat(p)]||0)+(w.topic[p.topic]||0)
+  +(w.author[p.authorId]||0);}
+function rankUpcoming(posts,w){
+ var scored=(posts||[]).map(function(p,i){
+  return{p:p,i:i,s:scorePost(p,w)};});
+ scored.sort(function(a,b){return b.s-a.s||a.i-b.i;});
+ var out=[],rest=scored.slice();
+ while(rest.length){
+  var pickIdx=0;
+  if(out.length>=3){
+   var c1=postCat(out[out.length-1].p),
+       c2=postCat(out[out.length-2].p),
+       c3=postCat(out[out.length-3].p);
+   if(c1===c2&&c2===c3){
+    for(var j=0;j<rest.length;j++)
+     if(postCat(rest[j].p)!==c1){pickIdx=j;break;}}}
+  out.push(rest.splice(pickIdx,1)[0]);}
+ return out.map(function(x){return x.p;});}
+function prefDb(){try{
+ if(window.__nxDbCache&&__nxDbCache.db)return __nxDbCache.db;
+}catch(e){}return getDb();}
+function refreshWeights(){try{
+ var db=prefDb();if(!db)return null;
+ var me=lsJson('nexcn.me');
+ if(!me&&db.users)me=db.users.filter(function(u){
+  return u&&(u.username==='001'||u.id==='me');})[0]||null;
+ prefById={};(db.posts||[]).forEach(function(p){
+  if(p&&p.id)prefById[p.id]=p;});
+ prefWeights=computeWeights(db,me,
+  (lsJson('nexcn.a1signals')||[]).concat(lsJson(PREF_KEY)||[]),
+  lsJson('nexcn.prefs')||{},lsJson('nexcn.notInterested')||[],
+  lsJson('nexcn.recommended')||[]);
+ return prefWeights;
+}catch(e){return null;}}
+function recordSignal(type,slide){try{
+ if(!slide)return;
+ var cap=slide.querySelector('.nx-caption');
+ var title=cap?cap.textContent:'';
+ var authorBtn=slide.querySelector('[data-openuser]');
+ var list=lsJson(PREF_KEY)||[];
+ list.push({type:type,cat:classify(title),
+  authorId:authorBtn?authorBtn.getAttribute('data-openuser'):'',
+  postId:slide.getAttribute('data-vslide')||'',at:Date.now()});
+ try{localStorage.setItem(PREF_KEY,
+  JSON.stringify(list.slice(-300)));}catch(e){}
+ prefSig='';prefDirty=Date.now();
+ if(type==='like'||type==='collect'||type==='follow'
+  ||type==='recommend'||type==='dislike')prefUrgent=true;
+}catch(e){}}
+try{document.addEventListener('click',function(e){try{
+ var t=e.target;if(!t||!t.closest)return;
+ var slide=t.closest('#videoFeed .videoslide');
+ var menuBtn=t.closest('[data-vmenu]');
+ if(menuBtn&&(menuBtn.getAttribute('data-vmenu')==='recommend'
+   ||menuBtn.getAttribute('data-vmenu')==='dislike')){
+  var cur=document.querySelector('#videoFeed .videoslide[data-nx-active="1"]')
+   ||slide;
+  recordSignal(menuBtn.getAttribute('data-vmenu')==='recommend'
+   ?'recommend':'dislike',cur);return;}
+ if(!slide)return;
+ if(t.closest('[data-vfollow]')){recordSignal('follow',slide);return;}
+ var like=t.closest('[data-vlike]'),col=t.closest('[data-vcollect]'),
+     share=t.closest('[data-vshare]');
+ var btn=like||col||share;if(!btn)return;
+ var icon=btn.querySelector('.on');
+ if(share||!icon)recordSignal(like?'like':col?'collect':'share',slide);
+}catch(err){}},true);}catch(e){}
+function reorderUpcoming(){try{
+ if(transOn||menuOpen())return;
+ var feed=document.getElementById('videoFeed');if(!feed)return;
+ var slides=[].slice.call(feed.querySelectorAll('.videoslide'));
+ if(slides.length<4)return;
+ var h=window.innerHeight||0,curIdx=-1,best=0;
+ slides.forEach(function(s,i){var r=s.getBoundingClientRect();
+  var vis=r.height?Math.max(0,Math.min(r.bottom,h)-Math.max(r.top,0))
+   /r.height:0;
+  if(vis>best){best=vis;curIdx=i;}});
+ if(curIdx<0||best<0.6)return;
+ /* 停留信号:同一条停>=10s记dwell,<=2s划走记skip */
+ var curId=slides[curIdx].getAttribute('data-vslide')||'';
+ if(curId!==dwellId){
+  if(dwellId&&dwellSince){
+   var stayed=Date.now()-dwellSince;
+   var prev=slides.filter(function(s){
+    return s.getAttribute('data-vslide')===dwellId;})[0];
+   if(prev&&stayed>=10000)recordSignal('dwell',prev);
+   else if(prev&&stayed<=2000)recordSignal('skip',prev);}
+  dwellId=curId;dwellSince=Date.now();}
+ var upcoming=slides.slice(curIdx+1);
+ /* 只重排紧跟当前条的连续非公益段,公益插播作锚点不动 */
+ var movable=[];
+ for(var ui=0;ui<upcoming.length;ui++){
+  if(upcoming[ui].getAttribute('data-psa'))break;
+  movable.push(upcoming[ui]);}
+ if(movable.length<3)return;
+ var sig=curId+'|'+movable.map(function(s){
+  return s.getAttribute('data-vslide');}).join(',');
+ if(sig===prefSig)return;
+ /* 停留/秒划信号攒20秒再重算,点赞收藏关注立即;防每滑解析整库 */
+ if(prefWeights&&prefDirty&&!prefUrgent
+  &&Date.now()-prefDirty<20000){prefSig=sig;return;}
+ if(!prefWeights||prefDirty){refreshWeights();
+  prefDirty=0;prefUrgent=false;}
+ if(!prefWeights||!prefById)return;
+ var byId=prefById;
+ var posts=movable.map(function(s){
+  return byId[s.getAttribute('data-vslide')]
+   ||{id:s.getAttribute('data-vslide'),
+      title:slideTitle(s),authorId:''};});
+ var ranked=rankUpcoming(posts,prefWeights);
+ var slideById={};movable.forEach(function(s){
+  slideById[s.getAttribute('data-vslide')]=s;});
+ var ordered=ranked.map(function(p){return slideById[p.id];})
+  .filter(Boolean);
+ if(ordered.length!==movable.length)return;
+ var changed=ordered.some(function(s,i){return s!==movable[i];});
+ prefSig=sig;
+ if(!changed)return;
+ /* 只填回原非公益槽位:公益插播位置与当前条不动,不跳条 */
+ var anchor=movable[movable.length-1].nextSibling;
+ ordered.forEach(function(s){feed.insertBefore(s,anchor);});
+ prefReorders++;prefMoved+=ordered.length;
+}catch(e){}}
+
+window.NX192={ver:'4.18.192',classify:classify,topicLine:topicLine,
+ computeWeights:computeWeights,scorePost:scorePost,
+ rankUpcoming:rankUpcoming,openLongPress:openLongPress,
+ recordSignal:recordSignal,refreshWeights:refreshWeights,
+ rewriteSeedComments:rewriteSeedComments,mergeHist:mergeHist,
+ toggleLike:toggleLike,likeState:likeState,tick:tick192,
+ state:function(){return{ver:'4.18.192',
+  dmRewritten:dmRewritten,dmDroppedPsa:dmDroppedPsa,
+  dmThrottled:dmThrottled,commentsRewritten:commentsRewritten,
+  plazaSaved:plazaSaved,plazaRestored:plazaRestored,
+  psaRails:psaRails,psaDanmaku:false,feedCover:true,
+  longPressOpened:longPressOpened,prefReorders:prefReorders,
+  prefMoved:prefMoved,
+  psaContain:true,dataTouched:'seed-comments-text-only'};}};})();
+/*NX192_END*/
