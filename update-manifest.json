@@ -3,7 +3,7 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "bfdd1edcccc7764a3fcb34a4a2aae8c97cae58a54ff2daf7de46097b0518dbe0",
+      "hash": "999dc5f43774d36c03b9284e5a0e54156b4efa436478fe6d7c3d574dd83bff0c",
       "mirrors": [
         "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
@@ -11,14 +11,14 @@
         "https://fastly.jsdelivr.net/gh/panpan88565-crypto/nexora-china-app@main/maint-20261216.js"
       ],
       "path": "maint-20261216.js",
-      "size": 986439,
+      "size": 989050,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     }
   ],
-  "generatedAt": "2026-12-20T15:24:09+08:00",
+  "generatedAt": "2026-12-20T15:38:20+08:00",
   "minShellVersion": 36,
-  "notes": "这次更新：长按菜单可以顺畅下滑了，弹幕不再重叠、只在视频画面里走，切换视频时标题不再残留，退出登录和账号同步更可靠。还新增了一批视频，精选里也多了一条；公益内容保持不变，登录和你的内容都会保留。",
-  "resourceVersion": "4.18.210",
+  "notes": "这次更新：公益休息提醒加载更稳，偶尔黑屏加载不出来的情况已修复；其他内容和登录都会保留。",
+  "resourceVersion": "4.18.211",
   "shellVersion": 87,
   "targetVersion": "4.18.21",
   "updatePolicy": {
