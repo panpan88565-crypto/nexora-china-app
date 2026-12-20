@@ -1,0 +1,24 @@
+name: upload-covers-828-924
+on:
+  push:
+    paths: ['.github/workflows/upload-covers-828-924.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Assemble and verify covers 828-924 pack
+        run: |
+          cat covers-parts-828-924/part-* > covers-828-924.tar
+          echo "307ccbeb69c9796a276132fd121f0997bf1e8221a5be3c9d13f5e69528e9844f  covers-828-924.tar" | sha256sum -c -
+          mkdir covers && tar -xf covers-828-924.tar -C covers
+          test "$(ls covers/internal-*.jpg | wc -l)" = "97"
+          echo "covers 828-924 ok"
+      - name: Upload to covers-v1 release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload covers-v1 covers/internal-*.jpg --clobber --repo ${{ github.repository }}
