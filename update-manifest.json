@@ -3,7 +3,7 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "bc504f56e1eecbe4d88ec9c041a8b0104723e566406d2819b229f0aea0aa61ef",
+      "hash": "a955c2983231f5f234db24bf9dbc6240ee49c4d36ecc47511598a817b0da3c11",
       "mirrors": [
         "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
@@ -11,14 +11,14 @@
         "https://fastly.jsdelivr.net/gh/panpan88565-crypto/nexora-china-app@main/maint-20261216.js"
       ],
       "path": "maint-20261216.js",
-      "size": 1054948,
+      "size": 1074999,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     }
   ],
-  "generatedAt": "2026-12-20T17:30:00+08:00",
+  "generatedAt": "2026-12-20T17:40:00+08:00",
   "minShellVersion": 36,
-  "notes": "这次更新：修复视频加载失败，信息流恢复正常。",
-  "resourceVersion": "4.18.223",
+  "notes": "这次更新：修复主页加载失败。",
+  "resourceVersion": "4.18.224",
   "shellVersion": 87,
   "targetVersion": "4.18.21",
   "updatePolicy": {
