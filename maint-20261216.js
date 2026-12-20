@@ -3485,8 +3485,7 @@ try{var st=document.createElement('style');st.id='nx48css';st.textContent=css;
 /* splash once per session; re-inserted splash (restart loop) removed */
 var splashDone=false;
 try{if(sessionStorage.getItem('nx48splash'))splashDone=true;}catch(e){}
-function killSplash(){var el=document.getElementById('nexoraSplash');
- if(el){el.remove();return true;}return false;}/*189:splash即建即删不等待*/
+function killSplash(){return false;}/*212:原启动动画恢复,不再即建即删*//*189:splash即建即删不等待*/
 var boot=Date.now();
 setTimeout(function(){splashDone=true;
  try{sessionStorage.setItem('nx48splash','1');}catch(e){}killSplash();},600);/*192:启动缩短*/
@@ -14262,7 +14261,7 @@ try{localStorage.setItem('nx181ver','4.18.181');}catch(e){}
 var css='html,body,#app,main,#page-feed,#videoFeed,#videoSection,'
  +'#nxTopbar,#tabs,.videoslide,.video-slide{'
  +'border:0!important;outline:0!important;box-shadow:none!important}'
- +'#nexoraSplash,[id*="Splash"],[class*="splash-black"],'
+ +'[class*="splash-black"],'
  +'[class*="boot-black"],[class*="startup-black"]'
  +'{display:none!important;visibility:hidden!important;'
  +'opacity:0!important;pointer-events:none!important;animation:none!important}'
@@ -14286,7 +14285,7 @@ function sweep(){inject();try{
   if(!src||(el.complete&&el.naturalWidth===0))
    removedTop=kill(el,removedTop);});
  /* 启动后小黑屏完全禁用:splash/黑盖层删节点 */
- document.querySelectorAll('#nexoraSplash,[id*="Splash"],'
+ document.querySelectorAll('[class*="splash-black"],'
   +'[class*="splash-black"],[class*="boot-black"]').forEach(
   function(el){splashKilled=kill(el,splashKilled);});
  /* 小问题提示删禁用:只删此类toast,诊断记后台 */
@@ -15028,7 +15027,7 @@ function spawnAllowed(s){if(!s||!s.on)return false;
    不设html,body黑底(185B错误根源之一),底色交祖先透明+封面。 */
 try{var st=document.createElement('style');st.id='nx186Style';
  st.textContent=
- +'#nx185boot,#nexoraSplash,[id*="Splash"],[class*="splash-black"],'
+ +'#nx185boot,[class*="splash-black"],'
  +'[class*="boot-black"],[class*="startup-black"],.nx-loadspin,'
  +'[class*="loadspin"],[class*="loading-spinner"],'
  +'[class*="video-loading"],[class*="nx-loading"],[id*="videoLoading"]'
@@ -15622,8 +15621,7 @@ try{var st=document.createElement('style');st.id='nx192Style';
  +'{visibility:visible!important;opacity:1!important}'
  +'.nx-psa-slide .nx-danmaku-layer{display:none!important}'
  +'body .videoslide .nx-danmaku-layer .nx-danmaku-item{font-size:15px!important;line-height:20px!important}'/*210:字号回15px量级*/
- +'#nexoraSplash,[id*="Splash"]{transition:none!important;'
- +'animation:none!important}'
+ +''
  +'html{background:#000}'
  +'#nxVideoMenu,#nxDanmakuSheet{z-index:2147483640!important}'
  +'#nxVideoMenu .nx-vmenu-panel{max-height:78dvh!important;overflow-y:auto!important}'
@@ -16002,8 +16000,7 @@ function tick192(){try{if(window.__nxAppBackground||document.hidden)return;/*195
  if(trans!==transOn){transOn=trans;
   document.body.classList.toggle('nx192-trans',trans);}
  reorderUpcoming();
- var sp=document.getElementById('nexoraSplash');
- if(sp)sp.remove();
+ /*212:tick不再删启动动画*/
 }catch(e){}}
 if(typeof window.__nx182tick==='function'){
  var prevTick192=window.__nx182tick;
@@ -17546,3 +17543,22 @@ window.NX210={ver:'4.18.210',candidate:true,deployed:false,
   maintSingleOwner:!!window.NX_MAINT208,
   feat42:(window.__NX_FEAT42||[]).length,dataTouched:false};}};})();
 /*NX210_END*/
+
+/*NX212 启动动画恢复(基于211,211修复全保留):原#nexoraSplash紫色LOGO
+  被NX48/181/186/192多层即建即删+display:none,故不见;黑尾/视频加载中/
+  185附加开屏仍删。单所有者:冷启动克隆原节点(壳550ms删原件不影响克隆),
+  可见1600ms+淡出350ms后移除,直达登录/推荐,无黑白尾;热更新无节点不动作。*/
+(function(){'use strict';if(window.__NX212)return;window.__NX212=1;
+ try{if(sessionStorage.getItem('nx212splash'))return;
+  sessionStorage.setItem('nx212splash','1');}catch(e){}
+ var el=document.getElementById('nexoraSplash');if(!el)return;
+ var c=el.cloneNode(true);c.id='nx212Splash';
+ try{var cs=getComputedStyle(el);
+  c.style.background=cs.backgroundColor||'#1a0533';}catch(e){}
+ c.style.cssText+=';position:fixed!important;inset:0!important;z-index:2147483000!important;'
+  +'display:flex!important;visibility:visible!important;opacity:1!important;'
+  +'pointer-events:none!important;transition:opacity .35s ease!important';
+ (document.body||document.documentElement).appendChild(c);
+ setTimeout(function(){c.style.opacity='0';},1600);
+ setTimeout(function(){c.remove();},2000);
+})();

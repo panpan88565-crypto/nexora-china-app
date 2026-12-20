@@ -3,7 +3,7 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "999dc5f43774d36c03b9284e5a0e54156b4efa436478fe6d7c3d574dd83bff0c",
+      "hash": "f1e8e41bdb84805c0d47e60b835814acea829eaef8dd93f8d3e577a598817c9e",
       "mirrors": [
         "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
@@ -11,14 +11,14 @@
         "https://fastly.jsdelivr.net/gh/panpan88565-crypto/nexora-china-app@main/maint-20261216.js"
       ],
       "path": "maint-20261216.js",
-      "size": 989050,
+      "size": 989999,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     }
   ],
-  "generatedAt": "2026-12-20T15:38:20+08:00",
+  "generatedAt": "2026-12-20T15:55:00+08:00",
   "minShellVersion": 36,
-  "notes": "这次更新：公益休息提醒加载更稳，偶尔黑屏加载不出来的情况已修复；其他内容和登录都会保留。",
-  "resourceVersion": "4.18.211",
+  "notes": "这次更新：启动动画恢复，打开应用先看到奈索拉标志再进主页；公益加载和登录等其他内容都会保留。",
+  "resourceVersion": "4.18.212",
   "shellVersion": 87,
   "targetVersion": "4.18.21",
   "updatePolicy": {
