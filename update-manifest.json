@@ -3,7 +3,7 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "c4b5bd760fedc5aeaf4e508d7e93ec942ca16a10bd6ec7cabc1556687c4b088c",
+      "hash": "0ec717888dc0bf482fab064db00e3b1025c52ffe4fca908ea5e7f3c7d0219015",
       "mirrors": [
         "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
@@ -11,14 +11,14 @@
         "https://fastly.jsdelivr.net/gh/panpan88565-crypto/nexora-china-app@main/maint-20261216.js"
       ],
       "path": "maint-20261216.js",
-      "size": 997566,
+      "size": 999758,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     }
   ],
-  "generatedAt": "2026-12-20T16:10:00+08:00",
+  "generatedAt": "2026-12-20T16:25:00+08:00",
   "minShellVersion": 36,
-  "notes": "这次更新：长按菜单可以滑动和退出。",
-  "resourceVersion": "4.18.214",
+  "notes": "这次更新：弹幕不再重叠，画面不再乱闪。",
+  "resourceVersion": "4.18.215",
   "shellVersion": 87,
   "targetVersion": "4.18.21",
   "updatePolicy": {
