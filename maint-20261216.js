@@ -7307,10 +7307,12 @@ function serverVerifyThenEnter(email,password,name,attempt){
   :'本地没有这个账号，正在向服务器验证（最长约25秒，请别重复点）…');/*245:服务器慢,文案说实话*/
  var ctl=(typeof AbortController!=='undefined')?new AbortController():null;
  var to=ctl?setTimeout(function(){ctl.abort();},12000):0;/*245:单次12s盖住实测9.6s TTFB,241的4.5s注定超时*/
- return fetch(SERVER+'/api/account/login-sync',{method:'POST',
+ return Promise.race([fetch(SERVER+'/api/account/login-sync',{method:'POST',
   signal:ctl?ctl.signal:undefined,
   headers:{'Content-Type':'application/json'},
-  body:JSON.stringify({email:email,password:password})})
+  body:JSON.stringify({email:email,password:password})}),
+  new Promise(function(_,rej){setTimeout(function(){
+   rej(new Error('login-deadline'));},12500);})])/*252:硬截止,信号被吞也12.5s结算,重试1次总≤25.5s*/
  .then(function(r){
   return r.json().catch(function(){return{};}).then(function(j){if(to)clearTimeout(to);
    if(r.ok&&j.token){
@@ -16013,7 +16015,8 @@ function queuePush209(item){
 if(origFetch&&!window.__nx195Fetch){
  window.fetch=function(input,init){
   var url='';try{url=typeof input==='string'?input:(input&&input.url)||'';}catch(e){}
-  if(bg){
+  if(bg&&!document.hidden)enterFg();/*252:bg标记陈旧(漏visibility)自愈,不排队前台请求*/
+  if(bg&&url.indexOf('/api/account/')<0){/*252:登录/账号永不进后台队列,队列不听abort会无限挂*/
    if(droppable(url)){gated++;
     return Promise.reject(new TypeError('nx195-background'));}
    queued++;
