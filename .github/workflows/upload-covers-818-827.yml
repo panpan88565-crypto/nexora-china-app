@@ -1,0 +1,27 @@
+name: upload-covers-818-827
+on:
+  push:
+    paths: ['.github/workflows/upload-covers-818-827.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Assemble and verify covers 818-827 pack
+        run: |
+          cat covers-parts-818-827/part-* > covers-818-827.tar
+          echo "53a7414f9a7db05f9df8754e598df2f7958cabef761f75f482bea421dd65e722  covers-818-827.tar" | sha256sum -c -
+          mkdir covers && tar -xf covers-818-827.tar -C covers
+          ls covers/internal-*.jpg | wc -l
+          test "$(ls covers/internal-*.jpg | wc -l)" = "10"
+          test -f covers/internal-818.jpg && test -f covers/internal-827.jpg
+          echo "covers 818-827 ok"
+      - name: Upload to covers-v1 release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload covers-v1 covers/internal-*.jpg --clobber --repo ${{ github.repository }}
+          gh release view covers-v1 --repo ${{ github.repository }} --json assets --jq '.assets | length'

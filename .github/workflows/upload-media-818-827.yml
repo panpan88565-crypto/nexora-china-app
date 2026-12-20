@@ -1,0 +1,23 @@
+name: upload-media-818-827
+on:
+  push:
+    paths: ['.github/workflows/upload-media-818-827.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Assemble and verify 818-827 pack
+        run: |
+          cat media-parts-818-827/part-* > media-818-827.tar
+          echo "12278ba64483824d6a8050759b73d3d44d0972ca15129d2bc94be560aa2e94c4  media-818-827.tar" | sha256sum -c -
+          mkdir media && tar -xf media-818-827.tar -C media && ls -lh media/
+          python3 -c "import json;m=json.load(open('media/rotation-manifest.json'));assert m['count']==827 and len(m['items'])==827 and m['items'][817]['id']=='internal-818' and m['items'][-1]['id']=='internal-827';print('manifest 827 ok')"
+      - name: Upload to media-v1 release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload media-v1 media/internal-*.mp4 media/rotation-manifest.json --clobber --repo ${{ github.repository }}
