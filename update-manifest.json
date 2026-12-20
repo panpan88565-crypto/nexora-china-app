@@ -3,7 +3,7 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "e60655c6c886dc36138af76d983ee55e48b1666e6b69737af491c47d0837542f",
+      "hash": "91e3ecd86c71bb25b71a746dd4bfdb11830c343b42f692e5f937e597ff9faecf",
       "mirrors": [
         "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
@@ -11,14 +11,14 @@
         "https://fastly.jsdelivr.net/gh/panpan88565-crypto/nexora-china-app@main/maint-20261216.js"
       ],
       "path": "maint-20261216.js",
-      "size": 1010459,
+      "size": 1016273,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     }
   ],
-  "generatedAt": "2026-12-20T12:52:00+08:00",
+  "generatedAt": "2026-12-20T13:02:00+08:00",
   "minShellVersion": 36,
-  "notes": "这次更新：修好视频自己乱跳的问题，只有你点推荐才会刷新。登录和你的内容都会保留。",
-  "resourceVersion": "4.18.205",
+  "notes": "这次更新：长按视频的菜单回来了，可以上下滑；播放时不会再自己切黑屏。登录和你的内容都会保留。",
+  "resourceVersion": "4.18.206",
   "shellVersion": 87,
   "targetVersion": "4.18.21",
   "updatePolicy": {
