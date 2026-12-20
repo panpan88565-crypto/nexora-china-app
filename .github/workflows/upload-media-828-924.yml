@@ -1,0 +1,23 @@
+name: upload-media-828-924
+on:
+  push:
+    paths: ['.github/workflows/upload-media-828-924.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Assemble and verify 828-924 pack
+        run: |
+          cat media-parts-828-924/part-* > media-828-924.tar
+          echo "53a119161779a9115deecde0395eaf417127b7c79fb55946ae4892fd48ffe5bd  media-828-924.tar" | sha256sum -c -
+          mkdir media && tar -xf media-828-924.tar -C media && ls media/ | wc -l
+          python3 -c "import json;m=json.load(open('media/rotation-manifest.json'));assert m['count']==924 and len(m['items'])==924 and m['items'][827]['id']=='internal-828' and m['items'][-1]['id']=='internal-924';print('manifest 924 ok')"
+      - name: Upload to media-v1 release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload media-v1 media/internal-*.mp4 media/rotation-manifest.json --clobber --repo ${{ github.repository }}
