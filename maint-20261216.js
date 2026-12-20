@@ -1,4 +1,4 @@
-/*194:板块顺序修正同城/热点移至团购前(193加在推荐后加错,对照抖音同城..热点/团购/直播/关注/商城/广场/精选/经验/推荐,既有板块相对序与首屏旧UI不动)+单视频默认循环播完重播(显式自动连播才进下一条);含193/192全部;保817/精选42/种子2500/账号/登录/旧UI)+切换黑屏/绝不自动刷新/记忆逻辑修(只点推荐才刷新,内部不冒充手动,封面按条出帧才藏)+抖音刷新样式(点推荐双点跳动,换条后上滑可找回已看视频)未下发真机未验*/
+/*195:后台零偷跑+切换黑屏封面+破图白边删干净(封面未加载不显形,全链失败删节点)+所有视频原比例原画质写死(contain恒定,原画/cap1080p30首位,最低540无360);含194全部;保817/精选42/种子2500/账号/登录/旧UI;未下发真机未验*/
 /* NX77 (4.18.77) HEAD:76部署后真机仍seen报错。排查:线上raw已是
    76(实测),故或旧资源缓存未重启,或净化在maint尾部太晚——壳
    脚本(social/a1/remote-rotation)先于maint注入执行,a1的round
@@ -4350,10 +4350,9 @@ function candidates(u){
  var MIG65=null;/*69:全库R2低码率首发*/
  if(MIG65&&!MIG65[idOf(t)])return[MIRROR+GH+ot,MIRROR2+GH+ot,CN+'/media/'+ot];
  var cap200=[18,23,37,49,52,55,57,58,62,68,69,113,224,230,261,270,308,749,775,817].indexOf(idOf(t))>=0?'https://cdn.wanglingyouwelcomeyou.xyz/hls-v1/cap1080/'+ot.split('/')[1]:null;
- var low360s=R2+'/media-low-v2/'+ot.split('/')[1].replace('.mp4','-360.mp4');
  var save190=false;try{save190=!!(window.NX_LOWDATA&&NX_LOWDATA.effective());}catch(e){}
- var out=save190?[R2+'/'+lt,low360s,cap200||MIRROR+GH+ot,MIRROR2+GH+ot,CN+'/media/'+ot]
-  :[cap200||MIRROR+GH+ot,R2+'/'+lt,low360s,MIRROR2+GH+ot,CN+'/media/'+ot];/*190原画优先*/
+ var out=save190?[R2+'/'+lt,cap200||MIRROR+GH+ot,MIRROR2+GH+ot,CN+'/media/'+ot]
+  :[cap200||MIRROR+GH+ot,R2+'/'+lt,MIRROR2+GH+ot,CN+'/media/'+ot];/*195原画优先,最低540写死无360*/
  return out.filter(function(x,i){return out.indexOf(x)===i;});}
 function probeLow(){
  if(Date.now()-lowChecked<600000)return;lowChecked=Date.now();
@@ -4493,10 +4492,9 @@ function candidates(orig){
  var MIG65=null;/*69:全库R2低码率首发*/
  if(MIG65&&!MIG65[idOf(t)])return[MIRROR+GH+ot,MIRROR2+GH+ot,CN+'/media/'+ot];
  var cap200=[18,23,37,49,52,55,57,58,62,68,69,113,224,230,261,270,308,749,775,817].indexOf(idOf(t))>=0?'https://cdn.wanglingyouwelcomeyou.xyz/hls-v1/cap1080/'+ot.split('/')[1]:null;
- var low360s=R2+'/media-low-v2/'+ot.split('/')[1].replace('.mp4','-360.mp4');
  var save190=false;try{save190=!!(window.NX_LOWDATA&&NX_LOWDATA.effective());}catch(e){}
- var out=save190?[R2+'/'+lt,low360s,cap200||MIRROR+GH+ot,MIRROR2+GH+ot,CN+'/media/'+ot]
-  :[cap200||MIRROR+GH+ot,R2+'/'+lt,low360s,MIRROR2+GH+ot,CN+'/media/'+ot];/*190原画优先*/
+ var out=save190?[R2+'/'+lt,cap200||MIRROR+GH+ot,MIRROR2+GH+ot,CN+'/media/'+ot]
+  :[cap200||MIRROR+GH+ot,R2+'/'+lt,MIRROR2+GH+ot,CN+'/media/'+ot];/*195原画优先,最低540写死无360*/
  return out.filter(function(u,i){return out.indexOf(u)===i;});}
 /* 冻结/卡顿决策(与cnstore55.js decide同逻辑) */
 function decide(s){
@@ -4688,9 +4686,9 @@ window.__nxStore55=window.NX_STREAM55;
  function lines(id){var cap200=[18,23,37,49,52,55,57,58,62,68,69,113,224,230,261,270,308,749,775,817].indexOf(+id)>=0?'https://cdn.wanglingyouwelcomeyou.xyz/hls-v1/cap1080/internal-'+id+'.mp4':null;
   var save190=false;try{save190=!!(window.NX_LOWDATA&&NX_LOWDATA.effective());}catch(e){}
   var orig=cap200||'https://gh-proxy.org/https://github.com/panpan88565-crypto/nexora-china-app/releases/download/media-v1/internal-'+id+'.mp4';
-  var low360=R2+'/media-low-v2/internal-'+id+'-360.mp4';
-  return save190?[lowUrl(id),low360,orig,CN+'/media/media-v1/internal-'+id+'.mp4']
-   :[orig,lowUrl(id),low360,CN+'/media/media-v1/internal-'+id+'.mp4'];}/*190精选原画优先*/
+  var r2orig='https://pub-10124ffe502d48efbfe5c6a143c7a1c3.r2.dev/media-v1/internal-'+id+'.mp4';
+   return save190?[lowUrl(id),orig,r2orig,CN+'/media/media-v1/internal-'+id+'.mp4']
+   :[orig,r2orig,'https://gh-proxy.com/https://github.com/panpan88565-crypto/nexora-china-app/releases/download/media-v1/internal-'+id+'.mp4',lowUrl(id),CN+'/media/media-v1/internal-'+id+'.mp4'];}/*195c精选原画镜像全试完才落540*/
  function play(id){
   var old=document.getElementById('nxFeatPlayer');if(old)old.remove();
   document.querySelectorAll('#videoFeed video').forEach(function(v){try{v.muted=true;v.pause();}catch(e){}});
@@ -7125,16 +7123,15 @@ function candidates(id){if(!id)return[];var p=pad81(id);
    if(nat||(window.Hls&&Hls.isSupported&&Hls.isSupported()))
     hls92=R2+'/hls-v1/internal-'+p+'/master.m3u8';}}catch(e){}
  var cn102=(+id>=1&&+id<=586)?CN+'/media/media-v1/internal-'+p+'.mp4':null;
- var low360=(+id>=1&&+id<=827)?R2+'/media-low-v2/internal-'+p+'-360.mp4':null;/*184:360兜底线*/
  /*190:全库原画优先1080p30封顶。超标20条(60fps/4K)首位cap1080转码档,其余原片首位;
    省流/弱网(eff)才540首发。失败顺序540->360->原画镜像,HLS殿后不抢档。*/
  var cap200=[18,23,37,49,52,55,57,58,62,68,69,113,224,230,261,270,308,749,775,817].indexOf(+id)>=0?'https://cdn.wanglingyouwelcomeyou.xyz/hls-v1/cap1080/internal-'+p+'.mp4':null;
  var origBest=cap200||((+id<=586&&cn102)?cn102:M1+GH+'media-v1/internal-'+p+'.mp4');
- var origMirrors=[M1+GH+'media-v1/internal-'+p+'.mp4',M2+GH+'media-v1/internal-'+p+'.mp4',cn102,GH+'media-v1/internal-'+p+'.mp4']
+ var origMirrors=[M1+GH+'media-v1/internal-'+p+'.mp4',M2+GH+'media-v1/internal-'+p+'.mp4',R2+'/media-v1/internal-'+p+'.mp4',cn102,GH+'media-v1/internal-'+p+'.mp4']/*195c R2原画镜像*/
   .filter(function(u,i,a){return u&&u!==origBest&&a.indexOf(u)===i;});
  var save190=false;try{save190=!!(window.NX_LOWDATA&&NX_LOWDATA.effective());}catch(e){}
- var all=save190?[low102].concat(low360?[low360]:[],[origBest],origMirrors,hls92?[hls92]:[])
-  :[origBest].concat(bl?[bl]:[],[low102],low360?[low360]:[],origMirrors,hls92?[hls92]:[]);
+ var all=save190?[low102].concat([origBest],origMirrors,hls92?[hls92]:[])
+  :[origBest].concat(origMirrors,bl?[bl]:[],[low102],hls92?[hls92]:[]);/*195c原画镜像全试完才落540,最低540无360*/
  return all;} /*190:原画/cap首位,blob540只作降档资产不再锁档*/
 /* 纯决策函数(可单测):输入当前条状态,输出唯一动作 */
 function decide(s){
@@ -12028,8 +12025,8 @@ function chain105(id,origUrl,blobUrl){ /* 纯函数,桩测:与playFeatured同口
  var out=[];
  var cap200=[18,23,37,49,52,55,57,58,62,68,69,113,224,230,261,270,308,749,775,817].indexOf(+id)>=0?'https://cdn.wanglingyouwelcomeyou.xyz/hls-v1/cap1080/internal-'+p+'.mp4':null;
  var save190=false;try{save190=!!(window.NX_LOWDATA&&NX_LOWDATA.effective());}catch(e){}
- (save190?[blobUrl,R2+'/media-low-v1/internal-'+p+'-low.mp4',R2+'/media-low-v2/internal-'+p+'-360.mp4',cap200||('https://gh-proxy.org/'+GH),origUrl,GH]
-  :[cap200||('https://gh-proxy.org/'+GH),blobUrl,R2+'/media-low-v1/internal-'+p+'-low.mp4',R2+'/media-low-v2/internal-'+p+'-360.mp4',origUrl,GH]).forEach(function(u){/*190精选原画优先*/
+ (save190?[blobUrl,R2+'/media-low-v1/internal-'+p+'-low.mp4',cap200||('https://gh-proxy.org/'+GH),origUrl,GH]
+  :[cap200||('https://gh-proxy.org/'+GH),blobUrl,R2+'/media-low-v1/internal-'+p+'-low.mp4',origUrl,GH]).forEach(function(u){/*190精选原画优先*/
    if(u&&out.indexOf(u)<0)out.push(u);});
  return out;}
 window.NX105={ver:VER,featured:FEAT.slice(),chain:chain105,
@@ -14829,6 +14826,8 @@ function inject(){try{
   (document.head||document.documentElement).appendChild(st);}
  if(st.textContent!==css)st.textContent=css;}catch(e){}}
 function hideImg(el){try{
+ if(el.closest&&(el.closest('.videoslide')||el.closest('#nxTopbar'))){
+  if(el.parentNode)el.parentNode.removeChild(el);hidden++;return;}/*195破图删干净*/
  if(el.dataset&&el.dataset.nx180hidden)return;
  if(el.dataset)el.dataset.nx180hidden='1';
  el.style.setProperty('visibility','hidden','important');
@@ -14981,13 +14980,7 @@ function idOf(u){var m=String(u||'').match(/internal-(\d{1,4})/);
 function filterCands(list){ /* 纯函数:只留 http(s),blob 本地仓不进原生 */
  return (list||[]).filter(function(u){
   return typeof u==='string'&&/^https?:\/\//.test(u);});}
-function fitOf(slide,v){ /*192:feed全屏填满cover(对标抖音/TikTok),公益/精选contain保原比例*/
- try{
-  if(slide&&(slide.hasAttribute&&slide.hasAttribute('data-psa')))return 'contain';
-  if(slide&&slide.classList&&slide.classList.contains('nx137-feat'))return 'contain';
-  if(v&&v.hasAttribute&&v.hasAttribute('data-psa'))return 'contain';
- }catch(e){}
- return 'cover';}/*192:全屏填满*/
+function fitOf(slide,v){return 'contain';}/*195:所有视频原比例写死,禁止cover裁切拉伸*/
 if(!bridge){window.NX182={ver:'4.18.182',native:false,
  filterCands:filterCands,fitOf:fitOf,
  state:function(){return{ver:'4.18.182',native:false};}};return;}
@@ -15303,7 +15296,7 @@ function placeDecl(){try{declStyle();
        >Array.prototype.indexOf.call(meta.children,anchor))return;
     anchor.insertAdjacentElement('afterend',el);declMoved++;});});
 }catch(e){}}
-function tick183(){try{if(window.__nxSwiping||Date.now()<(window.__nxSwipeUntil||0))return;/*194滑动让路*/
+function tick183(){try{if(window.__nxAppBackground||document.hidden)return;/*195后台零跑*/if(window.__nxSwiping||Date.now()<(window.__nxSwipeUntil||0))return;/*194滑动让路*/
  ticks++;if(ticks%5===1)placeDecl();
  if(document.hidden)return;
  var slide=centred();if(!slide)return;
@@ -15548,7 +15541,7 @@ function dmTick184(){try{
     if(dmOrigRemove)dmOrigRemove.call(el);else el.remove();}
   }catch(e){}});
 }catch(e){}}
-function tick184(){try{if(window.__nxSwiping||Date.now()<(window.__nxSwipeUntil||0))return;/*194滑动让路*/
+function tick184(){try{if(window.__nxAppBackground||document.hidden)return;/*195后台零跑*/if(window.__nxSwiping||Date.now()<(window.__nxSwipeUntil||0))return;/*194滑动让路*/
  ticks++;
  var on=!!(window.__nxM3&&window.__nxM3.activeId);
  try{document.documentElement.classList.toggle('nx-m3-on',on);}catch(e){}
@@ -15691,10 +15684,11 @@ function applyState(slide,framed){try{
 function pad(n){n=String(n);while(n.length<3)n='0'+n;return n;}
 function idOf(s){var m=String(s||'').match(/internal-(\d{1,4})/);
  return m?+m[1]:0;}
-function coverChain(id){return[
- 'https://pub-10124ffe502d48efbfe5c6a143c7a1c3.r2.dev/covers-v1/internal-'+pad(id)+'.jpg',
+function coverChain(id){return[/*195:R2 covers实测404垫底,gh-proxy实测200优先*/
  'https://gh-proxy.org/https://github.com/panpan88565-crypto/nexora-china-app/releases/download/covers-v1/internal-'+pad(id)+'.jpg',
- 'https://github.com/panpan88565-crypto/nexora-china-app/releases/download/covers-v1/internal-'+pad(id)+'.jpg'];}
+ 'https://gh-proxy.com/https://github.com/panpan88565-crypto/nexora-china-app/releases/download/covers-v1/internal-'+pad(id)+'.jpg',
+ 'https://github.com/panpan88565-crypto/nexora-china-app/releases/download/covers-v1/internal-'+pad(id)+'.jpg',
+ 'https://pub-10124ffe502d48efbfe5c6a143c7a1c3.r2.dev/covers-v1/internal-'+pad(id)+'.jpg'];}
 /* 缺封面只补一次:同id已试过不再动src,防185反复重置闪封面 */
 function fixCoverOnce(slide){try{if(!slide)return;
  var v=slide.querySelector('video');
@@ -15707,12 +15701,13 @@ function fixCoverOnce(slide){try{if(!slide)return;
  coverTried[id]=1;
  if(!img){img=document.createElement('img');
   img.className='nx-slide-img nx-poster';img.alt='';img.decoding='async';
-  img.style.cssText='position:absolute;inset:0;width:100%;height:100%';
+  img.style.cssText='position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000;border:0;outline:0;opacity:0';/*195未加载不显形防破图白边闪*/
   slide.insertBefore(img,slide.firstChild);}
  var chain=coverChain(id),step=0;
+ img.style.opacity='0';
  img.onerror=function(){step++;
   if(step<chain.length)img.src=chain[step];
-  else img.classList.add('nx186-broken');};
+  else if(img.parentNode)img.parentNode.removeChild(img);};/*195破图删节点*/
   img.onload=function(){img.classList.remove('nx186-broken');
    img.style.removeProperty('visibility');
    img.style.removeProperty('opacity');
@@ -15783,7 +15778,7 @@ function wrapSpawn186(){try{
    }catch(e){}
    return origSpawn.apply(this,arguments);};
   NX_VIDEO_MENU.__nx186wrap=1;}}catch(e){}}
-function tick186(){try{if(window.__nxSwiping||Date.now()<(window.__nxSwipeUntil||0))return;/*194滑动让路*/
+function tick186(){try{if(window.__nxAppBackground||document.hidden)return;/*195后台零跑*/if(window.__nxSwiping||Date.now()<(window.__nxSwipeUntil||0))return;/*194滑动让路*/
  ticks++;wrapSpawn186();
  var slide=centred(),M=window.__nxM3||{};
  var sid186=slide?(idOf(slide.getAttribute('data-vslide'))
@@ -16177,7 +16172,7 @@ function bootComments(){try{
 try{var st=document.createElement('style');st.id='nx192Style';
  st.textContent=
   '#videoFeed .videoslide video,#videoFeed .videoslide img.nx-poster,'
- +'#videoFeed .videoslide img.nx-slide-img{object-fit:cover!important}'
+ +'#videoFeed .videoslide img.nx-slide-img{object-fit:contain!important;background:#000!important;border:0!important;outline:0!important}'/*195原比例*/
  +'.nx-psa-slide video,.nx-psa-slide img.nx-poster,'
  +'.nx137-feat video,#nxVideoDetail video,.nx-feat-player video'
  +'{object-fit:contain!important}'
@@ -16407,7 +16402,7 @@ function watchPlaza(){try{
 }catch(e){}}
 
 /* 七、串条过渡封盖+启动残留清理(挂182既有tick,无新interval) */
-function tick192(){try{if(window.__nxSwiping||Date.now()<(window.__nxSwipeUntil||0))return;/*194滑动让路*/
+function tick192(){try{if(window.__nxAppBackground||document.hidden)return;/*195后台零跑*/if(window.__nxSwiping||Date.now()<(window.__nxSwipeUntil||0))return;/*194滑动让路*/
  wrapSpawn();watchPlaza();
  document.querySelectorAll('.nx-psa-slide').forEach(ensurePsaRail);
  var ss=document.querySelectorAll('#videoFeed .videoslide');
@@ -16684,7 +16679,7 @@ window.NX192={ver:'4.18.192',classify:classify,topicLine:topicLine,
   dmRewritten:dmRewritten,dmDroppedPsa:dmDroppedPsa,
   dmThrottled:dmThrottled,commentsRewritten:commentsRewritten,
   plazaSaved:plazaSaved,plazaRestored:plazaRestored,
-  psaRails:psaRails,psaDanmaku:false,feedCover:true,
+  psaRails:psaRails,psaDanmaku:false,feedCover:false,
   longPressOpened:longPressOpened,prefReorders:prefReorders,
   prefMoved:prefMoved,
   psaContain:true,dataTouched:'seed-comments-text-only'};}};})();
@@ -16856,3 +16851,168 @@ window.NX193={ver:'4.18.194',ensure:ensure,
   dataTouched:false};}};
 })();
 /*NX193_END*/
+
+/* NX195 4.18.195 后台零偷跑+切换黑屏封面(见头注审计)。
+   不新增interval/observer:事件驱动+滚动rAF。保数据/旧UI。 */
+(function(){'use strict';if(window.__NX195)return;window.__NX195=1;
+try{localStorage.setItem('nx195ver','4.18.195');}catch(e){}
+var bg=false,aborted=0,gated=0,queued=0,posters=0,retries=0;
+var inflight={},seq=0,queue=[];
+function bgAudioOn(){try{
+ return !!JSON.parse(localStorage.getItem('nexcn.playback')||'{}').bgAudio
+  ||!!document.pictureInPictureElement;}catch(e){return false;}}
+/* fetch总闸:前台透传登记在途;后台新请求——轮询/探活直接丢弃
+   (回前台巡检自会再发),其余(同步/上传)排队回前台原样执行不丢数据 */
+var origFetch=window.fetch?window.fetch.bind(window):null;
+function droppable(u){return /\/api\/(chat|health|plaza)|chat\/global/.test(u);}
+if(origFetch&&!window.__nx195Fetch){
+ window.fetch=function(input,init){
+  var url='';try{url=typeof input==='string'?input:(input&&input.url)||'';}catch(e){}
+  if(bg){
+   if(droppable(url)){gated++;
+    return Promise.reject(new TypeError('nx195-background'));}
+   queued++;
+   return new Promise(function(res,rej){
+    queue.push(function(){window.fetch(input,init).then(res,rej);});});}
+  var ctl=null;
+  try{ctl=new AbortController();}catch(e){}
+  if(!ctl)return origFetch(input,init);
+  var id=++seq;inflight[id]=ctl;
+  var opts={};try{for(var k in (init||{}))opts[k]=init[k];}catch(e){}
+  if(opts.signal){try{opts.signal.addEventListener('abort',
+   function(){try{ctl.abort();}catch(e){}});}catch(e){}}
+  opts.signal=ctl.signal;
+  var p;
+  try{p=origFetch(input,opts);}catch(e){delete inflight[id];throw e;}
+  return p.then(function(r){delete inflight[id];return r;},
+   function(e){delete inflight[id];throw e;});};
+ window.__nx195Fetch=1;}
+/* XHR总闸:后台send排队回前台,轮询类丢弃(abort) */
+try{
+ var X=window.XMLHttpRequest;
+ if(X&&X.prototype&&!X.prototype.__nx195){
+  var oOpen=X.prototype.open,oSend=X.prototype.send;
+  X.prototype.open=function(m,u){this.__nx195url=String(u||'');
+   return oOpen.apply(this,arguments);};
+  X.prototype.send=function(){
+   if(bg){
+    if(droppable(this.__nx195url||'')){gated++;
+     try{this.abort();}catch(e){}return;}
+    queued++;var self=this,args=arguments;
+    queue.push(function(){oSend.apply(self,args);});return;}
+   return oSend.apply(this,arguments);};
+  X.prototype.__nx195=1;}
+}catch(e){}
+try{
+ if(navigator.sendBeacon&&!navigator.__nx195Beacon){
+  var oBeacon=navigator.sendBeacon.bind(navigator);
+  navigator.sendBeacon=function(){if(bg){gated++;return false;}
+   return oBeacon.apply(null,arguments);};
+  navigator.__nx195Beacon=1;}
+}catch(e){}
+function enterBg(){try{
+ if(bg)return;bg=true;window.__nxAppBackground=true;
+ /* 在途fetch全abort:后台一字节不继续下(同步类回前台巡检重试) */
+ for(var id in inflight){try{inflight[id].abort();aborted++;}catch(e){}}
+ inflight={};
+ if(!bgAudioOn()){
+  try{if(window.NexoraNative&&NexoraNative.m3Stop)
+   NexoraNative.m3Stop();}catch(e){}
+  document.querySelectorAll('video,audio').forEach(function(v){
+   try{if(v.srcObject)return;v.muted=true;
+    if(!v.paused)v.pause();
+    if(v.preload&&v.preload!=='none')v.preload='none';
+   }catch(e){}});}
+}catch(e){}}
+function enterFg(){try{
+ if(!bg&&!window.__nxAppBackground)return;
+ bg=false;window.__nxAppBackground=false;
+ var q=queue;queue=[];
+ q.forEach(function(f){try{f();}catch(e){}});
+ /* 回前台只恢复当前条起播,不刷新feed(手动刷新铁律) */
+ if(window.__nx182tick)window.__nx182tick();
+ tunePosters();
+}catch(e){}}
+document.addEventListener('nx-app-background',enterBg);
+document.addEventListener('nx-app-foreground',enterFg);
+document.addEventListener('visibilitychange',function(){
+ if(document.hidden)enterBg();else enterFg();});
+window.addEventListener('pagehide',enterBg);
+window.addEventListener('pageshow',function(){
+ if(!document.hidden)enterFg();});
+/* 封面:居中±1 eager预载(前台小图),破图30s可重试,未出帧恒显 */
+var triedAt={};
+function pad195(n){n=String(n);while(n.length<3)n='0'+n;return n;}
+function id195(slide){try{
+ var v=slide.querySelector('video');
+ var s=(slide.getAttribute('data-vslide')||'')
+  +(slide.getAttribute('data-video-id')||'')
+  +((v&&(v.getAttribute('src')||v.getAttribute('poster')))||'');
+ var m=s.match(/internal-(\d{1,4})/);return m?+m[1]:0;
+}catch(e){return 0;}}
+function cover195(id){return 'https://gh-proxy.org/https://github.com/'
+ +'panpan88565-crypto/nexora-china-app/releases/download/'
+ +'covers-v1/internal-'+pad195(id)+'.jpg';}
+function fixPoster195(slide){try{
+ if(!slide||bg)return;
+ var id=id195(slide);if(!id)return;
+ var img=slide.querySelector('img.nx-poster,img.nx-slide-img');
+ var broken=img&&img.complete&&img.naturalWidth===0
+  &&img.getAttribute('src');
+ var missing=!img||!img.getAttribute('src');
+ if(!missing&&!broken){
+  if(img.loading!=='eager')img.loading='eager';
+  return;}
+ if(Date.now()-(triedAt[id]||0)<30000)return;
+ triedAt[id]=Date.now();retries++;
+ if(!img){img=document.createElement('img');
+  img.className='nx-slide-img nx-poster';img.alt='';
+  img.style.cssText='position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000;border:0;outline:0;opacity:0';
+  slide.insertBefore(img,slide.firstChild);}
+ img.classList.remove('nx186-broken');
+ img.loading='eager';img.decoding='async';
+ try{img.fetchPriority='high';}catch(e){}
+ img.style.opacity='0';/*195换源期间不显破图*/
+ if(img.dataset)delete img.dataset.nx180hidden;
+ var chain=[cover195(id),
+  'https://gh-proxy.com/https://github.com/panpan88565-crypto/'
+  +'nexora-china-app/releases/download/covers-v1/internal-'
+  +pad195(id)+'.jpg',
+  'https://github.com/panpan88565-crypto/nexora-china-app/'
+  +'releases/download/covers-v1/internal-'+pad195(id)+'.jpg'];
+ var step=0;
+ img.onload=function(){img.style.removeProperty('opacity');
+  img.style.removeProperty('visibility');};
+ img.onerror=function(){step++;
+  if(step<chain.length&&!bg)img.src=chain[step];
+  else if(img.parentNode)img.parentNode.removeChild(img);};
+ img.src=chain[0];posters++;
+}catch(e){}}
+function tunePosters(){try{
+ if(bg||document.hidden)return;
+ var ss=document.querySelectorAll('#videoFeed .videoslide');
+ var best=-1,br=0,h=window.innerHeight||0;
+ for(var i=0;i<ss.length;i++){var r=ss[i].getBoundingClientRect();
+  if(!r.height||!h)continue;
+  var q=Math.max(0,Math.min(r.bottom,h)-Math.max(r.top,0))/r.height;
+  if(q>br){br=q;best=i;}}
+ if(best<0)return;
+ [best-1,best,best+1].forEach(function(i){
+  if(ss[i])fixPoster195(ss[i]);});
+}catch(e){}}
+/* 滚动即时起播+封面,不等400ms巡检(rAF节流,前台才跑) */
+var raf195=0;
+document.addEventListener('scroll',function(){
+ if(bg||document.hidden||raf195)return;
+ raf195=requestAnimationFrame(function(){raf195=0;
+  if(bg||document.hidden)return;
+  tunePosters();
+  if(window.__nx182tick)window.__nx182tick();});
+},{passive:true,capture:true});
+tunePosters();
+window.NX195={ver:'4.18.195',enterBg:enterBg,enterFg:enterFg,
+ tunePosters:tunePosters,
+ state:function(){return{ver:'4.18.195',background:bg,
+  aborted:aborted,gated:gated,queued:queued,queueLen:queue.length,
+  posters:posters,retries:retries,dataTouched:false};}};})();
+/*NX195_END*/
