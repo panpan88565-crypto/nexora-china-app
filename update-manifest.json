@@ -3,7 +3,7 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "7938656a56069398326e066b129d99763bdf66921fdbe2a85b12ac2502f7c465",
+      "hash": "aac1ea5f6dab4baab601872c42a7a1ad56d7e6fe7501c00cb75be9b73fdf01cd",
       "mirrors": [
         "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
@@ -11,14 +11,14 @@
         "https://fastly.jsdelivr.net/gh/panpan88565-crypto/nexora-china-app@main/maint-20261216.js"
       ],
       "path": "maint-20261216.js",
-      "size": 1018878,
+      "size": 1021124,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     }
   ],
-  "generatedAt": "2026-12-20T16:55:00+08:00",
+  "generatedAt": "2026-12-20T17:00:00+08:00",
   "minShellVersion": 36,
-  "notes": "这次更新：弹幕回到正确位置，启动画面恢复紫色样式。",
-  "resourceVersion": "4.18.218",
+  "notes": "这次更新：启动只开一次，紫色启动画面恢复，播放不再盖格式提示。",
+  "resourceVersion": "4.18.219",
   "shellVersion": 87,
   "targetVersion": "4.18.21",
   "updatePolicy": {

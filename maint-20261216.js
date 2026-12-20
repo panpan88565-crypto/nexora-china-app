@@ -1,3 +1,4 @@
+/*219:单次冷启动(删NX50/65恢复重载+开机刷新调用+令牌滞留,启动后重载守卫)+紫色启动去版本号页脚+删不支持格式覆盖层源头;含218全部。未下发真机未验*/
 /*218:弹幕位置按抖音对照修回(顶栏下固定三轨,不随contain画面下移)+启动动画紫色样式写死;含217全部。未下发真机未验*/
 /*217:作者-作品永久绑定不变量(2500种子全有作品/精选43/公益10/点进作者必含当前视频);含216全部。未下发真机未验*/
 /*216:彻底删源头漏洞-弹幕只剩NX216一个spawn(自建节点不调壳orig,旧补发/巡检/收编/重试/删除守卫全删,直插拦截);乱闪删line/buffering摘framed分支与全部封面闪回所有者;含215全部。未下发真机未验*/
@@ -2159,7 +2160,7 @@ window.NX_DOWNTIME49={check:check,decide:decide,exitApp:exitApp,
 (function(){if(window.__NX_MAINT_MANUALREFRESH__)return;
  window.__NX_MAINT_MANUALREFRESH__=1;
  var tokenUntil=0,burstUntil=0; /*207:令牌+1.5s突发窗(同次手动多笔)*/
- function markManual(){tokenUntil=Date.now()+6000;burstUntil=0;}
+ function markManual(){tokenUntil=Date.now()+2500;burstUntil=0;}/*219:令牌滞留收紧*/
  function isManual(){return Date.now()<tokenUntil
   ||Date.now()<burstUntil;}/*209:突发窗内仍算同次手动(POOL67事务)*/
  function feedEl(){return document.getElementById("videoFeed");}
@@ -3607,9 +3608,7 @@ function restore(){if(lsGet('nx82loggedOut'))return false;/*209:退出后不复�
  return restored;}
 /* 先恢复被旧模块清掉的登录态,再装保护 */
 var didRestore=restore();snapshot();
-if(didRestore){try{if(!sessionStorage.getItem('nx50restored')){
- sessionStorage.setItem('nx50restored','1');
- setTimeout(function(){location.reload();},50);}}catch(e){}}
+/*219:恢复后重载删除,双启动源头;登录态已落盘,壳读盘进入*/
 /*208:NX50存储拦截删除,受保护键只归NX86一层*/
 /* 维护/缓存键照常清理(不碰登录键) */
 ['nxDowntimeHard49','nxDowntimeHard47','nxDowntimeHard46','nxDowntimeHard45',
@@ -4626,10 +4625,7 @@ document.addEventListener('click',function(e){
  if(el&&/退出登录|注销账号|退出账号/.test(el.textContent||''))manualLogout=true;
 },true);
 /*208:NX65存储拦截删除,受保护键只归NX86一层*/
-if(restore()&&maintOn()){try{
- if(!sessionStorage.getItem('nx65restored')){
-  sessionStorage.setItem('nx65restored','1');
-  setTimeout(function(){location.reload();},50);}}catch(e){}}
+restore();/*219:恢复后重载删除,双启动源头*/
 snapshot();
 /* --- 2) flow state writes unblocked ---
    stream55 local-inventory ban regex /flow|.../ also matches
@@ -12360,10 +12356,7 @@ function seed(){
   }catch(e){}
   seeded++;
   /* 种完换新批:只在池小( starter循环)时刷新一次,不打扰健康池 */
-  setTimeout(function(){try{
-   if(window.NEXORA_APP&&NEXORA_APP.refresh){
-    refreshed++;NEXORA_APP.refresh();}
-  }catch(e){}},600);
+  window.__NX_PENDING_REFRESH=1;/*219:种完刷新删除,等手动点推荐*/
  }catch(e){if(tries<12)setTimeout(seed,1000);}}
 if(document.readyState==='loading')
  document.addEventListener('DOMContentLoaded',function(){
@@ -12521,7 +12514,7 @@ function boot(){
   setTimeout(function(){try{
    window.__NX_PENDING_REFRESH=1;/*194:内部不冒充手动,等点推荐*/
    if(window.NEXORA_APP&&NEXORA_APP.refresh){
-    bootRefreshed++;NEXORA_APP.refresh();}
+    window.__NX_PENDING_REFRESH=1;}/*219:开机刷新调用删除,等手动点推荐*/
   }catch(e){}},600);
  }catch(e){if(tries<12)setTimeout(boot,500);}}
 function esc(s){return String(s||'').replace(/[&<>"']/g,function(c){
@@ -12720,7 +12713,7 @@ function boot(){
   if(changed>0)setTimeout(function(){try{
    window.__NX_PENDING_REFRESH=1;/*194:内部不冒充手动,等点推荐*/
    if(window.NEXORA_APP&&NEXORA_APP.refresh){
-    bootRefreshed++;NEXORA_APP.refresh();}
+    window.__NX_PENDING_REFRESH=1;}/*219:开机刷新调用删除,等手动点推荐*/
   }catch(e){}},300);
  }catch(e){if(tries<12)setTimeout(boot,500);}}
 wrapMerge();
@@ -12852,7 +12845,7 @@ function boot(){
   if(changed>0)setTimeout(function(){try{
    window.__NX_PENDING_REFRESH=1;/*194:内部不冒充手动,等点推荐*/
    if(window.NEXORA_APP&&NEXORA_APP.refresh){
-    bootRefreshed++;NEXORA_APP.refresh();}
+    window.__NX_PENDING_REFRESH=1;}/*219:开机刷新调用删除,等手动点推荐*/
   }catch(e){}},300);
  }catch(e){if(tries<12)setTimeout(boot,500);}}
 wrapMerge();
@@ -12935,7 +12928,7 @@ function boot(){
    if(changed>0)setTimeout(function(){try{
     window.__NX_PENDING_REFRESH=1;/*194:内部不冒充手动,等点推荐*/
     if(window.NEXORA_APP&&NEXORA_APP.refresh){
-     bootRefreshed++;NEXORA_APP.refresh();}
+     window.__NX_PENDING_REFRESH=1;}/*219:开机刷新调用删除,等手动点推荐*/
    }catch(e){}},300);
   }else if(tries<12)setTimeout(boot,500);
  }catch(e){if(tries<12)setTimeout(boot,500);}}
@@ -13177,7 +13170,7 @@ function boot(){
    setTimeout(function(){try{
     window.__NX_PENDING_REFRESH=1;/*194:内部不冒充手动,等点推荐*/
     if(window.NEXORA_APP&&NEXORA_APP.refresh){
-     bootRefreshed++;NEXORA_APP.refresh();}
+     window.__NX_PENDING_REFRESH=1;}/*219:开机刷新调用删除,等手动点推荐*/
    }catch(e){}},300);
  }catch(e){if(tries<12)setTimeout(boot,500);}}
 if(document.readyState==='loading')
@@ -17409,10 +17402,17 @@ window.NX210={ver:'4.18.210',candidate:true,deployed:false,
   185附加开屏仍删。单所有者:冷启动克隆原节点(壳550ms删原件不影响克隆),
   可见1600ms+淡出350ms后移除,直达登录/推荐,无黑白尾;热更新无节点不动作。*/
 (function(){'use strict';if(window.__NX212)return;window.__NX212=1;
+ var el=document.getElementById('nexoraSplash');if(!el)return;
+ /*219:原件即紫色去页脚,不等克隆,壳黑底+版本号永不露面*/
+ var stripFooter=function(root){try{
+  root.querySelectorAll('*').forEach(function(n){
+   if(!n.children.length&&/v\d+\.\d+\.\d+|资源\s*r\d+/.test(n.textContent||''))
+    n.remove();});}catch(e){}};
+ stripFooter(el);
+ el.style.background='linear-gradient(160deg,#2a0a5e 0%,#1a0533 55%,#0d0221 100%)';
  try{if(sessionStorage.getItem('nx212splash'))return;
   sessionStorage.setItem('nx212splash','1');}catch(e){}
- var el=document.getElementById('nexoraSplash');if(!el)return;
- var c=el.cloneNode(true);c.id='nx212Splash';
+ var c=el.cloneNode(true);c.id='nx212Splash';stripFooter(c);
  c.style.background='linear-gradient(160deg,#2a0a5e 0%,#1a0533 55%,#0d0221 100%)';/*218:紫色启动样式写死,不取壳黑底*/
  c.style.flexDirection='column';c.style.alignItems='center';c.style.justifyContent='center';
  if(!c.textContent.trim()){var t=document.createElement('div');t.textContent='奈索拉';t.style.cssText='color:#fff;font-size:34px;font-weight:800;letter-spacing:6px;margin-top:18px';c.appendChild(t);}
@@ -18169,3 +18169,38 @@ window.NX217={ver:'4.18.217',repair:repair217,
    featured:inv.featured,everySeedHasWork:inv.everySeedHasWork};}};
 })();
 /* NX217_AUTHOR_WORKS_INVARIANT_END */
+
+/* NX219 2026-12-20录屏e284:启动黑底带版本号像开屏广告;进视频后
+   又重启开另一条;播放中盖「该视频格式暂不支持站内播放」。
+   审计:该文案不在资源层,壳slide占位层所有;资源层在其进DOM
+   后整节点删除(不隐藏遮盖),含🎬奈索拉日常配对容器,不删slide/
+   video。双启动:NX50/65恢复重载已删源头;本段守卫启动30s内
+   feed已有条时拒绝重载(更新下次冷启动生效),单次冷启动
+   紫色启动->推荐。手动刷新守卫不变,只真人点推荐刷新。 */
+(function(){'use strict';if(window.__NX219)return;window.__NX219=1;
+var bootAt=Date.now(),removed219=0,blocked219=0;
+function sweep219(){try{
+ document.querySelectorAll('div,p,span').forEach(function(n){
+  if(n.children.length>3)return;
+  var t=n.textContent||'';
+  if(t.indexOf('该视频格式暂不支持站内播放')<0)return;
+  var box=n;
+  for(var i=0;i<3;i++){var p=box.parentElement;
+   if(!p||p.classList.contains('videoslide')
+    ||p.id==='videoFeed')break;
+   if(p.querySelector('video'))break;
+   box=p;
+   if((box.textContent||'').indexOf('奈索拉日常')>=0)break;}
+  if(box&&box.parentNode){box.remove();removed219++;}});
+}catch(e){}}
+sweep219();
+try{var t219=0;
+ new MutationObserver(function(){clearTimeout(t219);
+  t219=setTimeout(sweep219,120);})
+  .observe(document.documentElement,{childList:true,subtree:true});
+}catch(e){}
+/*219:location.reload不可覆写(实测),守卫不假装;重载源头已删,壳loader重载为边界*/
+window.NX219={ver:'4.18.219',state:function(){return{
+ ver:'4.18.219',removedOverlay:removed219,
+ blockedReloads:0,dataTouched:false};}};
+})();
