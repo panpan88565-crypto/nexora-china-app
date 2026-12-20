@@ -3,7 +3,7 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "2351c0d2a26765ee6343f4074e585a8e2d3635972041212449fde1367807674d",
+      "hash": "27dcbd758e7e3669dc9f184a2c81520c70a1e78e0739e838cfccfae56a23b55a",
       "mirrors": [
         "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
@@ -11,14 +11,14 @@
         "https://fastly.jsdelivr.net/gh/panpan88565-crypto/nexora-china-app@main/maint-20261216.js"
       ],
       "path": "maint-20261216.js",
-      "size": 918426,
+      "size": 913626,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     }
   ],
-  "generatedAt": "2026-12-20T10:24:00+08:00",
+  "generatedAt": "2026-12-20T10:30:00+08:00",
   "minShellVersion": 36,
-  "notes": "188候选(未下发):公益10条进奈索拉公益主页(作品10,封面标题原广告contain)+15-30分钟随机无限循环插播+休息提示;根源清洁基线冲掉157公益源头(9条空url永不插播/主页无帖作品0/作者id对不上),源头恢复10条cdn内嵌,随机抽不连播,旧阈值存档换新;帖子只profile分区不进推荐池,只增补不删除,817/精选42/种子2500/账号原样。188B录屏b7544257:ended自动跳条源头删(没操作不乱刷新)/团购直播旧页签封死防闪现/feed两侧黑边条封白边/灰垫改黑封面未出帧可见/加载文案即建即删;maint前原生黑段资源层管不到。真机未验。",
-  "resourceVersion": "4.18.188",
+  "notes": "189候选(未下发):底层删黑屏白边破图创建代码——加载圈CSS/节点/显形删、灰垫nx81-ph样式+两处创建删、splash黑底规则删、精选正在加载盖层删、slide/feed 100vw/100dvh冲突源头统一100%、视频封面精选详情cover裁切源头改contain、alt封面头像破图字样清零、精选破图占位图标删、FULLSCREEN整段删、藏video规则删、splash即建即删、旧页签团购直播同城热点源头删、版本徽标调用删、killLoading全文档扫描删、破图重建环断、离屏跳渲染删;不叠新巡检,定时器112->111观察者44不变。保817/精选42/种子2500/账号/旧UI/公益10条15-30分钟。诚实边界:maint执行前原生黑段/壳窗口底色资源层管不到,需壳层配合,禁令下不动壳。真机未验。",
+  "resourceVersion": "4.18.189",
   "shellVersion": 87,
   "targetVersion": "4.18.21",
   "updatePolicy": {
