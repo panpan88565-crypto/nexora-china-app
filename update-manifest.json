@@ -3,21 +3,21 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "7635a6cd9fd0ce69bdbf7c6d205042c9f148973aa14f62ed5775da319d0720fe",
+      "hash": "60ce601237ab965a3a04d1380ef8ca876e80d7b55c595e25fa9906a9e9e60732",
       "mirrors": [
         "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.org/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
       ],
       "path": "maint-20261216.js",
-      "size": 1007343,
-      "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js?v=4.18.243"
+      "size": 1007491,
+      "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js?v=4.18.244"
     }
   ],
-  "generatedAt": "2026-12-20T20:05:00+08:00",
+  "generatedAt": "2026-12-20T20:12:00+08:00",
   "minShellVersion": 36,
-  "notes": "这次更新：打开更快，启动不再久等。后台静默更新，重启生效，不弹窗、不需手动下载，保留登录与数据。",
-  "resourceVersion": "4.18.243",
+  "notes": "这次更新：启动画面恢复奈索拉LOGO，长按菜单滑动更跟手。后台静默更新，重启生效，不弹窗、不需手动下载，保留登录与数据。",
+  "resourceVersion": "4.18.244",
   "shellVersion": 89,
   "targetVersion": "4.18.23",
   "updatePolicy": {
