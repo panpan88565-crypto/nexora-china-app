@@ -17279,3 +17279,66 @@ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',
 else setTimeout(run,400);
 window.__NX232_STATE=function(){return{ver:'4.18.232',pool:POOL,library:LIB,added:added,reloaded:reloaded};};
 })();
+
+/*233:单层-长按菜单无法下滑+卡顿;未下发真机未验
+ 根源(代码实证):203面板CSS写死overflow-y:scroll!important+
+ touch-action:pan-y!important(子元素亦然),214拖动层给面板设
+ overflow:hidden/touchAction:none只是普通内联样式,被!important
+ 压过永不生效。结果浏览器按pan-y接管竖向手势(原生滚动链在
+ 壳WebView又被截断,录屏零位移),touchmove被取消/与transform
+ 平移打架 -> 菜单滑不动+卡顿。另214内层包裹在首次触摸时才
+ 做DOM手术,首拖必卡一帧。
+ 修(单模块无interval/observer,不新增拖动所有者,仍214一套):
+ CSS以!important夺回overflow:hidden+touch-action:none,手势全
+ 交214 transform;打开菜单即预包裹内层+关闭钮(与214同构,
+ 其touchstart见内层已在直接拖),首拖零手术;内层合成层提示减重绘。数据/登录/924不动。*/
+(function(){'use strict';if(window.__NX233)return;window.__NX233=1;
+try{localStorage.removeItem('nx415.dismissedUpdate');}catch(e){}
+function css(){try{if(document.getElementById('nx233css')||!document.head)return;
+ var st=document.createElement('style');st.id='nx233css';
+ st.textContent=
+  '#nx203Menu{contain:strict}'
+  +'#nx203Menu .nx203-panel{overflow:hidden!important;'
+  +'touch-action:none!important;overscroll-behavior:none!important;'
+  +'-webkit-overflow-scrolling:auto!important}'
+  +'#nx203Menu .nx203-panel *{touch-action:none!important}'
+  +'#nx203Menu .nx214-inner{will-change:transform;'
+  +'backface-visibility:hidden;padding-bottom:16px}'
+  +'#nx203Menu .nx203-row{transition:none!important}';
+ document.head.appendChild(st);}catch(e){}}
+function close233(){try{
+ if(window.NX214&&NX214.close){NX214.close();return;}
+ var m=document.getElementById('nx203Menu');if(m)m.remove();
+ if(document.body)document.body.classList.remove('nx203-open');
+ window.__nxMenuOpen=false;}catch(e){}}
+function prepare(){try{
+ var m=document.getElementById('nx203Menu');if(!m)return false;
+ var panel=m.querySelector('.nx203-panel');if(!panel)return false;
+ if(panel.querySelector(':scope > .nx214-inner'))return true;
+ var inner=document.createElement('div');inner.className='nx214-inner';
+ inner.style.cssText='will-change:transform;min-height:100%';
+ while(panel.firstChild)inner.appendChild(panel.firstChild);
+ panel.appendChild(inner);
+ var btn=document.createElement('button');btn.type='button';
+ btn.className='nx214-close';btn.textContent='✕';
+ btn.setAttribute('aria-label','关闭');
+ btn.style.cssText='position:absolute;top:10px;right:14px;z-index:5;'
+  +'width:38px;height:38px;border-radius:50%;border:0;'
+  +'background:rgba(255,255,255,.14);color:#fff;font-size:17px';
+ btn.addEventListener('click',function(ev){ev.preventDefault();
+  ev.stopPropagation();close233();},true);
+ panel.appendChild(btn);
+ return true;}catch(e){return false;}}
+function wrap(){try{css();
+ if(window.NX203&&NX203.open&&!NX203.open.__nx233wrap){
+  var orig=NX203.open;
+  var wrapped=function(slide){var r=orig.apply(this,arguments);
+   if(r)prepare();return r;};
+  wrapped.__nx233wrap=1;NX203.open=wrapped;}
+}catch(e){}}
+wrap();
+document.addEventListener('DOMContentLoaded',wrap);
+window.__NX233_STATE=function(){return{ver:'4.18.233',
+ menuOpen:!!document.getElementById('nx203Menu'),
+ prepared:!!document.querySelector('#nx203Menu .nx214-inner')};};
+})();
