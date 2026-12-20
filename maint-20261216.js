@@ -1,3 +1,4 @@
+/*218:弹幕位置按抖音对照修回(顶栏下固定三轨,不随contain画面下移)+启动动画紫色样式写死;含217全部。未下发真机未验*/
 /*217:作者-作品永久绑定不变量(2500种子全有作品/精选43/公益10/点进作者必含当前视频);含216全部。未下发真机未验*/
 /*216:彻底删源头漏洞-弹幕只剩NX216一个spawn(自建节点不调壳orig,旧补发/巡检/收编/重试/删除守卫全删,直插拦截);乱闪删line/buffering摘framed分支与全部封面闪回所有者;含215全部。未下发真机未验*/
 /*215:弹幕重叠修复(单所有者三轨:入场间隔按实测宽+间隙/占用轨不spawn/异常不重发/重试有界/动画真重启/绕过入口的弹幕由tick收编或移除);含214全部。未下发真机未验*/
@@ -17412,8 +17413,9 @@ window.NX210={ver:'4.18.210',candidate:true,deployed:false,
   sessionStorage.setItem('nx212splash','1');}catch(e){}
  var el=document.getElementById('nexoraSplash');if(!el)return;
  var c=el.cloneNode(true);c.id='nx212Splash';
- try{var cs=getComputedStyle(el);
-  c.style.background=cs.backgroundColor||'#1a0533';}catch(e){}
+ c.style.background='linear-gradient(160deg,#2a0a5e 0%,#1a0533 55%,#0d0221 100%)';/*218:紫色启动样式写死,不取壳黑底*/
+ c.style.flexDirection='column';c.style.alignItems='center';c.style.justifyContent='center';
+ if(!c.textContent.trim()){var t=document.createElement('div');t.textContent='奈索拉';t.style.cssText='color:#fff;font-size:34px;font-weight:800;letter-spacing:6px;margin-top:18px';c.appendChild(t);}
  c.style.cssText+=';position:fixed!important;inset:0!important;z-index:2147483000!important;'
   +'display:flex!important;visibility:visible!important;opacity:1!important;'
   +'pointer-events:none!important;transition:opacity .35s ease!important';
@@ -17606,8 +17608,8 @@ function clip216(slide){try{
  layer.style.setProperty('opacity','1','important');
  var scale=Math.min(sr.width/vw,sr.height/vh);
  var w=vw*scale,h=vh*scale;
- var top=Math.max(sr.top+(sr.height-h)/2,sr.top+54);
- var height=Math.min(66,Math.max(0,sr.top+(sr.height+h)/2-top));
+ var top=sr.top+64;/*218:抖音对照-弹幕固定顶栏下,不随画面矩形下移*/
+ var height=84;
  function set(k,val){if(layer.style.getPropertyValue(k)!==val)
   layer.style.setProperty(k,val,'important');}
  set('top',(top-sr.top)+'px');
@@ -17648,9 +17650,9 @@ function spawn216(slide,text,mine){
   var lw=layer.clientWidth||window.innerWidth||390;
   var w=el.offsetWidth||est;
   confirm216(layer,lane,now,Math.max(w,est));
-  el.style.setProperty('top',(lane*22+2)+'px','important');
+  el.style.setProperty('top',(lane*28+2)+'px','important');
   el.style.setProperty('left','100%','important');
-  el.style.setProperty('font-size','15px','important');
+  el.style.setProperty('font-size','14px','important');
   el.style.setProperty('line-height','20px','important');
   el.style.setProperty('white-space','nowrap','important');
   el.style.setProperty('--nx-dm-dist',(-(lw+w+24))+'px');

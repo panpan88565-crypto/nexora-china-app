@@ -3,7 +3,7 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "dc6de9000a32bb9567c626e112a8a91eb72a0b29310b0a6bed72aaf3280b2f90",
+      "hash": "7938656a56069398326e066b129d99763bdf66921fdbe2a85b12ac2502f7c465",
       "mirrors": [
         "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
@@ -11,14 +11,14 @@
         "https://fastly.jsdelivr.net/gh/panpan88565-crypto/nexora-china-app@main/maint-20261216.js"
       ],
       "path": "maint-20261216.js",
-      "size": 1018404,
+      "size": 1018878,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     }
   ],
-  "generatedAt": "2026-12-20T16:50:00+08:00",
+  "generatedAt": "2026-12-20T16:55:00+08:00",
   "minShellVersion": 36,
-  "notes": "这次更新：每位用户的作品都找回来了，点进作者主页就能看到他的作品。",
-  "resourceVersion": "4.18.217",
+  "notes": "这次更新：弹幕回到正确位置，启动画面恢复紫色样式。",
+  "resourceVersion": "4.18.218",
   "shellVersion": 87,
   "targetVersion": "4.18.21",
   "updatePolicy": {
