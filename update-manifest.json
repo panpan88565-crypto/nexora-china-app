@@ -3,7 +3,7 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "0c43eff3a03d2be46a305242567208cb56a8372753c2b7ba9c81ea2f7e75f8c1",
+      "hash": "364210a20afc7341714aee672e5c68d8d5d41cffdb5d96c812d2ba633e0f04c9",
       "mirrors": [
         "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
@@ -11,14 +11,14 @@
         "https://fastly.jsdelivr.net/gh/panpan88565-crypto/nexora-china-app@main/maint-20261216.js"
       ],
       "path": "maint-20261216.js",
-      "size": 973687,
+      "size": 978136,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     }
   ],
-  "generatedAt": "2026-12-20T11:46:00+08:00",
+  "generatedAt": "2026-12-20T11:52:00+08:00",
   "minShellVersion": 36,
-  "notes": "195候选(未下发):后台零偷跑+切换黑屏封面+破图白边删干净+所有视频原比例原画质写死(contain,原画/1080p30封顶首位,原画镜像全试完才落540,最低540无360)+精选42原画实证39/42 GH可达、682/683/684补R2原画镜像=42/42;含194全部。保817/精选42/种子2500/账号/登录/旧UI。真机未验。",
-  "resourceVersion": "4.18.195",
+  "notes": "这次更新：视频保持原来的比例和清晰度，切换更顺畅，后台更省流量。重新打开会回到你上次看的视频。登录和你的内容都会保留。",
+  "resourceVersion": "4.18.196",
   "shellVersion": 87,
   "targetVersion": "4.18.21",
   "updatePolicy": {
