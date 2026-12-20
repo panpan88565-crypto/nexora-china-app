@@ -17148,3 +17148,31 @@ document.addEventListener('DOMContentLoaded',sweep);
 try{new MutationObserver(function(){sweep();}).observe(document.documentElement,{childList:true,subtree:true});}catch(e){}
 window.__NX230_STATE=function(){return{ver:'4.18.230'};};
 })();
+
+/*231:单层-用户协议/隐私提示写明后台静默更新;未下发真机未验*/
+(function(){'use strict';if(window.__NX231)return;window.__NX231=1;
+try{localStorage.removeItem('nx415.dismissedUpdate');}catch(e){}
+var TXT='后台静默更新说明：为修复问题与保障安全，应用资源更新会在后台自动下载并应用，重启后生效，不弹窗提醒、不需要手动下载；更新可能占用少量内存与流量。覆盖安装会保留登录状态与本地数据，不会清除你的账号与作品。继续使用即表示你已知悉并同意上述更新方式，详见《用户服务协议》与《隐私政策》。';
+function add(el){try{
+ if(!el||el.querySelector&&el.querySelector('.nx231silent'))return;
+ var p=document.createElement('div');p.className='nx231silent';
+ p.style.cssText='font-size:12px;line-height:1.6;opacity:.75;margin:8px 0;text-align:left';
+ p.textContent=TXT;el.appendChild(p);}catch(e){}}
+function sweep(){try{
+ /* 登录/注册协议勾选处:提示写清楚 */
+ var ag=document.getElementById('authAgree');
+ if(ag){var host=ag.closest?ag.closest('label,form,div'):null;add(host||ag.parentElement);}
+ /* 协议/隐私弹窗或页面打开时:正文末尾写清楚 */
+ var nodes=document.querySelectorAll('div,section,article');
+ for(var i=0;i<nodes.length;i++){var el=nodes[i],t=el.textContent||'';
+  if(el.children.length>0&&t.length>200&&t.length<20000&&
+     (/用户服务协议|用户协议|隐私政策/.test(t))&&
+     !/后台静默更新说明/.test(t)&&
+     (el.className&&/modal|dialog|sheet|page|agreement|privacy|terms/i.test(String(el.className))))
+   add(el);}
+}catch(e){}}
+sweep();
+document.addEventListener('DOMContentLoaded',sweep);
+try{new MutationObserver(function(){sweep();}).observe(document.documentElement,{childList:true,subtree:true});}catch(e){}
+window.__NX231_STATE=function(){return{ver:'4.18.231',silentUpdateDisclosure:true};};
+})();

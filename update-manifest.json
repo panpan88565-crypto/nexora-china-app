@@ -3,21 +3,21 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "fecdb7703b0db20d5e66b4fa58ee5c044734a52bc6b567ee6625baea8ffc4347",
+      "hash": "80e2fcab5abf7bee5b6667ca15f87227253e8adc98154e838058d9a972144566",
       "mirrors": [
         "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.org/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
       ],
       "path": "maint-20261216.js",
-      "size": 971017,
-      "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js?v=4.18.230"
+      "size": 972945,
+      "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js?v=4.18.231"
     }
   ],
   "generatedAt": "2026-12-20T18:05:00+08:00",
   "minShellVersion": 36,
-  "notes": "这次更新：修复报错文案与闪烁，后台静默更新，重启生效，不用手动下载。",
-  "resourceVersion": "4.18.230",
+  "notes": "这次更新：用户协议与提示写明后台静默更新。资源更新在后台自动下载应用、重启生效，不弹窗、不需手动下载，可能占用少量内存与流量，覆盖安装保留登录与数据。",
+  "resourceVersion": "4.18.231",
   "shellVersion": 89,
   "targetVersion": "4.18.23",
   "updatePolicy": {
