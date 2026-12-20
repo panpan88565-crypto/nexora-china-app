@@ -3,7 +3,7 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "3bbf77c2f590ac2089f09247b8d01a47473e95737561013626c673092da02185",
+      "hash": "c0be941cec22030ec99f3a9cff7148bdd08240075f0c1cc194dfddda1ace953c",
       "mirrors": [
         "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
@@ -11,14 +11,14 @@
         "https://fastly.jsdelivr.net/gh/panpan88565-crypto/nexora-china-app@main/maint-20261216.js"
       ],
       "path": "maint-20261216.js",
-      "size": 954211,
+      "size": 960402,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     }
   ],
-  "generatedAt": "2026-12-20T11:18:00+08:00",
+  "generatedAt": "2026-12-20T11:28:00+08:00",
   "minShellVersion": 36,
-  "notes": "192候选(未下发):190画质(全库817+精选42+公益10原画优先,1080p30封顶,弱网降档)+191bug:公益只在15-30分钟随机休息提醒插播,不进推荐/主页主动展播,禁弹幕,可点赞评论互动保留;评论/弹幕贴题随机风格;广场历史对话保存,种子身份-语言-话题同源话题丰富;启动缩短去黑尾;串条封盖;feed全屏填满,公益/精选contain;长按拓展菜单恢复(推荐/不感兴趣/倍速/清屏/识别/省流/稍后/保存/缓存/弹幕/定时/连播/后台等,自有检测防滑动接管失效,倍速放行);偏好推荐按点赞/收藏/关注/偏好话题/停留/不感兴趣打分,只重排当前条之后未看条,公益锚点不动,不自动刷新。保817/精选42/种子2500/账号/旧UI。真机未验。",
-  "resourceVersion": "4.18.192",
+  "notes": "193候选(未下发):顶栏板块恢复团购/直播/同城/热点+横滑(照抖音对照录屏,☰/搜索固定两端,初始定位关注/商城/广场/精选/经验/推荐保旧UI,右滑露团购直播左滑露同城热点,拖动防误点);含192全部:全库/精选/公益原画优先1080p30封顶弱网降档,公益只在15-30分钟随机休息提醒插播禁弹幕可点赞评论,评论弹幕贴题,广场历史保存身份语言同源,启动缩短,串条封盖,feed全屏填满,长按拓展菜单,偏好推荐。保817/精选42/种子2500/账号/旧UI。真机未验。",
+  "resourceVersion": "4.18.193",
   "shellVersion": 87,
   "targetVersion": "4.18.21",
   "updatePolicy": {

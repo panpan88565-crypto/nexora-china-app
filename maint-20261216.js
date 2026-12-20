@@ -1,4 +1,4 @@
-/*192:汇总190全库/精选/公益原画优先1080p30封顶+191bug:公益只在15-30分钟随机休息提醒插播(不进推荐/主页展播,禁弹幕,可点赞评论,互动保留)+评论弹幕贴题随机风格+广场历史保存/身份语言话题同源话题丰富+启动缩短去黑尾+串条封盖+feed全屏填满(公益精选contain)+长按拓展菜单恢复(自有检测/倍速放行)+偏好推荐(点赞收藏关注话题停留打分只重排后续条);保817/精选42/种子2500/账号/旧UI)未下发真机未验*/
+/*193:顶栏板块恢复团购/直播/同城/热点+横滑照抖音对照(修188B封死/189源头删误判+center溢出裁切划不动,初始定位关注..推荐保旧UI,拖动防误点);含192全部(画质原画1080p30/公益休息提醒禁弹幕/评论弹幕贴题/广场历史/启动缩短/串条/全屏/长按/偏好);保817/精选42/种子2500/账号/旧UI)未下发真机未验*/
 /* NX77 (4.18.77) HEAD:76部署后真机仍seen报错。排查:线上raw已是
    76(实测),故或旧资源缓存未重启,或净化在maint尾部太晚——壳
    脚本(social/a1/remote-rotation)先于maint注入执行,a1的round
@@ -303,7 +303,7 @@ window.NX_WALL63={endsAt:END,blocked:alive,exitApp:exitApp};
 // 2026-12-16 经验页板块跳转修复(资源4.18.7):顶栏纯文字无路由+底栏不关页,全板块可跳
 (function(){
  if(window.__NX_MAINT_EXPBNAV)return;window.__NX_MAINT_EXPBNAV=1;
- var BOARDS=[["menu","☰"],["following","关注"],["mall","商城"],["featured","精选"],["experience","经验"],["recommend","推荐"],["search","⌕"]];/*189:团购直播同城热点旧页签源头删,不再重建闪现*/
+ var BOARDS=[["menu","☰"],["groupbuy","团购"],["live","直播"],["following","关注"],["mall","商城"],["featured","精选"],["experience","经验"],["recommend","推荐"],["local","同城"],["hot","热点"],["search","⌕"]];/*193:板块恢复,顶栏横滑露全,初始定位关注..推荐保旧UI*/
  var st=document.createElement("style");st.textContent=".nx-exp-head button{background:none!important;border:0!important;color:rgba(255,255,255,.78)!important;font:inherit!important;padding:4px 2px!important;flex:none!important}.nx-exp-head button.on{color:#fff!important;font-weight:700!important;border-bottom:3px solid #fff!important}";
  document.head.appendChild(st);
  function closeExp(){var p=document.getElementById("nxExperienceNews");if(p)p.hidden=true;document.body.classList.remove("nx-exp-open");}
@@ -15989,12 +15989,8 @@ window.NX188={ver:'4.18.188',ensure:ensure,
 (function(){'use strict';if(window.__NX188B)return;window.__NX188B=1;
 try{var st=document.createElement('style');st.id='nx188bStyle';
  st.textContent=
-  '#nxTopbar [data-nx="groupbuy"],#nxTopbar [data-nx="live"],'
- +'#nxTopbar [data-nx="local"],#nxTopbar [data-nx="hot"],'
- +'[data-exp-nav="groupbuy"],[data-exp-nav="live"],'
- +'[data-exp-nav="local"],[data-exp-nav="hot"]'
- +'{display:none!important}'
- +'.videoslide img.nx-poster,.videoslide img.nx-slide-img'
+  /*193:团购/直播/同城/热点为正常板块,188B封死段源头删*/
+  '.videoslide img.nx-poster,.videoslide img.nx-slide-img'
  +'{z-index:1!important}'
  +'body:not(.nx-m3-framed) .videoslide[data-nx-active="1"] '
  +'img.nx-poster,body:not(.nx-m3-framed) '
@@ -16648,3 +16644,144 @@ window.NX192={ver:'4.18.192',classify:classify,topicLine:topicLine,
   prefMoved:prefMoved,
   psaContain:true,dataTouched:'seed-comments-text-only'};}};})();
 /*NX192_END*/
+/* NX193 顶栏板块恢复+横滑(用户2026-12-20 11:27「有些板块
+   好像还没了,划不动了」+11:28抖音对照录屏3181b42c:
+   顶栏横滑露同城/经验/热点/团购/直播/关注/商城/精选/推荐,
+   ☰与搜索固定两端)。
+   审计根源(代码实证):
+   1)板块没了=188B CSS把groupbuy/live/local/hot整组
+     display:none封死,189又把EXPBNAV的BOARDS源头删掉
+     团购/直播/同城/热点——当时误判启动闪现为旧页签,
+     实为正常板块被藏。193源头恢复(build193删188B封死段
+     +BOARDS恢复全量),主顶栏壳本有团购/直播按钮,
+     同城/热点主顶栏缺按钮由本模块补(同城走壳setChannel
+     board通道,热点按EXPBNAV既有口径跳搜索)。
+   2)划不动=藏掉4板块后剩余关注/商城/广场/精选/经验/
+     推荐正好填满,scrollWidth<=clientWidth无可滑内容;
+     且壳CSS .nx-channels{justify-content:center}+
+     overflow-x:auto,内容超宽时左侧溢出被裁且scrollLeft
+     不能为负,左端板块永远滑不出来。193改flex-start+
+     overflow-x:auto+touch-action:pan-x,按钮flex:none
+     不压缩,藏滚动条,☰/搜索flex:none固定两端(照抖音)。
+   3)初始定位:冷启把「关注」对齐左缘,首屏仍是旧UI
+     关注/商城/广场/精选/经验/推荐,右滑露团购/直播,
+     左滑露同城/热点;只定位一次,不抢用户后续手动滑动,
+     不自动刷新不跳条。
+   4)拖动防误点:横滑位移>10px吞掉随后click,防滑顶栏
+     误触板块切换(照抖音手感)。
+   保数据:817/精选42/种子2500/账号/登录/旧UI零触碰,
+   只动顶栏呈现与缺失按钮,不改推流/播放/广场。 */
+(function(){'use strict';if(window.__NX193)return;window.__NX193=1;
+var positioned=false,expPositioned=false,dragMoved=false;
+var downX=null,addedLocal=false,addedHot=false;
+function style193(){try{
+ if(document.getElementById('nx193style'))return;
+ var st=document.createElement('style');st.id='nx193style';
+ st.textContent=
+  '#nxTopbar .nx-channels{justify-content:flex-start!important;'
+  +'overflow-x:auto!important;overflow-y:hidden!important;'
+  +'touch-action:pan-x!important;flex-wrap:nowrap!important;'
+  +'-webkit-overflow-scrolling:touch!important;'
+  +'scrollbar-width:none!important;min-width:0!important}'
+  +'#nxTopbar .nx-channels::-webkit-scrollbar{display:none!important}'
+  +'#nxTopbar .nx-channels button{flex:0 0 auto!important;'
+  +'white-space:nowrap!important}'
+  +'#nxTopbar .nx-menu,#nxTopbar .nx-search{flex:0 0 auto!important}'
+  +'.nx-exp-head{justify-content:flex-start!important;'
+  +'overflow-x:auto!important;overflow-y:hidden!important;'
+  +'touch-action:pan-x!important;flex-wrap:nowrap!important;'
+  +'-webkit-overflow-scrolling:touch!important;'
+  +'scrollbar-width:none!important}'
+  +'.nx-exp-head::-webkit-scrollbar{display:none!important}'
+  +'.nx-exp-head button{flex:0 0 auto!important;'
+  +'white-space:nowrap!important}';
+ (document.head||document.documentElement).appendChild(st);
+}catch(e){}}
+function mkBtn(nav,key,label,after){try{
+ var exist=nav.querySelector('[data-nx="'+key+'"]');
+ if(exist)return exist;
+ var b=document.createElement('button');b.type='button';
+ b.setAttribute('data-nx',key);b.textContent=label;
+ if(after&&after.parentNode===nav){
+  if(after.nextSibling)nav.insertBefore(b,after.nextSibling);
+  else nav.appendChild(b);
+ }else nav.appendChild(b);
+ return b;
+}catch(e){return null;}}
+function alignLeft(nav,btn){try{
+ if(!nav||!btn)return false;
+ var nr=nav.getBoundingClientRect(),br=btn.getBoundingClientRect();
+ if(!nr.width||!br.width)return false;
+ if(nav.scrollWidth<=nav.clientWidth+1)return true;
+ nav.scrollLeft=Math.max(0,nav.scrollLeft+(br.left-nr.left)-4);
+ return true;
+}catch(e){return false;}}
+function ensure(){try{
+ style193();
+ var nav=document.querySelector('#nxTopbar .nx-channels');
+ if(!nav)return false;
+ var rec=nav.querySelector('[data-nx="recommend"]');
+ var before=!!nav.querySelector('[data-nx="local"]');
+ var local=mkBtn(nav,'local','同城',rec);
+ if(local&&!before)addedLocal=true;
+ before=!!nav.querySelector('[data-nx="hot"]');
+ var hot=mkBtn(nav,'hot','热点',local||rec);
+ if(hot&&!before)addedHot=true;
+ if(!positioned){
+  var fol=nav.querySelector('[data-nx="following"]');
+  if(alignLeft(nav,fol))positioned=true;
+ }
+ if(!expPositioned){
+  var heads=document.querySelectorAll('#nxExperienceNews .nx-exp-head');
+  for(var i=0;i<heads.length;i++){
+   var f=heads[i].querySelector('[data-exp-nav="following"]');
+   if(f&&alignLeft(heads[i],f))expPositioned=true;
+  }
+ }
+ return true;
+}catch(e){return false;}}
+/* 横滑防误点:位移>10px吞click,正常点按不受影响 */
+document.addEventListener('pointerdown',function(e){try{
+ var nav=e.target&&e.target.closest&&
+  e.target.closest('#nxTopbar .nx-channels,.nx-exp-head');
+ downX=nav?e.clientX:null;dragMoved=false;
+}catch(err){}},true);
+document.addEventListener('pointermove',function(e){try{
+ if(downX!=null&&Math.abs(e.clientX-downX)>10)dragMoved=true;
+}catch(err){}},true);
+document.addEventListener('click',function(e){try{
+ if(!dragMoved)return;
+ var nav=e.target&&e.target.closest&&
+  e.target.closest('#nxTopbar .nx-channels,.nx-exp-head');
+ if(nav){e.preventDefault();e.stopPropagation();}
+ dragMoved=false;downX=null;
+}catch(err){}},true);
+/* 热点:壳主顶栏无hot路由,按EXPBNAV既有口径(hot->search)跳搜索;
+   同城不拦截,走壳topbar click的setChannel('local')board通道。 */
+document.addEventListener('click',function(e){try{
+ var b=e.target&&e.target.closest&&
+  e.target.closest('#nxTopbar [data-nx="hot"]');
+ if(!b)return;
+ e.preventDefault();e.stopPropagation();
+ var s=document.querySelector('#nxTopbar [data-nx="search"]');
+ if(s)s.click();
+ var btns=document.querySelectorAll('#nxTopbar [data-nx]');
+ for(var i=0;i<btns.length;i++)
+  btns[i].classList.toggle('active',btns[i]===b);
+}catch(err){}},true);
+if(!ensure()){
+ try{
+  var mo=new MutationObserver(function(){
+   if(ensure())mo.disconnect();});
+  mo.observe(document.documentElement,{childList:true,subtree:true});
+ }catch(e){}
+ if(document.readyState==='loading')
+  document.addEventListener('DOMContentLoaded',ensure);
+}
+window.NX193={ver:'4.18.193',ensure:ensure,
+ state:function(){return{ver:'4.18.193',
+  addedLocal:addedLocal,addedHot:addedHot,
+  positioned:positioned,expPositioned:expPositioned,
+  dataTouched:false};}};
+})();
+/*NX193_END*/
