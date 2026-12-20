@@ -5421,13 +5421,13 @@ function bind(slide,host){
    srcKey=k;
    /* NX71:同条换线不归零,只有换另一条才重置进度条 */
    if(!dragging&&idNew&&idOld&&idNew!==idOld)render(0);renderNow();}}; /* NX110 blob同条不拉回 */
- renderNow();}
+ bar.__nxRender=renderNow;renderNow();}
 function scan(){
  document.querySelectorAll(
   '#videoFeed .videoslide,.nx-friend-slide').forEach(function(s){
    bind(s,null);
    var b=s.querySelector('.nx-seek66');
-   if(b&&b.__nxCheckSrc)b.__nxCheckSrc();});
+   if(b&&b.__nxCheckSrc)b.__nxCheckSrc();if(b&&b.__nxRender&&s.dataset&&s.dataset.nxActive==='1')b.__nxRender();});/*187:原生进度500ms重绘防冻结*/
  var det=document.getElementById('nxVideoDetail');
  if(det&&!det.__nxSeek66){
   var slot=det.querySelector('.nx-vd9-progress');
@@ -15805,3 +15805,65 @@ window.NX186={ver:'4.18.186',tick:tick186,
   idempotentWrites:true,feedResidentTransparent:true,
   coverUntilFramed:true,ratioContain:true,dataTouched:false};}};})();
 /*NX186_END*/
+/* NX187候选(未下发):录屏31d0769a(10:17,8.6s)审计。
+   画面已出(森林/GTA两条均有画面,无整屏黑灰/破图/附加动画(用户10:19实测仍有白边,以用户为准),
+   弹幕三轨未重叠,广场字与他板同亮)——186方向有效,但录屏时点
+   紧贴186下发(10:16),是否已更新到186无法从录屏证实,不宣称。
+   残留bug(帧实证):
+   1)切条过渡:旧条热力助推/作者/标题/进度条上滑穿过顶栏,与
+     商城/广场等页签重叠(0.0s,4.0s);顶栏渐变下半透明,旧条
+     信息透出。且两条之间有约120px黑带(0.0s,4.0s)。
+   2)进度条圆点几乎不动(0.5-8s):seek66只靠DOM video事件重绘,
+     原生播放时DOM暂停无timeupdate,184原生单写无定时重绘=冻结。
+     已在build187原地修scan每500ms重绘居中条。
+   187修法(CSS层,无新定时器/观察者,不动数据/旧UI布局):
+   顶栏渐变加深+z120;非居中条meta/rail/seek淡出(切条不穿顶栏);
+   slide内video/封面高100%消黑带;feed强制snap。保817/精选42/
+   种子2500/账号,原比例contain。 */
+(function(){'use strict';if(window.__NX187)return;window.__NX187=1;
+try{localStorage.setItem('nx187ver','4.18.187');}catch(e){}
+try{var st=document.createElement('style');st.id='nx187Style';
+ st.textContent=
+  '#nxTopbar{z-index:120!important;background:linear-gradient(180deg,'
+ +'rgba(0,0,0,.88),rgba(0,0,0,.55) 72%,rgba(0,0,0,0))!important}'
+ +'#tabs{z-index:120!important}'
+ /*187白边强制根除+抖音下滑:旧层slide高100dvh/100%/flex100%三处
+   冲突,宽100vw与100%冲突,feed有滚动条,186祖先透明露WebView
+   白底=白边+下滑拖/黑带。统一:slide高=feed高100%,宽100%非vw,
+   gap0,藏滚动条,黑内框封四边,媒体absolute铺满display:block
+   去inline基线缝,背景透明不盖原生画面,原比例contain不变。
+   下滑:scroll-behavior auto去过渡拖感,snap mandatory一滑一条,
+   content-visibility visible防离屏跳渲染卡顿。*/
+ +'#videoFeed{scroll-snap-type:y mandatory!important;'
+ +'scroll-behavior:auto!important;scrollbar-width:none!important;'
+ +'gap:0!important;row-gap:0!important;border-radius:0!important;'
+ +'box-shadow:inset 0 0 0 3px #000!important}'
+ +'#videoFeed::-webkit-scrollbar{display:none!important;width:0!important}'
+ +'.videoslide{scroll-snap-align:start!important;'
+ +'scroll-snap-stop:always!important;margin:0!important;'
+ +'padding:0!important;border:0!important;outline:0!important;'
+ +'border-radius:0!important;width:100%!important;'
+ +'min-width:100%!important;max-width:100%!important;'
+ +'height:100%!important;min-height:100%!important;'
+ +'max-height:100%!important;flex:0 0 100%!important;'
+ +'box-sizing:border-box!important;overflow:hidden!important;'
+ +'position:relative!important;content-visibility:visible!important;'
+ +'box-shadow:inset 0 0 0 3px #000!important}'
+ +'.videoslide video,.videoslide img.nx-poster,'
+ +'.videoslide img.nx-slide-img{display:block!important;'
+ +'position:absolute!important;inset:0!important;width:100%!important;'
+ +'height:100%!important;margin:0!important;padding:0!important;'
+ +'border:0!important;outline:0!important;border-radius:0!important;'
+ +'background:transparent!important;vertical-align:top!important}'
+ +'.videoslide .videometa,.videoslide .videorail,'
+ +'.videoslide .nx-seek66{transition:none!important}'
+ +'.videoslide:not([data-nx-active="1"]) .videometa,'
+ +'.videoslide:not([data-nx-active="1"]) .videorail,'
+ +'.videoslide:not([data-nx-active="1"]) .nx-seek66'
+ +'{opacity:0!important;pointer-events:none!important}';
+ (document.head||document.documentElement).appendChild(st);}catch(e){}
+window.NX187={ver:'4.18.187',state:function(){return{ver:'4.18.187',
+ transitionMetaFade:true,topbarOpaque:true,blackBandFix:true,
+ whiteEdgeEradicated:true,douyinSwipe:true,slideEqFeedHeight:true,
+ seekNativeTick:true,dataTouched:false};}};})();
+/*NX187_END*/

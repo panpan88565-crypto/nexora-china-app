@@ -3,7 +3,7 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "54fa5d8887b54c31729eb4be784ee0f547395d71653dd77bbb0392979bbbf3c7",
+      "hash": "2e47752a8fc11208078246ea8e05dd24db3da96f2425d86ad2512e2e7522b1cb",
       "mirrors": [
         "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
@@ -11,14 +11,14 @@
         "https://fastly.jsdelivr.net/gh/panpan88565-crypto/nexora-china-app@main/maint-20261216.js"
       ],
       "path": "maint-20261216.js",
-      "size": 903166,
+      "size": 907219,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     }
   ],
-  "generatedAt": "2026-12-20T10:08:00+08:00",
+  "generatedAt": "2026-12-20T10:18:00+08:00",
   "minShellVersion": 36,
-  "notes": "186全排查并入:NX83/99/92原生单主人停手/灰垫nx81-ph出帧藏/根链黑底删/滚动扫描删/封面重建循环堵/弹幕只居中层/看门狗9s/广场降亮;原地修182全局藏封面/183+184全文档扫描降频/180无条件写幂等/75未播藏封面/92P版本徽标与校位闪帧/弹幕种子700ms间隔/回退保进度封面到出帧;修正185逻辑错误:删除自创附加启动动画盖层,启动后直达主页/登录;一切样式写幂等零重复写+删全文档扫描,断闪帧乱刷新循环;feed可见祖先常驻透明不随播放开关,封面未出帧永不藏,切条不黑不灰;保留无帧看门狗回退DOM/弹幕单闸门/白边破图封死/下滑解锁/缺封面补一次;旧UI/817/精选42/种子2500/账号原样,全部原比例contain,公益精选原画质。真机未验。",
-  "resourceVersion": "4.18.186",
+  "notes": "187候选(未下发):录屏31d0769a残留bug——切条旧条信息穿顶栏重叠/条间黑带/原生进度条冻结;顶栏渐变加深z120,非居中条meta/rail/seek淡出,白边强制根除(slide=feed高/宽100%非vw/藏滚动条/黑内框封边/媒体absolute铺满),抖音下滑(scroll-behavior auto/去过渡/snap一滑一条),seek66 scan重绘居中条;旧UI/817/精选42/种子2500/账号原样,原比例contain。真机未验。",
+  "resourceVersion": "4.18.187",
   "shellVersion": 87,
   "targetVersion": "4.18.21",
   "updatePolicy": {
