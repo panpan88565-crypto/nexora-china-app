@@ -1,6 +1,7 @@
-/*226R:恢复209(~15:23最佳)行为+924/精选877+privacy坏数据修复+登录恢复+静默更新;未下发真机未验*/
+/*227:226回滚版+切更新阻断(dismissed清/弹窗即静默确认);未下发真机未验*/
 /*NX226R-BEGIN*/
-(function(){'use strict';if(window.__NX226R)return;window.__NX226R=1;
+(function(){'use strict';if(window.__NX226R)return;window.__NX226R=1;/*227*/
+try{localStorage.removeItem('nx415.dismissedUpdate');}catch(e){}
 function parse(v){try{return JSON.parse(v||'null');}catch(e){return null;}}
 function walk(o){if(!o||typeof o!=='object')return;
  if('privacy' in o&&o.privacy!=null&&typeof o.privacy!=='object')
@@ -47,7 +48,7 @@ function sweep(){try{
  var ver=m?+m[1]:0;
  cand.style.setProperty('opacity','0','important');
  cand.style.setProperty('pointer-events','none','important');
- var words=(ver&&ver<=226)?['取消更新']:['确定更新','立即更新'];
+ var words=(ver&&ver<=227)?['取消更新']:['确定更新','立即更新'];
  cand.querySelectorAll('button,div,span,a').forEach(function(b){
   if(words.indexOf((b.textContent||'').trim())>=0
    &&!b.dataset.nx226done){b.dataset.nx226done='1';b.click();}});
@@ -58,9 +59,15 @@ try{var st=document.createElement('style');
  +'{opacity:1!important;visibility:visible!important;color:#fff!important;'
  +'filter:drop-shadow(0 1px 3px rgba(0,0,0,.85))!important}';
  (document.head||document.documentElement).appendChild(st);}catch(e){}
-try{[0,500,2000].forEach(function(ms){setTimeout(sweep,ms);});
- setInterval(sweep,1500);}catch(e){}
-window.NX226R={ver:'4.18.226',base:'209'};})();
+var armed227=false;
+function arm227(){try{if(armed227||!document.body)return;armed227=true;
+ new MutationObserver(function(ms){for(var i=0;i<ms.length;i++)
+  for(var j=0;j<ms[i].addedNodes.length;j++){var n=ms[i].addedNodes[j];
+   if(n&&n.id&&/^nx415(Incremental|Force)Update$/.test(n.id))sweep();}})
+  .observe(document.body,{childList:true});}catch(e){}}
+try{[0,500,2000].forEach(function(ms){setTimeout(function(){arm227();sweep();},ms);});
+ setInterval(function(){arm227();sweep();},1500);}catch(e){}
+window.NX226R={ver:'4.18.227',base:'209'};})();
 /*NX226R-END*/
 /*209候选(未下发,真机未验):长按菜单滑动根治(观察者合并+菜单期停可延后扫描+面板单所有者样式)+208回归五P0修复(队列全结算/登出不复活/维护裁决/壳登录同步/手动事务)+残留安全清单+gate Tier1/2。保817+/池810/精选42/PSA10(15-30min随机休息提醒,无限轮,不进推荐/主页,点赞保留,评论可开,弹幕关)/种子2500/登录/数据/旧UI,手动刷新,原比例contain,540-1080p30。含208全部有效修复。*/
 /*195:后台零偷跑+切换黑屏封面+破图白边删干净(封面未加载不显形,全链失败删节点)+所有视频原比例原画质写死(contain恒定,原画/cap1080p30首位,最低540无360);含194全部;保817/精选42/种子2500/账号/登录/旧UI;未下发真机未验*/
