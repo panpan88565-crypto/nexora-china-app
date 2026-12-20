@@ -12026,12 +12026,12 @@ function seed(){
     var bids=[];
     db.posts.forEach(function(p){
      if(p&&p.remoteVideo&&!p.flowArchived&&p.sections&&
-        p.sections.indexOf('recommend')>=0&&bids.length<100)
+        p.sections.indexOf('recommend')>=0)/*248:兜底批次不截100,全量入池*/
       bids.push(String(p.id).replace(/^p-remote-/,''));});
     if(bids.length>=50)localStorage.setItem('nexcn.flowBatch',
      JSON.stringify({batchNo:(res&&res.batchNo)||1,cycle:1,ids:bids,
-      seen:[],cycleSeen:bids.slice(),
-      poolSize:(res&&res.poolSize)||810,at:Date.now()}));}
+      seen:[],cycleSeen:[],/*248:不再把全池标成本周期已看*/
+      poolSize:bids.length,at:Date.now()}));}/*248:poolSize报真实全量*/
   }catch(e){}
   seeded++;
   /* 种完换新批:只在池小( starter循环)时刷新一次,不打扰健康池 */
@@ -12168,10 +12168,20 @@ function wrapMerge(){
   if(total<50)starterBlocked++;
   /* 清单在前优先(starter本地文件/网络新标题),817并集补齐:
      失败清单的6条starter再也冲不掉810池与100批 */
+  var keep248={};((db&&db.posts)||[]).forEach(function(p){
+   var m=p&&String(p.id||'').match(/internal-(\d+)$/);
+   if(m&&+m[1]>817)keep248[p.id]=p;});/*248:818+帖merge前留档*/
   var res=orig.call(this,db,(manifests||[]).concat(
    [{items:I.buildItems()}]),now,rng);
+  if(db&&db.posts){var have248={};
+   db.posts.forEach(function(p){if(p)have248[p.id]=1;});
+   for(var k248 in keep248)if(!have248[k248])
+    db.posts.push(keep248[k248]);}/*248:被merge删的818+帖原样补回,点赞评论不丢*/
   ensureAll(db);
-  if(res){res.library=Math.max(817,total);res.featuredCount=I.feat.length;}
+  if(window.__NX232_REASSERT)window.__NX232_REASSERT(db);
+  /*248:每次merge后推荐池917由NX232单层复位,100批冲不掉全池*/
+  if(res){res.library=Math.max(924,total);res.poolSize=917;
+   res.featuredCount=I.feat.length;}
   return res;};
  f.__nx155=1;RR.merge=f;mergeWrapped=1;return true;}
 function counts(db){
@@ -16357,10 +16367,11 @@ function run(){if(done)return;tries++;
   try{if(window.NX_LOCAL&&NX_LOCAL.db){db=NX_LOCAL.db();viaLocal=!!db;}}catch(e){}
   if(!db)db=JSON.parse(localStorage.getItem('nexcn.localdb')||'null');
   if(!db||!db.posts){if(tries<15)setTimeout(run,1000);return;}
-  var all=[],have={},changed=0;
+  var all=[],have={},bad248={},changed=0;/*248:bad=已知不合格*/
   db.posts.forEach(function(p){if(!p||!p.remoteVideo)return;
    var id=String(p.id).replace(/^p-remote-/,'');
-   if(!eligible(p)){/*208:年龄门/搜索专属/公益摘recommend,不删帖*/
+   if(!eligible(p)){bad248[id]=1;
+    /*208:年龄门/搜索专属/公益摘recommend,不删帖*/
     if(p.sections&&p.sections.indexOf('recommend')>=0){
      p.sections=p.sections.filter(function(s){return s!=='recommend';});
      changed++;}
@@ -16384,14 +16395,15 @@ function run(){if(done)return;tries++;
   var before=JSON.stringify([fb.ids,fb.seen,fb.cycleSeen,fb.poolSize]);
   function prune(arr){var seen209={};
    return (Array.isArray(arr)?arr:[]).filter(function(id){
-    if(!have[id]||seen209[id])return false;
+    if(bad248[id]||seen209[id])return false;
+    /*248:帖未入库的id不剪,全量池不被db现状截断*/
     seen209[id]=1;return true;});}/*209:剪枝+去重*/
   fb.ids=prune(fb.ids);fb.seen=prune(fb.seen);
   fb.cycleSeen=prune(fb.cycleSeen);
   if(fb.next&&Array.isArray(fb.next.ids)){
    fb.next.ids=prune(fb.next.ids);fb.next.seen=prune(fb.next.seen);
    fb.next.cycleSeen=prune(fb.next.cycleSeen);
-   fb.next.poolSize=all.length;}
+   fb.next.poolSize=Math.max(all.length,fb.next.ids.length);}
   var inBatch={};fb.ids.forEach(function(id){inBatch[id]=1;});
   var appended209=all.filter(function(id){return !inBatch[id];});
   /*209:追加段确定性洗牌(精选/新条不沉底),已看前缀原样不动*/
@@ -16402,7 +16414,7 @@ function run(){if(done)return;tries++;
    return h209(a)-h209(b);});
   var added=appended209.length;
   fb.ids=fb.ids.concat(appended209);
-  fb.poolSize=all.length;
+  fb.poolSize=Math.max(all.length,fb.ids.length);/*248:poolSize不缩水*/
   /*209:批次镜像同步剪枝(db.flowBatch/flowPool/flowDwell/a1round)*/
   try{
    var mirrors209=false;
@@ -16410,7 +16422,7 @@ function run(){if(done)return;tries++;
     db.flowBatch.ids=prune(db.flowBatch.ids);
     db.flowBatch.seen=prune(db.flowBatch.seen);
     db.flowBatch.cycleSeen=prune(db.flowBatch.cycleSeen);
-    db.flowBatch.poolSize=all.length;mirrors209=true;}
+    db.flowBatch.poolSize=Math.max(all.length,db.flowBatch.ids.length);mirrors209=true;}
    ['nexcn.flowPool','nexcn.flowDwell'].forEach(function(k){
     try{var v=JSON.parse(localStorage.getItem(k)||'null');
      if(Array.isArray(v)){
@@ -17271,10 +17283,13 @@ function ensurePosts(db){
   var p2=RR.toPost(it,Date.now(),null);
   if(!p2.images||!p2.images.length)p2.images=['https://gh-proxy.org/https://github.com/panpan88565-crypto/nexora-china-app/releases/download/covers-v1/'+id+'.jpg'];
   db.posts.push(p2);have[p2.id]=p2;added++;}
- db.posts.forEach(function(p){if(!p||!p.remoteVideo)return;
-  var m=String(p.id||'').match(/internal-(\d+)$/);if(!m)return;
-  var n=+m[1];p.internalNo=n;
-  if(GATED[n]||p.ageGate||p.searchOnly||p.psa||p.authorId==='bot-gongyi'){
+ db.posts.forEach(function(p){
+  if(!p||(!p.remoteVideo&&!p.videoUrl))return;
+  var m=String(p.id||'').match(/internal-(\d+)$/);
+  var n=m?+m[1]:0;if(n)p.internalNo=n;
+  /*248:不管多久上传的视频全进推荐,不看createdAt*/
+  if((n&&GATED[n])||p.ageGate||p.searchOnly||p.psa
+   ||p.flowArchived||p.authorId==='bot-gongyi'){
    if(p.sections)p.sections=p.sections.filter(function(s){return s!=='recommend';});return;}
   p.sections=Array.isArray(p.sections)?p.sections:[];
   if(p.sections.indexOf('recommend')<0)p.sections.push('recommend');});
@@ -17291,7 +17306,8 @@ function fixBatch(db){
  rest.sort(function(a,b){return hash('nx232'+a)-hash('nx232'+b);});
  fb.ids=fb.ids.concat(rest);
  if(fb.seen.length>POOL*0.9)fb.seen=fb.seen.slice(-20);
- if(fb.cycleSeen.length>=POOL)fb.cycleSeen=[];
+ if(fb.cycleSeen.length>POOL*0.9)fb.cycleSeen=fb.cycleSeen.slice(-20);
+ /*248:本周期已看近满即重置尾段,池内未看不缩成几条*/
  fb.poolSize=POOL;fb.library=LIB;
  try{localStorage.setItem('nexcn.flowBatch',JSON.stringify(fb));}catch(e){}
  if(db){db.flowBatch=fb;}
@@ -17336,6 +17352,11 @@ function run(){if(done)return;tries++;css();
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',function(){setTimeout(run,400);});
 else setTimeout(run,400);
 window.__NX232_STATE=function(){return{ver:'4.18.232',pool:POOL,library:LIB,added:added,reloaded:reloaded};};
+var reasserting248=0;
+window.__NX232_REASSERT=function(db){if(reasserting248||!db||!db.posts)return 0;
+ reasserting248=1;try{ensurePosts(db);return fixBatch(db);}
+ catch(e){return 0;}finally{reasserting248=0;}};
+ /*248:merge后复位全池917,ensurePosts补818-924帖,fixBatch写死917*/
 })();
 
 /*235:233CSS/预包裹已并入203单层,此处不再叠层*/

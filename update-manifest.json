@@ -3,21 +3,21 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "f0eb8d18dc90baa343da85de4f786a790f7d9923bed827a289853fe66ee741a1",
+      "hash": "907ee6d5381ff4e8b728eb96d2aacceb68a55d14eb3475fb7891ff52dd5abca6",
       "mirrors": [
         "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.org/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
       ],
       "path": "maint-20261216.js",
-      "size": 1002875,
-      "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js?v=4.18.247"
+      "size": 1004250,
+      "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js?v=4.18.248"
     }
   ],
-  "generatedAt": "2026-12-20T20:35:00+08:00",
+  "generatedAt": "2026-12-20T20:40:00+08:00",
   "minShellVersion": 36,
-  "notes": "这次更新：去掉界面黑雾，顶栏与底部不再压黑渐变，右栏阴影变轻，画面更干净。后台静默更新，重启生效，不弹窗、不需手动下载，保留登录与数据。",
-  "resourceVersion": "4.18.247",
+  "notes": "这次更新：不管多久以前上传的视频，全部进入推荐池，推荐池全量917条，刷新也不会缩成几条。后台静默更新，重启生效，不弹窗、不需手动下载，保留登录与数据。",
+  "resourceVersion": "4.18.248",
   "shellVersion": 89,
   "targetVersion": "4.18.23",
   "updatePolicy": {
