@@ -7288,7 +7288,7 @@ function syncAsync(email,password,attempt){
  function retryOrDone(){ /* NX103:直连兜底重试2次(NX70在时走其3次重试) */
   if(attempt<2){log('sync','retry'+(attempt+1));
    setTimeout(function(){syncAsync(email,password,attempt+1);},
-    attempt===0?2000:5000);}
+    500);}
   else done(false);}
  if(window.NX70&&window.NX70.loginSync){
   try{var p=window.NX70.loginSync(email,password);
@@ -7336,15 +7336,15 @@ function createLocal(d,email,password,name){
 function serverVerifyThenEnter(email,password,name,attempt){
  attempt=attempt||0; /* NX103:5xx/网络自动重试2次(2s/5s) */
  authMsg(attempt?'服务器忙，正在自动重试一次，不用重复点…'
-  :'本地没有这个账号，正在向服务器验证（最长约25秒，请别重复点）…');
+  :'本地没有这个账号，正在向服务器验证（最长约10秒，请别重复点）…');
  var ctl=(typeof AbortController!=='undefined')?new AbortController():null;
- var to=ctl?setTimeout(function(){ctl.abort();},12000):0;/*239:12s超时不卡死*/
+ var to=ctl?setTimeout(function(){ctl.abort();},4500):0;/*241:单次4.5s,重试1次总长约10s*/
  return fetch(SERVER+'/api/account/login-sync',{method:'POST',
   signal:ctl?ctl.signal:undefined,
   headers:{'Content-Type':'application/json'},
   body:JSON.stringify({email:email,password:password})})
- .then(function(r){if(to)clearTimeout(to);
-  return r.json().catch(function(){return{};}).then(function(j){
+ .then(function(r){
+  return r.json().catch(function(){return{};}).then(function(j){if(to)clearTimeout(to);
    if(r.ok&&j.token){
     set('nexcn.serverSession',{email:email,token:j.token,at:Date.now()});
     var d=db(),u=localUser(d,email);
@@ -7364,7 +7364,7 @@ function serverVerifyThenEnter(email,password,name,attempt){
     log('server-enter','http'+r.status+'-retry'+(attempt+1));
     return new Promise(function(res){setTimeout(function(){
      res(serverVerifyThenEnter(email,password,name,attempt+1));},
-     attempt===0?2000:5000);});}
+     500);});}
    else authMsg('服务器暂时不可用（HTTP '+r.status+'），已自动重试1次。账号可能已建在服务器，请再点一次登录；或先注册本地账号，联网后自动同步。');
    log('server-enter','http'+r.status);});})
  .catch(function(){if(to)clearTimeout(to);
@@ -7372,7 +7372,7 @@ function serverVerifyThenEnter(email,password,name,attempt){
    log('server-enter','net-retry'+(attempt+1));
    return new Promise(function(res){setTimeout(function(){
     res(serverVerifyThenEnter(email,password,name,attempt+1));},
-    attempt===0?2000:5000);});}
+    500);});}
   authMsg('连不上服务器（已自动重试1次）。本地没有这个账号；可先点「注册」建本地账号，联网后自动同步到服务器。');
   log('server-enter','timeout');});}
 var busy=false;
@@ -10979,7 +10979,7 @@ function authShouldRetry(status,attempt){
  if(attempt>=2)return false;
  if(status===401||status===403)return false;
  return status===0||status>=500;}
-function authDelay(attempt){return attempt===0?2000:5000;}
+function authDelay(attempt){return 500;}
 function autoRetryDelay(round){
  var d=2000*Math.pow(2,Math.max(0,(round||1)-1));
  return Math.min(d,15000);}
