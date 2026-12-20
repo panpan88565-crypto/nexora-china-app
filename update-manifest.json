@@ -3,21 +3,21 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "139071631702026285e44a32595658b5d29394e655326c218009f8fe2feced61",
+      "hash": "f0eb8d18dc90baa343da85de4f786a790f7d9923bed827a289853fe66ee741a1",
       "mirrors": [
         "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.org/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
       ],
       "path": "maint-20261216.js",
-      "size": 1003193,
-      "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js?v=4.18.246"
+      "size": 1002875,
+      "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js?v=4.18.247"
     }
   ],
-  "generatedAt": "2026-12-20T20:30:00+08:00",
+  "generatedAt": "2026-12-20T20:35:00+08:00",
   "minShellVersion": 36,
-  "notes": "这次更新：剥离重叠代码，封面/弹幕/精选徽章各归一层，启动与切视频更稳。后台静默更新，重启生效，不弹窗、不需手动下载，保留登录与数据。",
-  "resourceVersion": "4.18.246",
+  "notes": "这次更新：去掉界面黑雾，顶栏与底部不再压黑渐变，右栏阴影变轻，画面更干净。后台静默更新，重启生效，不弹窗、不需手动下载，保留登录与数据。",
+  "resourceVersion": "4.18.247",
   "shellVersion": 89,
   "targetVersion": "4.18.23",
   "updatePolicy": {

@@ -93,11 +93,10 @@ try{var st=document.createElement('style');
   +'.videoslide .nx-rail svg,.videoslide .videorail svg,'
  +'.videoslide .nx-rail img:not(.avatar),.videoslide .videorail img:not(.avatar)'
  +'{opacity:1!important;visibility:visible!important;color:#fff!important;'
- +'filter:drop-shadow(0 0 2px rgba(0,0,0,.9)) drop-shadow(0 1px 4px rgba(0,0,0,.75))!important}'
+ +'filter:drop-shadow(0 1px 3px rgba(0,0,0,.55))!important}'/*247:右栏单阴影去黑雾光晕*/
  +'.videoslide .videorail,.videoslide .nx-rail{color:#fff!important}'
  +'.videoslide .videorail *,.videoslide .nx-rail *,'
- +'.nx192-psa-rail button{text-shadow:0 1px 3px rgba(0,0,0,.9),'
- +'0 0 6px rgba(0,0,0,.55)!important}';/*245:白底右栏计数描边,红心不刷白*/
+ +'.nx192-psa-rail button{text-shadow:0 1px 3px rgba(0,0,0,.65)!important}';/*247:白底右栏单描边,红心不刷白*/
  (document.head||document.documentElement).appendChild(st);}catch(e){}
 var armed227=false;
 function arm227(){try{if(armed227||!document.body)return;armed227=true;
@@ -11378,12 +11377,8 @@ function decide109(s){
  return 'play';}
 try{var st=document.createElement('style');st.id='nx109-scrim';
  st.textContent=
-  '#videoFeed .videoslide::after{content:"";position:absolute;'+
-  'left:0;right:0;bottom:0;height:42%;pointer-events:none;'+
-  'background:linear-gradient(to bottom,rgba(0,0,0,0),'+
-  'rgba(0,0,0,.48));z-index:1}'+
   '#videoFeed .videometa,#videoFeed .videorail{z-index:2;'+
-  'text-shadow:0 1px 4px rgba(0,0,0,.85),0 0 2px rgba(0,0,0,.85)}';
+  'text-shadow:0 1px 3px rgba(0,0,0,.55)}';/*247:删底部黑雾scrim,文字单阴影*/
  (document.head||document.documentElement).appendChild(st);}catch(e){}
 function slides(){try{return Array.prototype.slice.call(
  document.querySelectorAll('#videoFeed .videoslide'));}catch(e){return[];}}
@@ -11659,10 +11654,8 @@ st.textContent=
  '.videoslide .nx-poster.nx111-hide{opacity:0!important}'+
  '.videoslide video{position:relative;z-index:1}'+
  /* BUG-03:顶栏暗渐变+阴影+safe-area,搜索不被挤裁 */
- '#nxTopbar{background:linear-gradient(180deg,rgba(0,0,0,.62),'+
- 'rgba(0,0,0,.28) 72%,transparent)!important;'+
- 'padding-top:env(safe-area-inset-top,0px)!important;'+
- 'box-sizing:border-box!important;z-index:90!important}'+
+ '#nxTopbar{padding-top:env(safe-area-inset-top,0px)!important;'+
+ 'box-sizing:border-box!important}'+/*247:顶栏渐变单归NX187,此处死层删*/
  '#nxTopbar button{color:rgba(255,255,255,.85)!important;'+
  'text-shadow:0 1px 4px rgba(0,0,0,.75)!important}'+
  '#nxTopbar button.active{color:#fff!important}'+
@@ -14936,8 +14929,7 @@ window.NX186={ver:'4.18.186',tick:tick186,
 try{localStorage.setItem('nx187ver','4.18.187');}catch(e){}
 try{var st=document.createElement('style');st.id='nx187Style';
  st.textContent=
-  '#nxTopbar{z-index:120!important;background:linear-gradient(180deg,'
- +'rgba(0,0,0,.88),rgba(0,0,0,.55) 72%,rgba(0,0,0,0))!important}'
+  '#nxTopbar{z-index:120!important;background:transparent!important}'/*247:去顶栏黑雾,非居中条淡出防透字*/
  +'#tabs{z-index:120!important}'
  /*187白边强制根除+抖音下滑:旧层slide高100dvh/100%/flex100%三处
    冲突,宽100vw与100%冲突,feed有滚动条,186祖先透明露WebView
