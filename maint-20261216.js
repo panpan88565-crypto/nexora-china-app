@@ -1,3 +1,11 @@
+/*235候选(未下发,真机未验):阶段1尾部去重+阶段2长按单层。
+ 尾部229-234重复清dismissed删(只留226R一处),229/230/231/234
+ 四个observer合一分发,230/231全量扫描改只扫新增节点;
+ 226R每1.5s全量扫改body子节点快扫+每10次全扫兜底。
+ 长按203内容+206触发+214拖动+233CSS/预包裹合入203一个
+ 模块(对外NX203.open/close、NX206、NX214 API保留),203面板
+ CSS源头改overflow:hidden/touch-action:none,不再与拖动层对打。
+ 只删被取代写入,不删功能/数据/登录/924,不新增interval/observer。*/
 /*227:226回滚版+切更新阻断(dismissed清/弹窗即静默确认);未下发真机未验*/
 /*NX226R-BEGIN*/
 (function(){'use strict';if(window.__NX226R)return;window.__NX226R=1;/*227*/
@@ -24,13 +32,15 @@ try{if(!localStorage.getItem('nx82loggedOut')
     if(c.me)localStorage.setItem('nexcn.me',
      typeof c.me==='string'?c.me:JSON.stringify(c.me));
     break;}}}}catch(e){}
-function sweep(){try{
+function sweep(fast){try{
  if(document.body&&document.body.classList.contains('nx-camera-open')
   &&document.querySelector('#videoFeed .videoslide')
   &&!document.querySelector('#nxCamVideo:not([hidden])'))
   document.body.classList.remove('nx-camera-open');
  var cand=null;
- document.querySelectorAll('div,section').forEach(function(el){
+ [].forEach.call(fast&&document.body?document.body.children
+  :document.querySelectorAll('div,section'),function(el){
+  if(!el||el.nodeType!==1)return;
   var t=el.textContent||'';
   if(t.indexOf('发现新版本')<0)return;
   if(t.indexOf('确定更新')<0&&t.indexOf('取消更新')<0
@@ -63,10 +73,11 @@ var armed227=false;
 function arm227(){try{if(armed227||!document.body)return;armed227=true;
  new MutationObserver(function(ms){for(var i=0;i<ms.length;i++)
   for(var j=0;j<ms[i].addedNodes.length;j++){var n=ms[i].addedNodes[j];
-   if(n&&n.id&&/^nx415(Incremental|Force)Update$/.test(n.id))sweep();}})
+   if(n&&n.id&&/^nx415(Incremental|Force)Update$/.test(n.id))sweep(true);}})
   .observe(document.body,{childList:true});}catch(e){}}
 try{[0,500,2000].forEach(function(ms){setTimeout(function(){arm227();sweep();},ms);});
- setInterval(function(){arm227();sweep();},1500);}catch(e){}
+ var tick227=0;
+ setInterval(function(){arm227();tick227++;sweep(tick227%10!==0);},1500);}catch(e){}
 window.NX226R={ver:'4.18.227',base:'209'};})();
 /*NX226R-END*/
 /*209候选(未下发,真机未验):长按菜单滑动根治(观察者合并+菜单期停可延后扫描+面板单所有者样式)+208回归五P0修复(队列全结算/登出不复活/维护裁决/壳登录同步/手动事务)+残留安全清单+gate Tier1/2。保817+/池810/精选42/PSA10(15-30min随机休息提醒,无限轮,不进推荐/主页,点赞保留,评论可开,弹幕关)/种子2500/登录/数据/旧UI,手动刷新,原比例contain,540-1080p30。含208全部有效修复。*/
@@ -16461,12 +16472,15 @@ try{var st=document.createElement('style');st.id='nx203Style';
   +'background:rgba(0,0,0,.45);touch-action:none!important}'
   +'#nx203Menu .nx203-panel{position:absolute;left:0;right:0;bottom:0;'
   +'height:82vh;height:82dvh;max-height:82vh;max-height:82dvh;'
-  +'overflow-y:scroll!important;-webkit-overflow-scrolling:touch!important;'
-  +'touch-action:pan-y!important;overscroll-behavior:contain!important;'
+  +'overflow:hidden!important;-webkit-overflow-scrolling:auto!important;'
+  +'touch-action:none!important;overscroll-behavior:none!important;'
   +'will-change:transform;contain:layout style;'
   +'background:rgba(24,24,30,.99);color:#fff;border-radius:28px 28px 0 0;'
   +'padding:10px 14px calc(22px + env(safe-area-inset-bottom))}'
-  +'#nx203Menu .nx203-panel *{touch-action:pan-y!important}'
+  +'#nx203Menu{contain:strict}'
+  +'#nx203Menu .nx203-panel *{touch-action:none!important}'
+  +'#nx203Menu .nx214-inner{will-change:transform;'
+  +'backface-visibility:hidden;padding-bottom:16px}'
   +'body.nx203-open #videoFeed{overflow:hidden!important;'
   +'scroll-snap-type:none!important}'
   +'body.nx-clear-play .videometa,body.nx-clear-play .videorail,'
@@ -16479,7 +16493,7 @@ try{var st=document.createElement('style');st.id='nx203Style';
   +'background:rgba(255,255,255,.35);margin:2px auto 12px}'
   +'#nx203Menu .nx203-group{background:rgba(255,255,255,.09);'
   +'border-radius:22px;margin-bottom:12px;overflow:hidden}'
-  +'#nx203Menu .nx203-row{touch-action:pan-y!important;display:flex;align-items:center;gap:16px;'/*206*/
+  +'#nx203Menu .nx203-row{touch-action:none!important;transition:none!important;display:flex;align-items:center;gap:16px;'/*235*/
   +'width:100%;min-height:64px;padding:12px 16px;background:none;border:0;'
   +'border-bottom:1px solid rgba(255,255,255,.08);color:#fff;'
   +'font-size:17px;text-align:left;box-sizing:border-box}'
@@ -16578,6 +16592,7 @@ function openMenu(slide){try{
  document.body.appendChild(page);opened++;
  try{document.body.classList.add('nx203-open');}catch(e){}
  window.__nxMenuOpen=true;/*209:开菜单锁feed+停可延后扫描*/
+ try{innerOf(page.querySelector('.nx203-panel'));}catch(e){}/*235:打开即预包裹,首拖零手术*/
  page.querySelector('[data-nx203-close]').onclick=closeMenu;
  page.querySelectorAll('[data-nx203-rate]').forEach(function(b){
   b.onclick=function(ev){ev.stopPropagation();
@@ -16740,91 +16755,10 @@ function timerSheet(page){try{
    closeMenu();
    toast(min?'定时关闭：'+min+'分钟后暂停':'定时关闭已取消');};});
 }catch(e){}}
-/*207:203自有触发整段删除,触发只保留206一套,本模块只出菜单*/
-window.NX203={ver:'4.18.203',open:openMenu,close:closeMenu,
- state:function(){return{ver:'4.18.203',opened:opened,
-  triggered:triggered,dataTouched:false};}};
-})();
-
-/* NX204 4.18.204 P0推荐乱切乱刷根源审计(用户2026-12-20 12:38
-   「没点就自己乱切到其他视频」P0事故)。根源多条叠加(代码实证):
-   (1)垃圾条扫描500ms:居中条被判垃圾(懒加载无src误判)就
-      scrollTop跳下一条+删条;重复/体育/占位清理删当前或上方条,
-      画面自己跳下一条;重复判定还按标题,同标题合法条被删。
-   (2)偏好重排每停稳搬当前条之后全部未看条(202后达800条DOM),
-      卡顿+下一条被换;817条全量测距扫描多处每tick跑。
-   (3)手动守卫被绕:内部.click()合成事件冒充点推荐授权;
-      pending15秒可反复用;看1-2条真实视频时recovery放行自动
-      重建;seen重试用捕获的原始函数绕守卫;壳内部直调重建后
-      无锚点恢复,scrollTop归零跳走。
-   (4)自动连播历史默认值可能已持久化true,播完自动进下一条,
-      用户没开过也乱切。204:未在菜单显式开过一律关,本条循环;
-      用户长按菜单开一次即记显式选择,之后尊重。
-   (5)公益插播滑动中插入移位;202每启动写flowBatch可能触发
-      壳批次重建。以上均源头改既有模块,不叠巡检,interval/
-      observer不变。保817/精选42/种子2500/账号/登录/旧UI,
-      只写播放设置autoNext一键(显式标记外)。 */
-(function(){'use strict';if(window.__NX204)return;window.__NX204=1;
-try{localStorage.setItem('nx204ver','4.18.204');}catch(e){}
-var reset=0;
-try{
- if(localStorage.getItem('nx204autoNextExplicit')!=='1'){
-  var p={};try{p=JSON.parse(localStorage.getItem('nexcn.playback')
-   ||'{}')||{};}catch(e){}
-  if(p.autoNext===true){p.autoNext=false;reset=1;
-   localStorage.setItem('nexcn.playback',JSON.stringify(p));
-   try{if(window.NX_VIDEO_MENU&&NX_VIDEO_MENU.settings){
-    var st=NX_VIDEO_MENU.settings();
-    if(st&&st.play)st.play.autoNext=false;}}catch(e){}
-   document.querySelectorAll('.videoslide video').forEach(function(v){
-    try{v.loop=true;}catch(e){}});}}
-}catch(e){}
-window.NX204={ver:'4.18.204',autoNextReset:reset,
- state:function(){return{ver:'4.18.204',autoNextReset:reset,
-  manualOnly:true,dataTouched:false};}};})();
-/*NX204_END*/
-
-/* NX205 4.18.205 P0乱跳转事故:推荐跳转段整段删了重写。
-   用户12:42-12:49连续跳转20次、卡顿没法下滑、重开更诡异,
-   「把这删了,全部重写」「跳转次数压到零」。
-   删:旧手动刷新模块整段(track700ms全量817测距/锚点回跳/
-   guardRebuild观察器/capAndHint500ms)、偏好重排搬DOM段、
-   公益清理scrollTop补偿。重写:单次手动令牌,只有真人点推荐
-   才刷新一笔,其余自动刷新/重建一律延后不执行;本段零
-   scrollTop/零删条/零搬条/零observer/零常驻interval。
-   204已删的垃圾跳条/重复删当前/合成click授权等保留。
-   保817/精选42/种子2500/账号/登录/旧UI,数据零触碰。 */
-(function(){'use strict';if(window.__NX205)return;window.__NX205=1;
-try{localStorage.setItem('nx205ver','4.18.205');}catch(e){}
-window.NX205={ver:'4.18.205',
- state:function(){return{ver:'4.18.205',jumpSegmentRewritten:true,
-  programmaticScrollInGuard:false,manualOnly:true,
-  dataTouched:false};}};})();
-/*NX205_END*/
-
-/* NX206 4.18.206 长按菜单恢复可滑+播放切黑源头查
-   (用户2026-12-20 12:58-13:00:播放着切黑屏、长按菜单又没了,
-   上次有但无法往下滑,这次直接干没了)。
-   审计(代码实证):203菜单代码在205完整未删。没了的路径:
-   (1)203触发timer到点查feed scrollTop变化>44即静默放弃——
-      乱跳转/滑动未停稳时必被杀,菜单永不弹;
-   (2)热更新未整页重载时203守卫__NX203使监听不重注册,
-      旧监听若随页面重建丢失则无触发;
-   (3)excluded把任意button都排除,覆盖层是button时放弃。
-   无法往下滑:面板样式无touch-action/overscroll,行是button,
-   壳全局手势下拖不动(206源头补pan-y!important+contain)。
-   播放切黑源头:NX182 tick每400ms全量817条测距(current),
-   ratio瞬时<0.6或detailOpen误判一tick即stopNative切黑;
-   buffering/line清framed后封面nx180hidden残留不恢复。
-   206修:current窗口化±3;瞬时停播宽限1200ms(后台仍立即停);
-   封面恢复摘全部隐藏标记;本模块独立重注册长按触发(新守卫,
-   不查scrollTop变化,只认手指位移>44取消,菜单已开不重复),
-   调NX203.open完整菜单,面板触摸不冒泡给feed手势。
-   保817/精选42/种子2500/账号/登录/旧UI,数据零触碰,
-   不新增interval/observer。 */
-(function(){'use strict';if(window.__NX206)return;window.__NX206=1;
+/*235:206触发+214拖动并入本模块,长按单层(内容/触发/拖动/CSS同处)*/
+window.__NX206=1;/*235:触发并入203单层*/
 try{localStorage.setItem('nx206ver','4.18.206');}catch(e){}
-var opened=0,pressT=null,pressXY=null,downAt=0,suppress=null,pressSlide=null;
+var trigOpened=0,pressT=null,pressXY=null,downAt=0,suppress=null,pressSlide=null;
 /*209:nx206Style删除,菜单/清屏/听音频样式归203单一所有者*/
 function excluded(t){return !!(t&&t.closest&&t.closest(
  '.videorail,.videometa,.nx-seek66,.videoprogress,#nxVideoMenu,'
@@ -16863,9 +16797,9 @@ function start(e){try{
   if(document.getElementById('nx203Menu'))return;
   var slide=(pressSlide&&pressSlide.isConnected)?pressSlide
    :slideAt(null,pressXY[0],pressXY[1]);/*208:认按下那条*/
-  if(slide&&window.NX203&&NX203.open){
+  if(slide){
    suppress={at:Date.now(),x:pressXY[0],y:pressXY[1]};
-   if(NX203.open(slide))opened++;}
+   if(openMenu(slide))trigOpened++;}
  }catch(err){}},450);
 }catch(err){}}
 function cancelTimerOnly(){if(pressT){clearTimeout(pressT);pressT=null;}}
@@ -16900,73 +16834,13 @@ try{
   var slide=slideAt(e.target,e.clientX||0,e.clientY||0);
   if(slide){e.preventDefault();cancel();
    suppress={at:Date.now(),x:e.clientX||0,y:e.clientY||0};
-   if(window.NX203&&NX203.open(slide))opened++;}
+   if(openMenu(slide))trigOpened++;}
  }catch(err){}},true);
  /*209:捕获期stopPropagation面板守卫删除(挡不住同节点/窗口监听,feed已由nx203-open锁定,面板原生滚动)*/
 }catch(e){}
 window.NX206={ver:'4.18.206',
- state:function(){return{ver:'4.18.206',opened:opened,
-  menuScrollable:true,stopGraceMs:1200,dataTouched:false};}};})();
-/*NX206_END*/
-
-/* NX207 4.18.207 P0恶性bug审计修(候选,未下发真机未验)。
-   根源:三套长按状态机(197/203/206)叠加开菜单+多层click吞噬,
-   虚拟回归实证nx197Menu盖住203菜单遮罩,关不掉且吃点按。
-   删197触发/fallback与203触发,只留206一套触发+203完整菜单;
-   current/slideAt/PSA定位改offsetTop二分防深处漂移认错条;
-   手动守卫recovery看视口/不信任opts.manual/令牌突发窗;
-   failIds 60s过期,无候选停旧条防串音,detailOpen只认真可见;
-   atlas清理只删下方2屏外。保817/精选42/种子2500/账号/登录/
-   旧UI,数据零触碰,不新增interval/observer。 */
-(function(){'use strict';if(window.__NX207)return;window.__NX207=1;
-try{localStorage.setItem('nx207ver','4.18.207');}catch(e){}
-window.NX207={ver:'4.18.207',
- state:function(){return{ver:'4.18.207',singleLongPress:true,
-  dataTouched:false};}};})();
-/*NX207_END*/
-
-/* NX208 4.18.208 候选(未下发,真机未验):维护/存储/同步/推荐单一
-   所有者,死代码删除,净interval/observer下降。保817/精选42/
-   PSA10(15-30min随机休息提醒,无限轮,不进推荐/主页,点赞保留,
-   评论可开,弹幕关)/种子2500/登录/旧UI;手动刷新;原比例contain;
-   画质540-1080p30;818+向上入池。诊断不回前台。 */
-(function(){'use strict';if(window.__NX208)return;window.__NX208=1;
-try{localStorage.setItem('nx208ver','4.18.208');}catch(e){}
-window.NX208={ver:'4.18.208',candidate:true,deployed:false,
- state:function(){return{ver:'4.18.208',candidate:true,
-  deployed:false,realDeviceVerified:false,
-  maintSingleOwner:!!window.NX_MAINT208,
-  feat42:(window.__NX_FEAT42||[]).length,dataTouched:false};}};})();
-/*NX208_END*/
-
-/* NX209 4.18.209 候选(未下发,真机未验):长按菜单滑动根治+
-   208回归五P0+残留安全清单+gate Tier1/2。保817+/池810/
-   精选42/PSA10(15-30min随机休息提醒,无限轮,不进推荐/主页,
-   点赞保留,评论可开,弹幕关)/种子2500/登录/数据/旧UI;
-   手动刷新;原比例contain;画质540-1080p30;818+向上入池。
-   种子标识口径未动(用户决定),种子活动不冒充真人。诊断不回前台。 */
-(function(){'use strict';if(window.__NX209)return;window.__NX209=1;
-try{localStorage.setItem('nx209ver','4.18.209');}catch(e){}
-window.NX209={ver:'4.18.209',candidate:true,deployed:false,
- state:function(){return{ver:'4.18.209',candidate:true,
-  deployed:false,realDeviceVerified:false,
-  menuOpen:!!window.__nxMenuOpen,
-  maintSingleOwner:!!window.NX_MAINT208,
-  feat42:(window.__NX_FEAT42||[]).length,dataTouched:false};}};})();
-/*NX209_END*/
-
-/*228:227 rollback + long-press drag module NX214*/
-
-/* NX214 4.18.214 长按菜单真机仍无法滑动+无法退出(用户2026-12-20
-   15:56录屏,212已含210 JS拖动仍零位移)。
-   根源判断:热更新未整页重载时__NX203守卫使新版菜单模块整段
-   跳过,旧版openMenu建的面板没有210拖动绑定;且壳手势可能截断
-   面板touchmove/scrollTop。214独立模块(新守卫,热更新必注册):
-   document捕获阶段接管#nx203Menu面板触摸,transform平移内层
-   (不依赖原生滚动链/scrollTop),位移>8吞click防误触,行/开关
-   点按放行;遮罩点按/关闭钮/返回(popstate)/Esc均可退出并解锁。
-   无新interval/observer,数据零触碰。 */
-(function(){'use strict';if(window.__NX214)return;window.__NX214=1;
+ state:function(){return{ver:'4.18.206',opened:trigOpened,
+  menuScrollable:true,stopGraceMs:1200,dataTouched:false};}};window.__NX214=1;/*235:拖动并入203单层*/
 try{localStorage.setItem('nx214ver','4.18.228');}catch(e){}
 var drag=null,suppressUntil=0,momId=0,vel=0;
 function menu(){return document.getElementById('nx203Menu');}
@@ -17077,15 +16951,122 @@ window.addEventListener('popstate',function(){try{
  if(menu())close214();}catch(e){}});
 document.addEventListener('keydown',function(e){try{
  if(e.key==='Escape'&&menu())close214();}catch(err){}},true);
-try{if(window.NX203)NX203.close=close214;}catch(e){}
 window.NX214={ver:'4.18.214',close:close214,
  state:function(){return{ver:'4.18.214',menuOpen:!!menu(),
   dataTouched:false};}};
+window.NX203={ver:'4.18.203',open:openMenu,close:close214,
+ state:function(){return{ver:'4.18.203',opened:opened,
+  triggered:triggered,dataTouched:false};}};
 })();
+
+/* NX204 4.18.204 P0推荐乱切乱刷根源审计(用户2026-12-20 12:38
+   「没点就自己乱切到其他视频」P0事故)。根源多条叠加(代码实证):
+   (1)垃圾条扫描500ms:居中条被判垃圾(懒加载无src误判)就
+      scrollTop跳下一条+删条;重复/体育/占位清理删当前或上方条,
+      画面自己跳下一条;重复判定还按标题,同标题合法条被删。
+   (2)偏好重排每停稳搬当前条之后全部未看条(202后达800条DOM),
+      卡顿+下一条被换;817条全量测距扫描多处每tick跑。
+   (3)手动守卫被绕:内部.click()合成事件冒充点推荐授权;
+      pending15秒可反复用;看1-2条真实视频时recovery放行自动
+      重建;seen重试用捕获的原始函数绕守卫;壳内部直调重建后
+      无锚点恢复,scrollTop归零跳走。
+   (4)自动连播历史默认值可能已持久化true,播完自动进下一条,
+      用户没开过也乱切。204:未在菜单显式开过一律关,本条循环;
+      用户长按菜单开一次即记显式选择,之后尊重。
+   (5)公益插播滑动中插入移位;202每启动写flowBatch可能触发
+      壳批次重建。以上均源头改既有模块,不叠巡检,interval/
+      observer不变。保817/精选42/种子2500/账号/登录/旧UI,
+      只写播放设置autoNext一键(显式标记外)。 */
+(function(){'use strict';if(window.__NX204)return;window.__NX204=1;
+try{localStorage.setItem('nx204ver','4.18.204');}catch(e){}
+var reset=0;
+try{
+ if(localStorage.getItem('nx204autoNextExplicit')!=='1'){
+  var p={};try{p=JSON.parse(localStorage.getItem('nexcn.playback')
+   ||'{}')||{};}catch(e){}
+  if(p.autoNext===true){p.autoNext=false;reset=1;
+   localStorage.setItem('nexcn.playback',JSON.stringify(p));
+   try{if(window.NX_VIDEO_MENU&&NX_VIDEO_MENU.settings){
+    var st=NX_VIDEO_MENU.settings();
+    if(st&&st.play)st.play.autoNext=false;}}catch(e){}
+   document.querySelectorAll('.videoslide video').forEach(function(v){
+    try{v.loop=true;}catch(e){}});}}
+}catch(e){}
+window.NX204={ver:'4.18.204',autoNextReset:reset,
+ state:function(){return{ver:'4.18.204',autoNextReset:reset,
+  manualOnly:true,dataTouched:false};}};})();
+/*NX204_END*/
+
+/* NX205 4.18.205 P0乱跳转事故:推荐跳转段整段删了重写。
+   用户12:42-12:49连续跳转20次、卡顿没法下滑、重开更诡异,
+   「把这删了,全部重写」「跳转次数压到零」。
+   删:旧手动刷新模块整段(track700ms全量817测距/锚点回跳/
+   guardRebuild观察器/capAndHint500ms)、偏好重排搬DOM段、
+   公益清理scrollTop补偿。重写:单次手动令牌,只有真人点推荐
+   才刷新一笔,其余自动刷新/重建一律延后不执行;本段零
+   scrollTop/零删条/零搬条/零observer/零常驻interval。
+   204已删的垃圾跳条/重复删当前/合成click授权等保留。
+   保817/精选42/种子2500/账号/登录/旧UI,数据零触碰。 */
+(function(){'use strict';if(window.__NX205)return;window.__NX205=1;
+try{localStorage.setItem('nx205ver','4.18.205');}catch(e){}
+window.NX205={ver:'4.18.205',
+ state:function(){return{ver:'4.18.205',jumpSegmentRewritten:true,
+  programmaticScrollInGuard:false,manualOnly:true,
+  dataTouched:false};}};})();
+/*NX205_END*/
+
+/*235:206触发已并入203单层,此处不再叠层*/
+
+/* NX207 4.18.207 P0恶性bug审计修(候选,未下发真机未验)。
+   根源:三套长按状态机(197/203/206)叠加开菜单+多层click吞噬,
+   虚拟回归实证nx197Menu盖住203菜单遮罩,关不掉且吃点按。
+   删197触发/fallback与203触发,只留206一套触发+203完整菜单;
+   current/slideAt/PSA定位改offsetTop二分防深处漂移认错条;
+   手动守卫recovery看视口/不信任opts.manual/令牌突发窗;
+   failIds 60s过期,无候选停旧条防串音,detailOpen只认真可见;
+   atlas清理只删下方2屏外。保817/精选42/种子2500/账号/登录/
+   旧UI,数据零触碰,不新增interval/observer。 */
+(function(){'use strict';if(window.__NX207)return;window.__NX207=1;
+try{localStorage.setItem('nx207ver','4.18.207');}catch(e){}
+window.NX207={ver:'4.18.207',
+ state:function(){return{ver:'4.18.207',singleLongPress:true,
+  dataTouched:false};}};})();
+/*NX207_END*/
+
+/* NX208 4.18.208 候选(未下发,真机未验):维护/存储/同步/推荐单一
+   所有者,死代码删除,净interval/observer下降。保817/精选42/
+   PSA10(15-30min随机休息提醒,无限轮,不进推荐/主页,点赞保留,
+   评论可开,弹幕关)/种子2500/登录/旧UI;手动刷新;原比例contain;
+   画质540-1080p30;818+向上入池。诊断不回前台。 */
+(function(){'use strict';if(window.__NX208)return;window.__NX208=1;
+try{localStorage.setItem('nx208ver','4.18.208');}catch(e){}
+window.NX208={ver:'4.18.208',candidate:true,deployed:false,
+ state:function(){return{ver:'4.18.208',candidate:true,
+  deployed:false,realDeviceVerified:false,
+  maintSingleOwner:!!window.NX_MAINT208,
+  feat42:(window.__NX_FEAT42||[]).length,dataTouched:false};}};})();
+/*NX208_END*/
+
+/* NX209 4.18.209 候选(未下发,真机未验):长按菜单滑动根治+
+   208回归五P0+残留安全清单+gate Tier1/2。保817+/池810/
+   精选42/PSA10(15-30min随机休息提醒,无限轮,不进推荐/主页,
+   点赞保留,评论可开,弹幕关)/种子2500/登录/数据/旧UI;
+   手动刷新;原比例contain;画质540-1080p30;818+向上入池。
+   种子标识口径未动(用户决定),种子活动不冒充真人。诊断不回前台。 */
+(function(){'use strict';if(window.__NX209)return;window.__NX209=1;
+try{localStorage.setItem('nx209ver','4.18.209');}catch(e){}
+window.NX209={ver:'4.18.209',candidate:true,deployed:false,
+ state:function(){return{ver:'4.18.209',candidate:true,
+  deployed:false,realDeviceVerified:false,
+  menuOpen:!!window.__nxMenuOpen,
+  maintSingleOwner:!!window.NX_MAINT208,
+  feat42:(window.__NX_FEAT42||[]).length,dataTouched:false};}};})();
+/*NX209_END*/
+
+/*235:214拖动已并入203单层,此处不再叠层*/
 
 /*229:单层修复-游客直达/画面去糊/静默回滚通道;未下发真机未验*/
 (function(){'use strict';if(window.__NX229)return;window.__NX229=1;
-try{localStorage.removeItem('nx415.dismissedUpdate');}catch(e){}
 var intentAt=0;
 document.addEventListener('click',function(e){try{
  var t=e.target&&e.target.closest&&e.target.closest('#tabs [data-tab="me"],#tabs [data-tab="chat"],[data-like],[data-collect],[data-follow],[data-comment-send],.nx-rail-like,.nx-rail-collect,.nx-rail-comment,#publishBtn,[data-publish]');
@@ -17109,13 +17090,20 @@ function apply(){try{
 apply();
 document.addEventListener('DOMContentLoaded',apply);
 document.addEventListener('visibilitychange',function(){if(document.visibilityState==='visible')apply();});
-try{new MutationObserver(function(){apply();}).observe(document.documentElement,{attributes:true,subtree:true,attributeFilter:['hidden']});}catch(e){}
+/*235:尾部observer合一分发(229属性/230/231/234新增节点)*/
+window.__NX235_TAIL={attr:[apply],child:[]};
+try{new MutationObserver(function(ms){var added=[],attr=false;
+ ms.forEach(function(m){if(m.type==='attributes')attr=true;
+  if(m.addedNodes)m.addedNodes.forEach(function(n){added.push(n);});});
+ if(attr)window.__NX235_TAIL.attr.forEach(function(f){try{f();}catch(e){}});
+ if(added.length)window.__NX235_TAIL.child.forEach(function(f){try{f(added);}catch(e){}});
+}).observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['hidden']});}catch(e){}
+window.__NX235_STATE=function(){return{ver:'4.18.235',tailAttr:window.__NX235_TAIL.attr.length,tailChild:window.__NX235_TAIL.child.length};};
 window.__NX229_STATE=function(){return{ver:'4.18.229',guest:!token(),authHidden:!!(document.getElementById('authGate')||{}).hidden};};
 })();
 
 /*230:单层修复-seen报错文案/头像热力闪烁/弹幕右截断;未下发真机未验*/
 (function(){'use strict';if(window.__NX230)return;window.__NX230=1;
-try{localStorage.removeItem('nx415.dismissedUpdate');}catch(e){}
 /* seen形状净化:flowBatch及嵌套seen非数组一律补[]，防reading 'seen' */
 try{var raw=localStorage.getItem('nexcn.localdb');if(raw){var db=JSON.parse(raw),dirty=false;
  (function walk(o,d){if(!o||typeof o!=='object'||d>6)return;
@@ -17143,15 +17131,26 @@ function sweep(){try{css();
   if(el.children.length===0&&/reading 'seen'|Cannot read propert|privateAccount/.test(el.textContent||''))
    el.remove();}
 }catch(e){}}
+function sweepAdded(nodes){try{css();
+ nodes.forEach(function(n){try{
+  if(!n||n.nodeType!==1)return;
+  var els=[n];
+  if(n.querySelectorAll)n.querySelectorAll('div,span,p')
+   .forEach(function(el){els.push(el);});
+  els.forEach(function(el){
+   if(el.children&&el.children.length===0
+    &&/reading 'seen'|Cannot read propert|privateAccount/.test(el.textContent||''))
+    el.remove();});
+ }catch(e){}});
+}catch(e){}}
 sweep();
 document.addEventListener('DOMContentLoaded',sweep);
-try{new MutationObserver(function(){sweep();}).observe(document.documentElement,{childList:true,subtree:true});}catch(e){}
+try{if(window.__NX235_TAIL)window.__NX235_TAIL.child.push(sweepAdded);}catch(e){}
 window.__NX230_STATE=function(){return{ver:'4.18.230'};};
 })();
 
 /*231:单层-用户协议/隐私提示写明后台静默更新;未下发真机未验*/
 (function(){'use strict';if(window.__NX231)return;window.__NX231=1;
-try{localStorage.removeItem('nx415.dismissedUpdate');}catch(e){}
 var TXT='后台静默更新说明：为修复问题与保障安全，应用资源更新会在后台自动下载并应用，重启后生效，不弹窗提醒、不需要手动下载；更新可能占用少量内存与流量。覆盖安装会保留登录状态与本地数据，不会清除你的账号与作品。继续使用即表示你已知悉并同意上述更新方式，详见《用户服务协议》与《隐私政策》。';
 function add(el){try{
  if(!el||el.querySelector&&el.querySelector('.nx231silent'))return;
@@ -17171,9 +17170,25 @@ function sweep(){try{
      (el.className&&/modal|dialog|sheet|page|agreement|privacy|terms/i.test(String(el.className))))
    add(el);}
 }catch(e){}}
+function sweepAdded(nodes){try{
+ var hit=false;
+ nodes.forEach(function(n){try{
+  if(!n||n.nodeType!==1)return;
+  if(n.id==='authAgree'||(n.querySelector&&n.querySelector('#authAgree')))hit=true;
+  var el=n;
+  for(var d=0;el&&d<7;d++,el=el.parentElement){
+   var t=el.textContent||'';
+   if(el.children&&el.children.length>0&&t.length>200&&t.length<20000
+    &&/用户服务协议|用户协议|隐私政策/.test(t)
+    &&!/后台静默更新说明/.test(t)
+    &&el.className&&/modal|dialog|sheet|page|agreement|privacy|terms/i.test(String(el.className)))
+    hit=true;}
+ }catch(e){}});
+ if(hit)sweep();
+}catch(e){}}
 sweep();
 document.addEventListener('DOMContentLoaded',sweep);
-try{new MutationObserver(function(){sweep();}).observe(document.documentElement,{childList:true,subtree:true});}catch(e){}
+try{if(window.__NX235_TAIL)window.__NX235_TAIL.child.push(sweepAdded);}catch(e){}
 window.__NX231_STATE=function(){return{ver:'4.18.231',silentUpdateDisclosure:true};};
 })();
 
@@ -17187,7 +17202,6 @@ window.__NX231_STATE=function(){return{ver:'4.18.231',silentUpdateDisclosure:tru
  确定性洗牌;starter小循环已证实时静默重载一次(限1次/天);
  刷新青点#25f4ee改品牌紫+停跳动,去青色闪。数据/登录不动。*/
 (function(){'use strict';if(window.__NX232)return;window.__NX232=1;
-try{localStorage.removeItem('nx415.dismissedUpdate');}catch(e){}
 var T818=["滑雪日常", "三明治日常", "草地日常", "牛排日常", "烤盘日常", "迷彩日常", "睡觉日常", "手势日常", "走廊日常", "烤鸡日常", "一字马造型", "双马尾自拍", "长发女生自拍", "浇糖浆", "大饼卷肉摊位", "一起吃炸鸡", "后厨做菜", "老虎下水", "直发女生自拍", "黑猫办公椅", "红色毛衣日常", "夜晚双人舞", "往肉上撒料", "散落的纸张", "紫白球衣日常", "帘子后探出的爪子", "香脆烤皮特写", "桌边托腮日常", "杯装炒年糕", "金枪鱼寿司制作", "一桌家常菜", "后厨拿碗", "捆扎大肉块", "客厅电视游戏", "整只章鱼", "脚下地面", "切瓜备菜", "城市夜景", "一桌肉菜", "蓝布上的脚", "白裙造型", "夜晚自拍", "围巾自拍", "草地拍照", "白衣日常", "夜晚手机", "麦当劳鸡块", "雪山草甸", "火锅聚餐", "蝴蝶结自拍", "平底锅煎肉", "走廊三人合拍", "海边沙滩", "紫光自拍", "盘中酱菜特写", "室内摆拍日常", "开箱两盒披萨", "夜晚街头合影", "扶眼镜自拍", "走廊制服日常", "圣诞白板讲解", "大屏前仰头看", "女生笑着拿筷子", "夜晚路边站立", "捞面入调料碗", "抱着虎斑猫", "手机液态玻璃特写", "黑衣长发夜拍", "操场边一起吃饭", "绿色背带裤舞蹈", "台面上撕开保鲜膜备餐", "夜街里穿球衣的女孩", "夜里举着一条鱼", "手提烤战斧牛排", "暗光下黑色上衣自拍", "热气腾腾石锅肉饭", "铁盘雪花牛肉片", "自助餐台前打菜", "三文鱼寿司", "海苔叉烧拉面", "夜里的大树", "猫耳双人合拍", "户外手工做吃的", "猫耳斗篷站床上", "夜景塔下双人合拍", "室内对镜自拍日常", "夜路灯下的树影", "切烤肉", "夜里树下格纹裙", "举着法棍的男人", "室内长发微笑", "空木砧板特写", "灰围巾灯光下", "绿西装制服女生", "雨夜街道灯光", "白T女生挥手", "黑卫衣走老房子旁", "海边花园小路", "夜空下俯瞰城市灯火", "踩着雪往前走", "岩石间的绿植", "海边公路与海上风机", "夕阳下的户外舞台", "一束光下的小猫", "雨夜小巷路灯倒影", "雪原落日与远山", "山坡上翻倒的红车"],TOP818=["日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常"];
 var GATED={485:1,486:1,487:1,488:1,490:1,495:1,497:1};
 var LIB=924,POOL=917,tries=0,done=0,added=0,reloaded=0;
@@ -17280,68 +17294,7 @@ else setTimeout(run,400);
 window.__NX232_STATE=function(){return{ver:'4.18.232',pool:POOL,library:LIB,added:added,reloaded:reloaded};};
 })();
 
-/*233:单层-长按菜单无法下滑+卡顿;未下发真机未验
- 根源(代码实证):203面板CSS写死overflow-y:scroll!important+
- touch-action:pan-y!important(子元素亦然),214拖动层给面板设
- overflow:hidden/touchAction:none只是普通内联样式,被!important
- 压过永不生效。结果浏览器按pan-y接管竖向手势(原生滚动链在
- 壳WebView又被截断,录屏零位移),touchmove被取消/与transform
- 平移打架 -> 菜单滑不动+卡顿。另214内层包裹在首次触摸时才
- 做DOM手术,首拖必卡一帧。
- 修(单模块无interval/observer,不新增拖动所有者,仍214一套):
- CSS以!important夺回overflow:hidden+touch-action:none,手势全
- 交214 transform;打开菜单即预包裹内层+关闭钮(与214同构,
- 其touchstart见内层已在直接拖),首拖零手术;内层合成层提示减重绘。数据/登录/924不动。*/
-(function(){'use strict';if(window.__NX233)return;window.__NX233=1;
-try{localStorage.removeItem('nx415.dismissedUpdate');}catch(e){}
-function css(){try{if(document.getElementById('nx233css')||!document.head)return;
- var st=document.createElement('style');st.id='nx233css';
- st.textContent=
-  '#nx203Menu{contain:strict}'
-  +'#nx203Menu .nx203-panel{overflow:hidden!important;'
-  +'touch-action:none!important;overscroll-behavior:none!important;'
-  +'-webkit-overflow-scrolling:auto!important}'
-  +'#nx203Menu .nx203-panel *{touch-action:none!important}'
-  +'#nx203Menu .nx214-inner{will-change:transform;'
-  +'backface-visibility:hidden;padding-bottom:16px}'
-  +'#nx203Menu .nx203-row{transition:none!important}';
- document.head.appendChild(st);}catch(e){}}
-function close233(){try{
- if(window.NX214&&NX214.close){NX214.close();return;}
- var m=document.getElementById('nx203Menu');if(m)m.remove();
- if(document.body)document.body.classList.remove('nx203-open');
- window.__nxMenuOpen=false;}catch(e){}}
-function prepare(){try{
- var m=document.getElementById('nx203Menu');if(!m)return false;
- var panel=m.querySelector('.nx203-panel');if(!panel)return false;
- if(panel.querySelector(':scope > .nx214-inner'))return true;
- var inner=document.createElement('div');inner.className='nx214-inner';
- inner.style.cssText='will-change:transform;min-height:100%';
- while(panel.firstChild)inner.appendChild(panel.firstChild);
- panel.appendChild(inner);
- var btn=document.createElement('button');btn.type='button';
- btn.className='nx214-close';btn.textContent='✕';
- btn.setAttribute('aria-label','关闭');
- btn.style.cssText='position:absolute;top:10px;right:14px;z-index:5;'
-  +'width:38px;height:38px;border-radius:50%;border:0;'
-  +'background:rgba(255,255,255,.14);color:#fff;font-size:17px';
- btn.addEventListener('click',function(ev){ev.preventDefault();
-  ev.stopPropagation();close233();},true);
- panel.appendChild(btn);
- return true;}catch(e){return false;}}
-function wrap(){try{css();
- if(window.NX203&&NX203.open&&!NX203.open.__nx233wrap){
-  var orig=NX203.open;
-  var wrapped=function(slide){var r=orig.apply(this,arguments);
-   if(r)prepare();return r;};
-  wrapped.__nx233wrap=1;NX203.open=wrapped;}
-}catch(e){}}
-wrap();
-document.addEventListener('DOMContentLoaded',wrap);
-window.__NX233_STATE=function(){return{ver:'4.18.233',
- menuOpen:!!document.getElementById('nx203Menu'),
- prepared:!!document.querySelector('#nx203Menu .nx214-inner')};};
-})();
+/*235:233CSS/预包裹已并入203单层,此处不再叠层*/
 
 /*234:单层-黑启动+弹幕重叠跑题;未下发真机未验
  录屏cb5221d2逐帧:黑底logo启动约2.5s->黑信息流->出画面->
@@ -17356,7 +17309,6 @@ window.__NX233_STATE=function(){return{ver:'4.18.233',
  小节点删;弹幕入场同轨矩形重叠删新条,标题含方块/
  Minecraft而文案为城市句则换游戏句。数据/登录/924不动。*/
 (function(){'use strict';if(window.__NX234)return;window.__NX234=1;
-try{localStorage.removeItem('nx415.dismissedUpdate');}catch(e){}
 var CITY=['这个角度的城市太有感觉了','晚霞和灯光一起亮起来绝了',
  '城市的夜晚果然有魔力','水面倒影比实景还梦幻','这条街晚上肯定很热闹'];
 var GAME=['方块村庄的黄昏也太治愈了','这光影绝了','老玩家一眼就懂',
@@ -17415,9 +17367,8 @@ function scanNode(n){try{
   .forEach(fixItem);
 }catch(e){}}
 css();splash();
-try{new MutationObserver(function(ms){ms.forEach(function(m){
- m.addedNodes.forEach(scanNode);});})
- .observe(document.documentElement,{childList:true,subtree:true});}catch(e){}
+try{if(window.__NX235_TAIL)window.__NX235_TAIL.child.push(
+ function(added){added.forEach(scanNode);});}catch(e){}
 document.addEventListener('DOMContentLoaded',function(){css();splash();});
 window.__NX234_STATE=function(){return{ver:'4.18.234',
  splashOff:splashOff,overlapRemoved:removed,topicFixed:fixed};};
