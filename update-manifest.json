@@ -3,7 +3,7 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "6f3a0916c1bd58e2a770ee63953f813fb2ff3aee9e52200512c3cda033d43f52",
+      "hash": "1499a14c1d40f38ab1f50851b75d7a281ad7361b7a8bc787cbdb71095a2d7ca1",
       "mirrors": [
         "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
@@ -11,14 +11,14 @@
         "https://fastly.jsdelivr.net/gh/panpan88565-crypto/nexora-china-app@main/maint-20261216.js"
       ],
       "path": "maint-20261216.js",
-      "size": 989129,
+      "size": 1007478,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     }
   ],
-  "generatedAt": "2026-12-20T12:31:00+08:00",
+  "generatedAt": "2026-12-20T12:34:00+08:00",
   "minShellVersion": 36,
-  "notes": "这次更新：推荐里的视频更全了，不会再轻易划到底。登录和你的内容都会保留。",
-  "resourceVersion": "4.18.202",
+  "notes": "这次更新：长按视频的菜单回来了，自动连播、倍速这些都在里面。登录和你的内容都会保留。",
+  "resourceVersion": "4.18.203",
   "shellVersion": 87,
   "targetVersion": "4.18.21",
   "updatePolicy": {
