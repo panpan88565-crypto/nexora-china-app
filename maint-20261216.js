@@ -1,3 +1,4 @@
+/*213:弹幕主题词净化(删弹/热力助推前缀,种子按标题自行发表不偏题)+弹幕层统一裁剪到contain画面矩形(无尺寸时隐藏待tick重裁,不进黑带);含212启动动画/211公益多线/210全部。未下发真机未验*/
 /*210候选(未下发,真机未验):长按菜单JS拖动滚动(209真机原生滚动链被截断)+弹幕单所有者三轨分配/裁剪到视频画面/切换清残影+209回归B修复(维护health不投票/队列只去重幂等/退出确认后才删备份/壳登录只认登录跃迁/档案keepalive复位/池pending过期不铸手动令牌/精选完整网格绑定)+残留C安全清单(A1窗口化/A3种子抽象头像/A8删profile轮询/A9相机muted恢复/A10公益看板块/A12省流不覆写/A4手动令牌不导出)。保924(828-924待入库包下发,未上线)/池917/精选43/PSA10(15-30min随机休息提醒,无限轮,不进推荐/主页,点赞保留,评论可开,弹幕关)/种子2500/登录/数据/旧UI,手动刷新,原比例contain,540-1080p30。含209全部有效修复。*/
 /*195:后台零偷跑+切换黑屏封面+破图白边删干净(封面未加载不显形,全链失败删节点)+所有视频原比例原画质写死(contain恒定,原画/cap1080p30首位,最低540无360);含194全部;保817/精选42/种子2500/账号/登录/旧UI;未下发真机未验*/
 /* NX210 存储单一所有者(文件头,先于全部模块;209守卫源头改):
@@ -604,9 +605,9 @@ window.NX_DOWNTIME49={check:check,decide:decide,exitApp:exitApp,
         var item=doc.querySelector("item");if(!item)return;
         var g=function(t){var e=item.getElementsByTagName(t)[0];return e?e.textContent.trim():"";};
         var title=g("title"),link=g("link"),at=new Date(g("pubDate")).getTime();
-        if(!title||!link||!(Date.now()-at<48*3600e3))return;
+        if(!title||!link||!/^https:\/\//.test(link)||!(Date.now()-at<48*3600e3))return;
         a.href=link;a.target="_blank";a.rel="noopener";a.classList.remove("nx-exp-unavail");
-        a.innerHTML="<span><b class='nx-exp-src'>"+src+"</b> "+title.replace(/</g,"&lt;")+"</span>";
+        a.innerHTML="<span><b class='nx-exp-src'>"+src+"</b> "+title.replace(/&/g,"&amp;").replace(/</g,"&lt;")+"</span>";
       }).catch(function(){});});
     /* 体育混排:同标题/连续体育图文只留第一张,其余移除让视频轮播进来 */
     var seen={},prevSports=false;
@@ -1365,7 +1366,7 @@ window.NX_DOWNTIME49={check:check,decide:decide,exitApp:exitApp,
    if(on){if(v.paused)v.preload="metadata";trySwap(v);}
    else{v.preload=(window.NX_SINGLE_PLAYER&&v===NX_SINGLE_PLAYER.current())?"auto":"metadata";}});
   if(on)document.querySelectorAll("img").forEach(function(im){
-   if(!im.loading)im.loading="lazy";im.decoding="async";});
+   if(!im.getAttribute("loading"))im.loading="lazy";im.decoding="async";});
   if(on&&mode==="auto"&&!toasted){toasted=true;toast("弱网环境，已自动开启省流模式");}
   if(!on)toasted=false;}
  function renderUI(){var box=document.getElementById("nxLowDataCard");if(!box)return;
@@ -1647,10 +1648,14 @@ window.NX_DOWNTIME49={check:check,decide:decide,exitApp:exitApp,
   if(!v||typeof v!=="object")return v;
   var o={},k;for(k in v)o[k]=v[k];
   if(!o.frameRate)o.frameRate={ideal:30,max:30};
+  else if(typeof o.frameRate==="number")o.frameRate={ideal:Math.min(o.frameRate,30),max:30};
+  else if(typeof o.frameRate==="object")o.frameRate=Object.assign({},o.frameRate,{max:Math.min(o.frameRate.max||30,30)});
   if(!o.width)o.width={ideal:1280,max:1920};
-  else if(typeof o.width==="object"&&!o.width.max)o.width=Object.assign({},o.width,{max:1920});
+  else if(typeof o.width==="number")o.width={ideal:Math.min(o.width,1920),max:1920};
+  else if(typeof o.width==="object")o.width=Object.assign({},o.width,{max:Math.min(o.width.max||1920,1920)});
   if(!o.height)o.height={ideal:720,max:1080};
-  else if(typeof o.height==="object"&&!o.height.max)o.height=Object.assign({},o.height,{max:1080});
+  else if(typeof o.height==="number")o.height={ideal:Math.min(o.height,1080),max:1080};
+  else if(typeof o.height==="object")o.height=Object.assign({},o.height,{max:Math.min(o.height.max||1080,1080)});
   if(!o.resizeMode)o.resizeMode={ideal:"crop-and-scale"};
   return o;}
  function norm(c){
@@ -5291,7 +5296,7 @@ setInterval(function(){try{
  try{var curPsa211=currentSlide();
   if(curPsa211&&isPsaSlide(curPsa211)){
    var pv211=curPsa211.querySelector('video');
-   if(pv211&&pv211.paused&&!pv211.ended){
+   if(pv211&&pv211.paused&&!pv211.ended&&!window.__nxUserPaused&&!window.__nxAppBackground&&curPsa211.dataset.nxUserPaused!=='1'){
     pv211.muted=false;pv211.preload='auto';
     var pp211=pv211.play();if(pp211&&pp211.catch)pp211.catch(function(){
      try{pv211.muted=true;var pp2=pv211.play();
@@ -7561,8 +7566,7 @@ function handleAuth(mode){
  if(agree&&!agree.checked){
   authMsg('请先勾选同意《用户服务协议》。');return;}
  var capEl=$('authCaptcha');
- if(capAns!=null&&capEl&&String(capEl.value||'').trim()!==''&&
-    Number(capEl.value)!==capAns){
+ if(capAns!=null&&capEl&&(String(capEl.value||'').trim()===''||Number(capEl.value)!==capAns)){
   authMsg('验证码不对，已换一题，请重新填。');
   var c=newCaptcha();var q=$('captchaQ');
   if(q)q.textContent='验证码：'+c.q;capEl.value='';return;}
@@ -10360,7 +10364,7 @@ function killBadges(){try{
   if(o&&o.remove)o.remove();}
  if(document.querySelectorAll){
   var all=document.querySelectorAll('[id^="nx"][id$="badge"]');
-  for(var i=0;i<all.length;i++)if(all[i].remove)all[i].remove();}
+  for(var i=0;i<all.length;i++)if(all[i].id!=='nxMsgBadge'&&all[i].remove)all[i].remove();}
 }catch(e){}}
 
 /* 二、顶栏 Group buy:英文标签中间加两个空格
@@ -15528,7 +15532,11 @@ var TOPICS=[
  ['game',/方块|Minecraft|像素|游戏|电竞|键盘|折叠屏|机器人|特效|动画|动漫|cos|女仆|和服|汉服|格裙|穿搭|自拍|舞蹈|手势舞|变装|造型/],
  ['music',/歌|音乐|弹吉他|拉小提琴|舞台|乐队|rap|唱/],
  ['sport',/健身|运动|跑步|夜跑|骑行|摩托|机车|轮滑|球场|钓鱼|滑雪/]];
-function classify(text){var t=String(text||'');
+function cleanTitle213(t){return String(t||'')
+ .replace(/弹\s*\uD83D\uDD25\s*(共\d+次)?热力助推\s*\u203A/g,'')
+ .replace(/(共\d+次)?热力助推\s*\u203A?/g,'')
+ .replace(/^弹(?=\S)/,'').replace(/@\S+/g,'').trim();}
+function classify(text){var t=cleanTitle213(text);
  for(var i=0;i<TOPICS.length;i++)if(TOPICS[i][1].test(t))return TOPICS[i][0];
  return 'life';}
 var LINES={
@@ -15546,7 +15554,7 @@ var LINES={
  life:['{k}这日常看着好舒服','{k}生活气息拉满','{k}平平淡淡才是真','{k}让我想起小时候','记录{k}的人最浪漫','{k}这瞬间抓得好','看着{k}就笑了','{k}的日子就该这样慢慢过','{k}这个画面好有烟火气','{k}越简单越动人']};
 var TAILS=['','！','哈哈','，真的','，谁懂啊','，爱了','，绝了','，下次还看'];
 var NOUN210=/兔狲|猞猁|驼鹿|长颈鹿|羊驼|海豹|企鹅|鹦鹉|仓鼠|浣熊|熊猫|老虎|狮子|雪豹|豹|鹿|兔|鸡|鸭|鹅|马|牛|羊|猪|鱼|虾|蟹|章鱼|乌龟|孔雀|变色龙|鳄鱼|白鹭|狐狸|猫|狗|柴犬|金毛|哈士奇|德牧|拉面|拌面|炒面|火锅|烧烤|蛋糕|寿司|饺子|包子|西瓜|牛排|芝士|辣椒|汉堡|披萨|咖啡|奶茶|雪山|滑雪|极光|海岛|沙滩|瀑布|云海|日出|日落|晚霞|夜市|地铁|机场|古镇|老街|方块|像素|机器人|键盘|和服|汉服|格裙|吉他|小提琴|摩托|机车|钓鱼|健身/;
-function keyOf210(title){var t=String(title||'')
+function keyOf210(title){var t=cleanTitle213(title)
   .replace(/[｜|#].*$/,'').trim();
  var m=t.match(NOUN210);
  if(m){var one={'猫':'小猫','狗':'小狗','马':'马儿','兔':'小兔',
@@ -15560,6 +15568,7 @@ function keyOf210(title){var t=String(title||'')
 function topicLine(title,seed){
  /*210:评论/弹幕从标题实际主题生成({k}=标题关键词),
    删通用模板池(打卡/笑死/前方高能等),风格随种子变*/
+ title=cleanTitle213(title);
  var cat=classify(title);
  var k=keyOf210(title);
  var line=pick(LINES[cat]||LINES.life,seed+'|'+title);
@@ -15657,8 +15666,14 @@ try{var st=document.createElement('style');st.id='nx192Style';
 /* 四、弹幕入口:公益禁用,普通贴题改写+限流防重叠 */
 var lastDmBySlide={};
 function slideTitle(slide){try{
- var cap=slide.querySelector('.nx-caption,.videometa');
- return cap?cap.textContent.trim():'';}catch(e){return '';}}
+ var cap=slide.querySelector('.nx-caption');
+ if(cap&&cap.textContent.trim())return cleanTitle213(cap.textContent);
+ var meta=slide.querySelector('.videometa');
+ if(!meta)return '';
+ var cl=meta.cloneNode(true);
+ cl.querySelectorAll('button,.nx183-heat,[class*=heat],a').forEach(
+  function(el){el.remove();});
+ return cleanTitle213(cl.textContent);}catch(e){return '';}}
 /*210 P0-2 弹幕单一所有者(NX192):三轨分配+入场间隔按文本宽/
    统一速度算,占用轨不spawn(同轨bbox不重叠);层裁剪到contain
    实际画面矩形,不溢黑带/顶栏;公益禁弹幕;186节流/去重/
@@ -15675,7 +15690,13 @@ function dmVideoRect210(slide){try{
  if(!vw||!vh){var img=slide.querySelector(
    'img.nx-poster,img.nx-slide-img');
   if(img){vw=img.naturalWidth;vh=img.naturalHeight;}}
- if(!vw||!vh||!sr.width||!sr.height)return sr;
+ if(!vw||!vh){var el=v||slide.querySelector(
+   'img.nx-poster,img.nx-slide-img');
+  if(el){var er=el.getBoundingClientRect();
+   if(er.width>40&&er.height>40&&er.height<sr.height-8)
+    return er;}
+  return null;}
+ if(!sr.width||!sr.height)return null;
  var scale=Math.min(sr.width/vw,sr.height/vh);
  var w=vw*scale,h=vh*scale;
  return{left:sr.left+(sr.width-w)/2,
@@ -15687,7 +15708,10 @@ function dmClipLayer210(slide){try{
  var layer=slide&&slide.querySelector('.nx-danmaku-layer');
  if(!layer)return null;
  var sr=slide.getBoundingClientRect();
- var vr=dmVideoRect210(slide);if(!vr)return layer;
+ var vr=dmVideoRect210(slide);
+ if(!vr){layer.style.setProperty('opacity','0','important');
+  return layer;}
+ layer.style.setProperty('opacity','1','important');
  var safeTop=54;/*顶栏下沿,弹幕不压顶栏*/
  var top=Math.max(vr.top,sr.top+safeTop);
  var height=Math.min(66,Math.max(0,vr.bottom-top));
@@ -15779,7 +15803,9 @@ function wrapSpawn(){try{
    if(!fresh&&layer.lastElementChild
     &&!layer.lastElementChild.dataset.nx210Lane)
     fresh=layer.lastElementChild;
-   if(fresh)dmPlace210(layer,fresh,lane,estW);
+   if(fresh){try{fresh.textContent=cleanTitle213(
+     fresh.textContent);}catch(e){}
+    dmPlace210(layer,fresh,lane,estW);}
    return r;
   }catch(e){return orig.call(self,slide,text,mine);}};
  NX_VIDEO_MENU.__nx192wrap=1;
@@ -17561,4 +17587,130 @@ window.NX210={ver:'4.18.210',candidate:true,deployed:false,
  (document.body||document.documentElement).appendChild(c);
  setTimeout(function(){c.style.opacity='0';},1600);
  setTimeout(function(){c.remove();},2000);
+})();
+
+/* NX214 4.18.214 长按菜单真机仍无法滑动+无法退出(用户2026-12-20
+   15:56录屏,212已含210 JS拖动仍零位移)。
+   根源判断:热更新未整页重载时__NX203守卫使新版菜单模块整段
+   跳过,旧版openMenu建的面板没有210拖动绑定;且壳手势可能截断
+   面板touchmove/scrollTop。214独立模块(新守卫,热更新必注册):
+   document捕获阶段接管#nx203Menu面板触摸,transform平移内层
+   (不依赖原生滚动链/scrollTop),位移>8吞click防误触,行/开关
+   点按放行;遮罩点按/关闭钮/返回(popstate)/Esc均可退出并解锁。
+   无新interval/observer,数据零触碰。 */
+(function(){'use strict';if(window.__NX214)return;window.__NX214=1;
+try{localStorage.setItem('nx214ver','4.18.214');}catch(e){}
+var drag=null,suppressUntil=0,momId=0,vel=0;
+function menu(){return document.getElementById('nx203Menu');}
+function close214(){try{var m=menu();if(m)m.remove();
+ var old=document.getElementById('nx197Menu');if(old)old.remove();
+ if(document.body)document.body.classList.remove('nx203-open');
+ window.__nxMenuOpen=false;}catch(e){}}
+function innerOf(panel){try{
+ var inner=panel.querySelector(':scope > .nx214-inner');
+ if(inner)return inner;
+ inner=document.createElement('div');inner.className='nx214-inner';
+ inner.style.cssText='will-change:transform;min-height:100%';
+ while(panel.firstChild)inner.appendChild(panel.firstChild);
+ panel.appendChild(inner);
+ panel.style.setProperty('overflow','hidden','important');
+ panel.style.setProperty('touch-action','none','important');
+ var btn=document.createElement('button');btn.type='button';
+ btn.className='nx214-close';btn.textContent='✕';
+ btn.setAttribute('aria-label','关闭');
+ btn.style.cssText='position:absolute;top:10px;right:14px;z-index:5;'
+  +'width:38px;height:38px;border-radius:50%;border:0;'
+  +'background:rgba(255,255,255,.14);color:#fff;font-size:17px';
+ btn.addEventListener('click',function(ev){ev.preventDefault();
+  ev.stopPropagation();close214();},true);
+ panel.appendChild(btn);
+ return inner;}catch(e){return null;}}
+function offsetOf(inner){try{
+ var t=inner.style.transform||'';
+ var m=/translateY\((-?[\d.]+)px\)/.exec(t);
+ return m?parseFloat(m[1]):0;}catch(e){return 0;}}
+function clampOff(panel,inner,off){try{
+ var max=Math.max(0,inner.scrollHeight-panel.clientHeight);
+ return Math.max(-max,Math.min(0,off));}catch(e){return off;}}
+function applyOff(panel,inner,off){
+ inner.style.transform='translateY('+clampOff(panel,inner,off)+'px)';}
+function ptY(e){var t=(e.touches&&e.touches[0])
+ ||(e.changedTouches&&e.changedTouches[0])||e;
+ return t?(t.clientY||0):0;}
+function inPanel(e){var m=menu();if(!m)return null;
+ var panel=m.querySelector('.nx203-panel');if(!panel)return null;
+ var t=e.target;
+ if(t&&panel.contains(t))return{menu:m,panel:panel};
+ return null;}
+function stopMom(){if(momId){cancelAnimationFrame(momId);momId=0;}}
+document.addEventListener('touchstart',function(e){try{
+ var m=menu();if(!m)return;
+ if(m.dataset&&!m.dataset.nx214hist){m.dataset.nx214hist='1';
+  try{history.pushState({nx214menu:1},'');}catch(err){}}
+ var hit=inPanel(e);if(!hit)return;
+ if(e.target&&e.target.closest
+  &&e.target.closest('.nx214-close'))return;
+ var inner=innerOf(hit.panel);if(!inner)return;
+ stopMom();vel=0;
+ drag={panel:hit.panel,inner:inner,startY:ptY(e),lastY:ptY(e),
+  lastT:Date.now(),base:offsetOf(inner),moved:0};
+}catch(err){}},true);
+document.addEventListener('touchmove',function(e){try{
+ if(!drag)return;
+ var y=ptY(e),now=Date.now(),dy=y-drag.lastY;
+ drag.moved=Math.max(drag.moved,Math.abs(y-drag.startY));
+ if(drag.moved>4){
+  applyOff(drag.panel,drag.inner,drag.base+(y-drag.startY));
+  if(now>drag.lastT)vel=dy/(now-drag.lastT);
+  e.preventDefault();e.stopPropagation();
+  if(e.stopImmediatePropagation)e.stopImmediatePropagation();}
+ drag.lastY=y;drag.lastT=now;
+}catch(err){}},{capture:true,passive:false});
+function endDrag(e){try{
+ if(!drag)return;
+ var d=drag;drag=null;
+ if(d.moved>8){suppressUntil=Date.now()+700;
+  var v=vel;vel=0;
+  if(Math.abs(v)>0.08){
+   var panel=d.panel,inner=d.inner;
+   var step=function(){
+    var cur=offsetOf(inner);
+    var nxt=clampOff(panel,inner,cur+v*16);
+    inner.style.transform='translateY('+nxt+'px)';
+    v*=0.92;
+    if(Math.abs(v)>0.02&&nxt!==cur&&menu())
+     momId=requestAnimationFrame(step);
+    else momId=0;};
+   momId=requestAnimationFrame(step);}}
+ /*遮罩点按退出:落点在菜单内但面板外*/
+ var m=menu();
+ if(m&&d.moved<=8&&e&&e.target&&m.contains(e.target)
+  &&!d.panel.contains(e.target))close214();
+}catch(err){}}
+document.addEventListener('touchend',function(e){try{
+ var m=menu();
+ if(!drag&&m&&e.target&&m.contains(e.target)){
+  var panel=m.querySelector('.nx203-panel');
+  if(panel&&!panel.contains(e.target)){
+   e.preventDefault();e.stopPropagation();close214();return;}}
+ endDrag(e);}catch(err){}},{capture:true,passive:false});
+document.addEventListener('touchcancel',endDrag,true);
+document.addEventListener('click',function(e){try{
+ var m=menu();if(!m)return;
+ if(Date.now()<suppressUntil&&e.target&&m.contains(e.target)){
+  e.preventDefault();e.stopPropagation();
+  if(e.stopImmediatePropagation)e.stopImmediatePropagation();return;}
+ var panel=m.querySelector('.nx203-panel');
+ if(panel&&e.target&&m.contains(e.target)
+  &&!panel.contains(e.target)){
+  e.preventDefault();e.stopPropagation();close214();}
+}catch(err){}},true);
+window.addEventListener('popstate',function(){try{
+ if(menu())close214();}catch(e){}});
+document.addEventListener('keydown',function(e){try{
+ if(e.key==='Escape'&&menu())close214();}catch(err){}},true);
+try{if(window.NX203)NX203.close=close214;}catch(e){}
+window.NX214={ver:'4.18.214',close:close214,
+ state:function(){return{ver:'4.18.214',menuOpen:!!menu(),
+  dataTouched:false};}};
 })();
