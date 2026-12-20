@@ -3,7 +3,7 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "35504b31ca3b6d9a7c3e21dd290253906974fc9ec596ad73fa591bb598cab55a",
+      "hash": "447a73d3cf05bcd35d73cfe7c6a38efd8d05aac5eaf6be76351a625e4da7ee7a",
       "mirrors": [
         "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
@@ -11,14 +11,14 @@
         "https://fastly.jsdelivr.net/gh/panpan88565-crypto/nexora-china-app@main/maint-20261216.js"
       ],
       "path": "maint-20261216.js",
-      "size": 981536,
+      "size": 983432,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     }
   ],
-  "generatedAt": "2026-12-20T12:04:00+08:00",
+  "generatedAt": "2026-12-20T12:14:00+08:00",
   "minShellVersion": 36,
-  "notes": "这次更新：打开不会再跳回之前看过的视频。登录和你的内容都会保留。",
-  "resourceVersion": "4.18.198",
+  "notes": "这次更新：滑动后画面和信息显示更稳定，作者头像显示更完整。登录和你的内容都会保留。",
+  "resourceVersion": "4.18.199",
   "shellVersion": 87,
   "targetVersion": "4.18.21",
   "updatePolicy": {
