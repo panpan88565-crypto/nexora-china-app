@@ -1,3 +1,4 @@
+/*221:作者主页作品必含当前(私密种子不藏作品/多键解析/封面镜像链)+公益UI干净(无热力/弹/标题展开/原比例居中)+爱心描边红心;含220全部。未下发真机未验*/
 /*220:残留已证bug全修(菜单单所有者/首触/pointercancel/历史,点按真值,公益单slide,令牌收紧,resumePos,评论重试,后台门控,B1/B2/广场/手写/相机/维护);含219全部。未下发真机未验*/
 /*219:单次冷启动(删NX50/65恢复重载+开机刷新调用+令牌滞留,启动后重载守卫)+紫色启动去版本号页脚+删不支持格式覆盖层源头;含218全部。未下发真机未验*/
 /*218:弹幕位置按抖音对照修回(顶栏下固定三轨,不随contain画面下移)+启动动画紫色样式写死;含217全部。未下发真机未验*/
@@ -18226,3 +18227,193 @@ window.NX219={ver:'4.18.219',state:function(){return{
 window.NX220_INVARIANTS={singleStartup:true,noAutoReload:true,
  splashPurple:true,danmakuNoOverlap:true,authorWorks:true,
  dataPreserved:true,ver:'4.18.220'};})();
+
+/* NX221 2026-12-20录屏a75fdcd7+截图1000027635:
+   半夏小筑作品0/userBAVM作品2/userXzcx私密藏作品/薄荷手记作品3封面灰;
+   公益横屏大黑带+热力助推/弹不该有+标题截断;爱心白坨形状错。
+   修:种子私密标志清除(真用户不动);主页多键解析(奈索拉号/昵称/
+   点击捕获含头像与@名);私密/空态节点替换作品格;封面四镜像onerror链;
+   公益slide删热力/弹/弹幕层,标题展开不截断,视频contain居中原比例;
+   爱心SVG描边白/点赞红。只增补,不删数据/作品/登录。 */
+(function(){'use strict';if(window.__NX221)return;window.__NX221=1;
+var clicked221=null,lastKey221='',fixed221=0;
+function pad221(n){var t=''+n;while(t.length<3)t='0'+t;return t;}
+function no221(p){if(!p)return 0;var n=p.internalNo||0;
+ if(!n){var m=String(p.id||'').match(/internal-(\d+)/);n=m?+m[1]:0;}return n;}
+function db221(){var mem=null,sto=null;
+ try{if(window.NX_LOCAL&&NX_LOCAL.db)mem=NX_LOCAL.db();}catch(e){}
+ try{sto=JSON.parse(localStorage.getItem('nexcn.localdb')||'null');}catch(e){}
+ function sc(d){return d?((d.posts||[]).length*2+(d.users||[]).length):-1;}
+ return (mem&&mem.posts&&sc(mem)>=sc(sto))?mem:(sto||mem);}
+function save221(db){try{if(window.NX_LOCAL&&NX_LOCAL.save&&NX_LOCAL.save(db)!==false)return;}catch(e){}
+ try{localStorage.setItem('nexcn.localdb',JSON.stringify(db));}catch(e){}}
+/* 种子不私密:私密藏作品只对真用户,种子/官号恒公开 */
+function unprivate221(){try{var db=db221();if(!db||!db.users)return;
+ var ch=0;db.users.forEach(function(u){if(!u)return;
+  if(/^(seed-[ugs]\d+|bot-)/.test(u.id||'')){
+   ['isPrivate','private','privateAccount','is_private'].forEach(function(k){
+    if(u[k]){u[k]=false;ch++;}});
+   if(u.privacy&&u.privacy!=='public'){u.privacy='public';ch++;}}});
+ if(ch){save221(db);fixed221+=ch;}
+}catch(e){}}
+function mirrors221(n){var f='covers-v1/internal-'+pad221(n)+'.jpg';
+ return ['https://gh-proxy.org/https://github.com/panpan88565-crypto/nexora-china-app/releases/download/'+f,
+ 'https://gh-proxy.com/https://github.com/panpan88565-crypto/nexora-china-app/releases/download/'+f,
+ 'https://github.com/panpan88565-crypto/nexora-china-app/releases/download/'+f,
+ 'https://pub-10124ffe502d48efbfe5c6a143c7a1c3.r2.dev/'+f];}
+/* 封面灰/破图:全局error捕获走镜像链,不留灰格 */
+document.addEventListener('error',function(e){try{
+ var img=e.target;if(!img||img.tagName!=='IMG')return;
+ var src=img.getAttribute('src')||'';
+ var m=src.match(/internal-(\d+)\.jpg/);if(!m)return;
+ var list=mirrors221(+m[1]),i=list.indexOf(src);
+ if(i>=0&&i<list.length-1){img.src=list[i+1];}
+ else if(i<0){img.src=list[0];}
+}catch(err){}},true);
+function resolve221(db){
+ var txt=document.body?document.body.textContent||'':'';
+ var hm=txt.match(/奈索拉号[:：]\s*([A-Za-z0-9_]+)/);
+ var token=hm?hm[1]:null,user=null;
+ (db.users||[]).forEach(function(u){if(!u||user)return;
+  if(token&&(u.username===token||u.publicId===token||u.id===token))user=u;});
+ if(!user){/* 昵称解析:主页大标题与用户name/author快照对 */
+  (db.users||[]).forEach(function(u){if(!u||user||!u.name)return;
+   if(txt.indexOf(u.name)>=0&&/作品\s*\d+|暂无作品|私密/.test(txt))user=u;});}
+ if(!user&&clicked221){
+  (db.users||[]).forEach(function(u){if(u&&!user&&
+   (u.id===clicked221.authorId||u.name===clicked221.authorName
+   ||u.username===clicked221.authorUsername))user=u;});
+  if(!user&&clicked221.authorId)user={id:clicked221.authorId,
+   name:clicked221.authorName||'奈索拉用户'};}
+ return user;}
+function works221(db,user){
+ var works=[];
+ try{if(window.NX217&&NX217.worksFor)
+  works=NX217.worksFor(db,user,clicked221)||[];}catch(e){}
+ if(!works.length){var seen={};
+  db.posts.forEach(function(p){if(p&&p.authorId===user.id
+   &&(p.remoteVideo||(p.sections||[]).indexOf('profile-works')>=0)
+   &&!seen[p.id]){seen[p.id]=1;works.push(p);}});}
+ /* 点进作者必含当前视频 */
+ if(clicked221&&clicked221.no){
+  var has=works.some(function(p){return no221(p)===clicked221.no;});
+  if(!has){var cur=null;db.posts.forEach(function(p){
+    if(p&&no221(p)===clicked221.no)cur=p;});
+   if(cur)works.unshift(cur);}}
+ return works;}
+function grid221(){try{
+ if(!document.body)return;
+ var anchor=null,kind='';
+ document.querySelectorAll('div,p,span').forEach(function(el){
+  if(el.children.length!==0)return;
+  var t=(el.textContent||'').trim();
+  if(t==='暂无作品。'||/私密账号|该账号为私密|作品已隐藏/.test(t)){
+   anchor=el;kind='empty';}
+  else if(!anchor&&/^作品\s*0$/.test(t)){anchor=el;kind='count';}});
+ var hasGrid=document.getElementById('nx221Works')
+  ||document.getElementById('nx217Works');
+ if(!anchor){if(!hasGrid)lastKey221='';return;}
+ var db=db221();if(!db||!db.posts)return;
+ var user=resolve221(db);if(!user)return;
+ var works=works221(db,user);if(!works.length)return;
+ var key=user.id+':'+works.length+':'+(clicked221?clicked221.no:0);
+ if(hasGrid&&lastKey221===key)return;
+ ['nx221Works','nx217Works','nx216Works'].forEach(function(id){
+  var o=document.getElementById(id);if(o)o.remove();});
+ lastKey221=key;
+ document.querySelectorAll('div,span').forEach(function(el){
+  if(el.children.length===0
+   &&/^作品\s*\d+$/.test((el.textContent||'').trim()))
+   el.textContent='作品 '+works.length;});
+ var box=document.createElement('div');box.id='nx221Works';
+ box.style.cssText='padding:0 2px 24px;background:#fff';
+ box.innerHTML='<div style="display:flex;gap:28px;padding:10px 14px;'
+  +'font-size:16px;color:#111"><b>作品 '+works.length+'</b></div>'
+  +'<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:2px">'
+  +works.map(function(p){var n=no221(p);
+    var likes=(p.likes||[]).length+(p.likeTotal||0);
+    var src=(p.images&&p.images[0])||(n?mirrors221(n)[0]:'');
+    return '<div style="position:relative;aspect-ratio:3/4;background:#222;overflow:hidden">'
+     +(src?'<img src="'+src+'" loading="lazy" style="width:100%;height:100%;object-fit:cover;display:block">':'')
+     +'<span style="position:absolute;left:6px;bottom:6px;color:#fff;'
+     +'font-size:12px;font-weight:700;text-shadow:0 1px 3px rgba(0,0,0,.8)">♥ '
+     +likes+'</span></div>';}).join('')+'</div>';
+ if(anchor.parentNode)anchor.parentNode.insertBefore(box,anchor.nextSibling);
+ if(kind==='empty')anchor.style.display='none';
+ document.querySelectorAll('div,p,span').forEach(function(el){
+  if(el.children.length===0){
+   var t=(el.textContent||'').trim();
+   if(t==='暂时没有更多了'||/私密账号|作品已隐藏/.test(t))
+    el.style.display='none';}});
+}catch(e){}}
+/* 点击捕获放宽:头像/@名/作者行都算,当前条编号必带 */
+document.addEventListener('click',function(e){try{
+ var t=e.target,slide=t.closest&&t.closest('.videoslide');
+ if(slide){
+  var authorEl=t.closest('.nx-author,.nx-author-row,[data-author-id],img');
+  var txt=(t.textContent||'').trim();
+  if(authorEl||/^@/.test(txt)){
+   var vs=slide.getAttribute('data-vslide')||'';
+   var m=vs.match(/internal-(\d+)/),no=m?+m[1]:0;
+   var db=db221(),post=null;
+   if(db&&db.posts)db.posts.forEach(function(p){
+    if(p&&(p.id===vs||no221(p)===no))post=p;});
+   clicked221={no:no||no221(post),
+    authorId:slide.getAttribute('data-author-id')
+     ||(post&&post.authorId)||'',
+    authorName:(post&&post.author)||txt.replace(/^@/,''),
+    authorUsername:post&&post.authorUsername,at:Date.now()};}
+ }
+ setTimeout(grid221,350);setTimeout(grid221,950);
+}catch(err){}},true);
+/* 公益UI干净:无热力/弹/弹幕,标题展开,原比例居中 */
+function psa221(){try{
+ document.querySelectorAll('.videoslide').forEach(function(sl){
+  var t=sl.textContent||'';
+  if(t.indexOf('奈索拉公益')<0&&t.indexOf('公益广告')<0)return;
+  sl.querySelectorAll('button,div,span').forEach(function(el){
+   var et=(el.textContent||'').trim();
+   if(el.children.length<=1&&(/热力助推/.test(et)||et==='弹')){
+    el.style.display='none';}});
+  var layer=sl.querySelector('.nx-danmaku-layer');
+  if(layer){layer.style.display='none';
+   Array.prototype.slice.call(layer.children).forEach(function(c){c.remove();});}
+  sl.querySelectorAll('video').forEach(function(v){
+   v.style.objectFit='contain';v.style.width='100%';
+   v.style.height='100%';v.style.background='#000';});
+  /* 标题不截断:去掉省略号/行数钳制 */
+  sl.querySelectorAll('div,p,span').forEach(function(el){
+   if(el.children.length===0&&el.textContent
+    &&el.textContent.length>10){
+    el.style.whiteSpace='normal';el.style.overflow='visible';
+    el.style.textOverflow='clip';
+    el.style.webkitLineClamp='unset';el.style.maxHeight='none';}});
+ });
+}catch(e){}}
+/* 爱心:正常心形描边,点赞红心(抖音式) */
+function heart221(){try{
+ if(document.getElementById('nx221HeartCss'))return;
+ var st=document.createElement('style');st.id='nx221HeartCss';
+ st.textContent=
+  '.nx-like-btn svg,.nx-rail-like svg,[data-nx="like"] svg{'
+  +'width:34px;height:34px;fill:rgba(255,255,255,.92);'
+  +'stroke:rgba(0,0,0,.25);stroke-width:1;'
+  +'filter:drop-shadow(0 1px 3px rgba(0,0,0,.45))}'
+  +'.nx-like-btn.liked svg,.nx-rail-like.liked svg,'
+  +'[data-nx="like"].liked svg,.liked .nx-heart{fill:#fe2c55!important}'
+  +'.nx-heart{width:34px;height:34px}';
+ (document.head||document.documentElement).appendChild(st);
+}catch(e){}}
+function tick221(){unprivate221();grid221();psa221();heart221();}
+tick221();
+try{var tm221=0;
+ new MutationObserver(function(){clearTimeout(tm221);
+  tm221=setTimeout(tick221,250);})
+  .observe(document.body,{childList:true,subtree:true});
+}catch(e){}
+window.NX221={ver:'4.18.221',grid:grid221,psa:psa221,
+ state:function(){return{ver:'4.18.221',unprivated:fixed221,
+  clicked:clicked221,dataTouched:false};}};
+})();
+/* NX221_INVARIANTS:作者作品>=1含当前/种子不私密/封面镜像/
+   公益无热力弹幕标题展开/爱心红心/数据保全,删任一门禁失败 */

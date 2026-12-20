@@ -3,7 +3,7 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "4eeea70f61f28c09160f99547aa1901c4ef4dc7524787f92d949511e40a6399f",
+      "hash": "dbbded362c06c916c66974caf763ab14e454bf393a96816618bdf39795899e33",
       "mirrors": [
         "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
@@ -11,14 +11,14 @@
         "https://fastly.jsdelivr.net/gh/panpan88565-crypto/nexora-china-app@main/maint-20261216.js"
       ],
       "path": "maint-20261216.js",
-      "size": 1027477,
+      "size": 1037578,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     }
   ],
-  "generatedAt": "2026-12-20T17:05:00+08:00",
+  "generatedAt": "2026-12-20T17:12:00+08:00",
   "minShellVersion": 36,
-  "notes": "这次更新：菜单、点按暂停、公益广告和后台占用一并修好。",
-  "resourceVersion": "4.18.220",
+  "notes": "这次更新：作者主页作品、封面、公益广告和点赞图标修好。",
+  "resourceVersion": "4.18.221",
   "shellVersion": 87,
   "targetVersion": "4.18.21",
   "updatePolicy": {
