@@ -3,7 +3,7 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "2e47752a8fc11208078246ea8e05dd24db3da96f2425d86ad2512e2e7522b1cb",
+      "hash": "2351c0d2a26765ee6343f4074e585a8e2d3635972041212449fde1367807674d",
       "mirrors": [
         "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
@@ -11,14 +11,14 @@
         "https://fastly.jsdelivr.net/gh/panpan88565-crypto/nexora-china-app@main/maint-20261216.js"
       ],
       "path": "maint-20261216.js",
-      "size": 907219,
+      "size": 918426,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     }
   ],
-  "generatedAt": "2026-12-20T10:18:00+08:00",
+  "generatedAt": "2026-12-20T10:24:00+08:00",
   "minShellVersion": 36,
-  "notes": "187候选(未下发):录屏31d0769a残留bug——切条旧条信息穿顶栏重叠/条间黑带/原生进度条冻结;顶栏渐变加深z120,非居中条meta/rail/seek淡出,白边强制根除(slide=feed高/宽100%非vw/藏滚动条/黑内框封边/媒体absolute铺满),抖音下滑(scroll-behavior auto/去过渡/snap一滑一条),seek66 scan重绘居中条;旧UI/817/精选42/种子2500/账号原样,原比例contain。真机未验。",
-  "resourceVersion": "4.18.187",
+  "notes": "188候选(未下发):公益10条进奈索拉公益主页(作品10,封面标题原广告contain)+15-30分钟随机无限循环插播+休息提示;根源清洁基线冲掉157公益源头(9条空url永不插播/主页无帖作品0/作者id对不上),源头恢复10条cdn内嵌,随机抽不连播,旧阈值存档换新;帖子只profile分区不进推荐池,只增补不删除,817/精选42/种子2500/账号原样。188B录屏b7544257:ended自动跳条源头删(没操作不乱刷新)/团购直播旧页签封死防闪现/feed两侧黑边条封白边/灰垫改黑封面未出帧可见/加载文案即建即删;maint前原生黑段资源层管不到。真机未验。",
+  "resourceVersion": "4.18.188",
   "shellVersion": 87,
   "targetVersion": "4.18.21",
   "updatePolicy": {

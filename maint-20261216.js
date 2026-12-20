@@ -5566,17 +5566,20 @@ window.NX_FEATBADGE66={featured:FEAT,decorate:decorate,
      (仅本机手动设置才生效, 默认关). */
 (function(){'use strict';try{
 if(window.NX_PSA66)return;window.NX_PSA66=true;
+/* NX188:公益10条原样内嵌恢复(清洁基线177冲掉157源头,
+   9条空url永不插播);cdn线,原广告原样式contain+休息提示 */
 var DEFAULT_ITEMS=[
- {id:'psa-01',title:'学习雷锋好榜样',url:'',cover:''},
- {id:'psa-02',title:'和为贵·共圆中国梦',url:'',cover:''},
- {id:'psa-03',title:'留一盏灯温暖他人',url:'',cover:''},
- {id:'psa-04',title:'感谢不平凡的自己',url:'',cover:''},
- {id:'psa-05',title:'幸福中国味',url:'',cover:''},
- {id:'psa-06',title:'FAMILY·爸爸妈妈我爱你们',url:'',cover:''},
- {id:'psa-07',title:'公德比赛今天起正式开赛',url:'',cover:''},
- {id:'psa-08',title:'诚于心，信于行',url:'',cover:''},
- {id:'psa-09',title:'别让你的父母感到孤独',url:'',cover:''}];
-var AUTHOR='奈索拉公益官方号';
+ {id:'psa-01',title:'学习雷锋好榜样',url:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/psa-01-low.mp4',cover:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/covers/psa-01.jpg'},
+ {id:'psa-02',title:'和为贵·共圆中国梦',url:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/psa-02-low.mp4',cover:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/covers/psa-02.jpg'},
+ {id:'psa-03',title:'留一盏灯温暖他人',url:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/psa-03-low.mp4',cover:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/covers/psa-03.jpg'},
+ {id:'psa-04',title:'感谢不平凡的自己',url:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/psa-04-low.mp4',cover:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/covers/psa-04.jpg'},
+ {id:'psa-05',title:'幸福中国味',url:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/psa-05-low.mp4',cover:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/covers/psa-05.jpg'},
+ {id:'psa-06',title:'FAMILY·爸爸妈妈我爱你们',url:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/psa-06-low.mp4',cover:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/covers/psa-06.jpg'},
+ {id:'psa-07',title:'公德比赛今天起正式开赛',url:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/psa-07-low.mp4',cover:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/covers/psa-07.jpg'},
+ {id:'psa-08',title:'诚于心，信于行',url:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/psa-08-low.mp4',cover:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/covers/psa-08.jpg'},
+ {id:'psa-09',title:'别让你的父母感到孤独',url:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/psa-09-low.mp4',cover:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/covers/psa-09.jpg'},
+ {id:'psa-10',title:'两个国家，四个朋友',url:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/psa-10-low.mp4',cover:'https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/covers/psa-10.jpg'}];
+var AUTHOR='奈索拉公益';
 var REST='刷了好一会儿啦，眼睛和肩颈都休息一下，喝口水再继续 💚';
 var LS='nexcn.psa66';
 var items=DEFAULT_ITEMS.slice();
@@ -5586,8 +5589,8 @@ try{var saved=JSON.parse(localStorage.getItem(LS)||'null');
 function testMode(){try{return localStorage.getItem('nexcn.psaTest')==='1';}
  catch(e){return false;}}
 function newThreshold(){
- return testMode()?45000:(30+Math.random()*30)*60000;}
-if(!st.threshold||st.threshold<1000)st.threshold=newThreshold();
+ return testMode()?45000:(15+Math.random()*15)*60000;}
+if(!st.threshold||st.threshold<1000||(!testMode()&&st.threshold>1800000))st.threshold=newThreshold();/*188:15-30分钟,旧30-60存档换新*/
 function save(){try{localStorage.setItem(LS,JSON.stringify(st));}catch(e){}}
 function usable(){return items.filter(function(x){
  return x&&x.url&&/^https?:\/\//.test(x.url);});}
@@ -5660,11 +5663,8 @@ function esc(s){return String(s||'').replace(/[&<>"']/g,function(c){
 var pending=false,insertedEl=null,insertedId='';
 function pickItem(){
  var u=usable();if(!u.length)return null;
- for(var k=0;k<u.length;k++){
-  var cand=u[(st.next+k)%u.length];
-  if(u.length===1||cand.id!==st.lastId){
-   st.next=(st.next+k+1)%u.length;return cand;}}
- return u[0];}
+ var pool=u.filter(function(x){return u.length===1||x.id!==st.lastId;});
+ return pool[Math.floor(Math.random()*pool.length)];}/*188随机无限循环*/
 function cleanupOldPsa(keep){
  try{var f=feed();if(!f)return;
   slides().forEach(function(s){
@@ -5682,7 +5682,7 @@ function buildSlide(item){
  st.round=(st.round||0)+1;
  slide.setAttribute('data-vslide',item.id+'-r'+st.round);
  slide.setAttribute('data-psa',item.id);
- slide.setAttribute('data-author-id','bot-psa-gongyi');
+ slide.setAttribute('data-author-id','bot-gongyi');
  slide.setAttribute('data-psa-nodownload','1');
  slide.innerHTML=
   '<video loop playsinline preload="metadata" '
@@ -15103,10 +15103,7 @@ window.__nxM3Event=function(ev){
   else if(ev.type==='buffering'){lastInfo='buffering';if(M.framedId){M.framedId=0;try{document.body.classList.remove('nx-m3-framed');}catch(e){}}}
   else if(ev.type==='ended'){
    lastInfo='ended';
-   var cur=current();
-   if(cur&&cur.all[cur.idx+1]&&!userPausedOf(cur)){
-    try{cur.all[cur.idx+1].scrollIntoView({behavior:'smooth'});}
-    catch(e){}}}
+   /*188B:ended不自动跳条,用户没操作不乱刷新(手动铁律)*/}
   if(typeof ev.pos==='number')M.pos=ev.pos;
   if(typeof ev.dur==='number'&&ev.dur>0){
    M.dur=ev.dur;
@@ -15867,3 +15864,195 @@ window.NX187={ver:'4.18.187',state:function(){return{ver:'4.18.187',
  whiteEdgeEradicated:true,douyinSwipe:true,slideEqFeedHeight:true,
  seekNativeTick:true,dataTouched:false};}};})();
 /*NX187_END*/
+/* NX188候选(未下发):公益10条进奈索拉公益主页+15-30分钟随机
+   无限循环插播+休息提示(用户2026-12-20 10:22截图作品0,
+   10:23「频率15~30分钟一次,公益广告加休息提示」)。
+   审计根源(代码实证):清洁基线177把NX157公益源头冲掉——
+   NX_PSA66内嵌退回9条空url、无psa-10,usable()=0永不插播;
+   且从无帖子归bot-gongyi,主页lProfile按authorId过滤=作品0;
+   插播条data-author-id还是不存在的bot-psa-gongyi,与主页
+   bot-gongyi对不上;阈值旧30-60分钟、顺序轮播非随机。
+   188源头修(build188原地改NX_PSA66,不叠巡检):10条cdn
+   内嵌恢复、阈值15-30分钟随机(旧存档>30分钟自动换新)、
+   pickItem随机抽且不连播同一条、无限轮次、休息提示徽标+
+   文案原样、author-id改bot-gongyi。
+   本模块:10条以帖子形式增补进本地库归bot-gongyi(主页
+   作品10,封面/标题/原广告contain),sections只profile-
+   works/profile-daily不进推荐池(插播走PSA66计时,不靠
+   推荐轮播,避免乱序刷到),remoteVideo=false/internalNo=0
+   防155/157/162按internal编号误归类误改日期;包装RR.merge
+   最外层merge后复核增补,防整库覆盖冲掉。只增补不删除:
+   已有帖保留点赞/收藏/评论,只补缺字段;817/精选42/
+   种子2500/账号/登录零触碰。无interval,不自动刷新
+   (手动刷新铁律),不显版本号,诊断不回前台。 */
+(function(){'use strict';if(window.__NX188)return;window.__NX188=1;
+try{localStorage.setItem('nx188ver','4.18.188');}catch(e){}
+var CDN='https://cdn.wanglingyouwelcomeyou.xyz/psa-v1/';
+var TITLES=['学习雷锋好榜样','和为贵·共圆中国梦','留一盏灯温暖他人',
+ '感谢不平凡的自己','幸福中国味','FAMILY·爸爸妈妈我爱你们',
+ '公德比赛今天起正式开赛','诚于心，信于行','别让你的父母感到孤独',
+ '两个国家，四个朋友'];
+var REST='刷了好一会儿啦，眼睛和肩颈都休息一下，喝口水再继续 💚';
+var added=0,filled=0,mergeWrapped=0,saved=0,tries=0,ensured=0;
+function pad2(n){return (n<10?'0':'')+n;}
+function lsJson(k){try{return JSON.parse(
+ localStorage.getItem(k)||'null');}catch(e){return null;}}
+function getDb(){
+ var mem=null,sto=lsJson('nexcn.localdb');
+ try{if(window.NX_LOCAL&&NX_LOCAL.db)mem=NX_LOCAL.db();}catch(e){}
+ function score(d){return d?((d.posts||[]).length*2
+  +(d.users||[]).length):-1;}
+ return score(mem)>=score(sto)?mem:sto;}
+function saveDb(db){
+ try{if(window.NX_LOCAL&&NX_LOCAL.save
+   &&NX_LOCAL.save(db)!==false){saved=1;return true;}}catch(e){}
+ try{localStorage.setItem('nexcn.localdb',JSON.stringify(db));
+  saved=1;return true;}catch(e){saved=0;return false;}}
+function ensure(db){
+ if(!db||!db.posts||!db.users)return 0;
+ ensured++;
+ var changed=0;
+ var haveUser=false;
+ db.users.forEach(function(u){if(u&&u.id==='bot-gongyi')haveUser=true;});
+ if(!haveUser){db.users.push({id:'bot-gongyi',name:'奈索拉公益',
+  username:'nexoraCharity',publicId:'CHARITY0000000000008',
+  bio:'奈索拉公益官号。公益广告与正能量作品，由机主指定投放。',
+  avatar:'assets/official-gongyi.jpg',
+  verify:{type:'yellow',label:'奈索拉公益 · 官方公益号'},
+  ipRegion:'中国香港',role:'official',bot:true,following:[]});
+  changed++;}
+ var have={};
+ db.posts.forEach(function(p){if(p&&p.id)have[p.id]=p;});
+ TITLES.forEach(function(title,i){
+  var n=i+1,id='p-psa-'+pad2(n);
+  var url=CDN+'psa-'+pad2(n)+'-low.mp4';
+  var cover=CDN+'covers/psa-'+pad2(n)+'.jpg';
+  var at=new Date(2026,10,1+i,12,0,0).getTime();
+  var p=have[id];
+  if(!p){p={id:id,authorId:'bot-gongyi',author:'奈索拉公益',
+   authorVerify:{type:'yellow',label:'奈索拉公益 · 官方公益号'},
+   authorAvatar:'assets/official-gongyi.jpg',authorIpRegion:'中国香港',
+   type:'video',city:'中国香港',topic:'公益',title:title,
+   text:title+'｜'+REST+' #公益广告 #休息一下',
+   videoUrl:url,images:[cover],remoteVideo:false,internalNo:0,
+   psa:true,psaId:'psa-'+pad2(n),allowDownload:false,
+   allowCopyLink:false,restPrompt:true,
+   sections:['profile-works','profile-daily'],daily:true,
+   featured:false,featuredBoard:false,discover:false,
+   internalPush:false,hotCategory:'society',category:'society',
+   contentRating:'general',ageGate:false,searchOnly:false,
+   status:'approved',visibility:'public',commentPerm:'all',
+   sourceLabel:'公益广告 · 休息提示',
+   likes:[],collects:[],comments:[],shares:0,views:0,
+   realViews:0,realShares:0,likeTotal:0,commentTotal:0,
+   at:at,createdAt:at,publishedAt:at,updatedAt:at};
+   db.posts.push(p);have[id]=p;added++;changed++;return;}
+  /* 已有:只补缺/纠归属,点赞收藏评论原样保留 */
+  var before=JSON.stringify([p.authorId,p.videoUrl,p.sections]);
+  p.authorId='bot-gongyi';p.author=p.author||'奈索拉公益';
+  if(!p.title)p.title=title;
+  if(!p.videoUrl)p.videoUrl=url;
+  if(!p.images||!p.images.length)p.images=[cover];
+  p.psa=true;p.psaId='psa-'+pad2(n);p.remoteVideo=false;
+  p.internalNo=0;p.featured=false;p.featuredBoard=false;
+  p.sections=['profile-works','profile-daily'];
+  if(!p.at)p.at=at;
+  if(!p.status)p.status='approved';
+  if(!p.visibility)p.visibility='public';
+  if(JSON.stringify([p.authorId,p.videoUrl,p.sections])!==before){
+   filled++;changed++;}});
+ return changed;}
+function wrapMerge(){
+ var RR=window.NX_REMOTE_ROTATION;
+ if(!RR||!RR.merge)return false;
+ if(RR.merge.__nx188)return true;
+ var orig=RR.merge;
+ var fn=function(db,manifests){
+  var r=orig.apply(this,arguments);
+  try{ensure(db);}catch(e){}
+  return r;};
+ fn.__nx188=1;RR.merge=fn;mergeWrapped=1;return true;}
+function boot(){
+ tries++;
+ var db=getDb();
+ if(db&&db.posts&&db.users){
+  try{if(ensure(db)>0)saveDb(db);}catch(e){}
+  wrapMerge();return;}
+ if(tries<12)setTimeout(boot,600);}
+if(document.readyState==='loading')
+ document.addEventListener('DOMContentLoaded',function(){
+  setTimeout(boot,2800);});
+else setTimeout(boot,2800);
+window.NX188={ver:'4.18.188',ensure:ensure,
+ state:function(){
+  var db=getDb(),psa=0,works=0;
+  ((db&&db.posts)||[]).forEach(function(p){
+   if(p&&p.psa)psa++;
+   if(p&&p.authorId==='bot-gongyi')works++;});
+  var st=null;
+  try{st=window.NX_PSA66&&NX_PSA66.status?NX_PSA66.status():null;}
+  catch(e){}
+  return{ver:'4.18.188',psaPosts:psa,gongyiWorks:works,
+   added:added,filled:filled,ensured:ensured,
+   mergeWrapped:mergeWrapped,saved:saved,
+   psaStatus:st,diagForeground:false};}};})();
+/*NX188_END*/
+/* NX188B 录屏b7544257(10:24,11.4s)黑屏白边乱刷新并入188:
+   帧实证:启动动画后整屏黑+左上「视频加载中…」约2.5s→灰渐变垫
+   无封面/图标只剩计数→顶栏闪现团购/直播旧页签→整屏黑→无操作
+   自动跳到下一条才出画面;灰/黑段两侧边缘列亮度~174 vs 内侧
+   47/0=白边实证(出画面后消失)。
+   根源(代码实证):1)乱刷新=NX182原生ended处理自动
+   scrollIntoView下一条,用户没操作也跳条(build188源头删);
+   顶栏闪=EXPBNAV旧BOARDS含团购/直播/同城/热点,重建后被后层
+   纠正=闪现。2)白边=186祖先透明露WebView白底,187内阴影只封
+   slide内侧,slide外缝隙仍露白。3)灰屏=nx81-ph灰渐变垫+封面
+   未到/被藏;黑屏文案由壳层建(maint内只有删除代码),183靠
+   400ms tick删,壳巡检重建即闪现。maint执行前原生黑段资源层
+   管不到(诚实边界,需壳层配合,禁令下不动壳)。
+   修:ended不跳条(手动铁律);旧页签CSS永久封死不闪现;feed
+   两侧4px黑边条封白边(pointer-events none,不盖画面中心);
+   灰垫改黑、封面未出帧强制可见;加载文案MutationObserver
+   即建即删(只查新增节点,非全文档扫描)。保数据/旧UI。 */
+(function(){'use strict';if(window.__NX188B)return;window.__NX188B=1;
+try{var st=document.createElement('style');st.id='nx188bStyle';
+ st.textContent=
+  '#nxTopbar [data-nx="groupbuy"],#nxTopbar [data-nx="live"],'
+ +'#nxTopbar [data-nx="local"],#nxTopbar [data-nx="hot"],'
+ +'[data-exp-nav="groupbuy"],[data-exp-nav="live"],'
+ +'[data-exp-nav="local"],[data-exp-nav="hot"]'
+ +'{display:none!important}'
+ +'.videoslide .nx81-ph{background:#000!important}'
+ +'.videoslide img.nx-poster,.videoslide img.nx-slide-img'
+ +'{z-index:1!important}'
+ +'body:not(.nx-m3-framed) .videoslide[data-nx-active="1"] '
+ +'img.nx-poster,body:not(.nx-m3-framed) '
+ +'.videoslide[data-nx-active="1"] img.nx-slide-img'
+ +'{visibility:visible!important;opacity:1!important}'
+ +'#videoFeed::before,#videoFeed::after{content:""!important;'
+ +'position:fixed!important;top:0!important;bottom:0!important;'
+ +'width:4px!important;background:#000!important;z-index:999!important;'
+ +'pointer-events:none!important}'
+ +'#videoFeed::before{left:0!important}'
+ +'#videoFeed::after{right:0!important}';
+ (document.head||document.documentElement).appendChild(st);}catch(e){}
+var killed=0;
+function killNode(el){try{
+ if(!el||el.nodeType!==1)return;
+ var t=(el.children&&el.children.length)?'':
+  (el.textContent||'').trim();
+ if(/^(视频加载中|正在加载|加载中|准备中|视频准备中)[.…]*$/.test(t)){
+  el.remove();killed++;return;}
+ if(el.querySelectorAll)el.querySelectorAll('div,span,p')
+  .forEach(function(n){killNode(n);});
+}catch(e){}}
+try{document.querySelectorAll('div,span,p')
+ .forEach(function(n){killNode(n);});
+ new MutationObserver(function(ms){ms.forEach(function(m){
+  m.addedNodes.forEach(function(n){killNode(n);});});})
+ .observe(document.documentElement,{childList:true,subtree:true});
+}catch(e){}
+window.NX188B={ver:'4.18.188',state:function(){return{
+ ver:'4.18.188',endedAutoAdvance:false,whiteEdgeBars:true,
+ greyPadBlack:true,oldTabsSealed:true,loadingKillObserver:true,
+ killed:killed,dataTouched:false};}};})();
