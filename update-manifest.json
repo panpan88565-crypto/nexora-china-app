@@ -3,7 +3,7 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "20d6b609342c182ac6413042183c89c02909851cf2c173a05964f39868e0ac04",
+      "hash": "dc6de9000a32bb9567c626e112a8a91eb72a0b29310b0a6bed72aaf3280b2f90",
       "mirrors": [
         "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
@@ -11,14 +11,14 @@
         "https://fastly.jsdelivr.net/gh/panpan88565-crypto/nexora-china-app@main/maint-20261216.js"
       ],
       "path": "maint-20261216.js",
-      "size": 1005300,
+      "size": 1018404,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     }
   ],
-  "generatedAt": "2026-12-20T16:35:00+08:00",
+  "generatedAt": "2026-12-20T16:50:00+08:00",
   "minShellVersion": 36,
-  "notes": "这次更新：弹幕重叠和画面乱闪的源头已删除。",
-  "resourceVersion": "4.18.216",
+  "notes": "这次更新：每位用户的作品都找回来了，点进作者主页就能看到他的作品。",
+  "resourceVersion": "4.18.217",
   "shellVersion": 87,
   "targetVersion": "4.18.21",
   "updatePolicy": {

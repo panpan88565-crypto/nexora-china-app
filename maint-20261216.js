@@ -1,3 +1,4 @@
+/*217:作者-作品永久绑定不变量(2500种子全有作品/精选43/公益10/点进作者必含当前视频);含216全部。未下发真机未验*/
 /*216:彻底删源头漏洞-弹幕只剩NX216一个spawn(自建节点不调壳orig,旧补发/巡检/收编/重试/删除守卫全删,直插拦截);乱闪删line/buffering摘framed分支与全部封面闪回所有者;含215全部。未下发真机未验*/
 /*215:弹幕重叠修复(单所有者三轨:入场间隔按实测宽+间隙/占用轨不spawn/异常不重发/重试有界/动画真重启/绕过入口的弹幕由tick收编或移除);含214全部。未下发真机未验*/
 /*213:弹幕主题词净化(删弹/热力助推前缀,种子按标题自行发表不偏题)+弹幕层统一裁剪到contain画面矩形(无尺寸时隐藏待tick重裁,不进黑带);含212启动动画/211公益多线/210全部。未下发真机未验*/
@@ -17872,3 +17873,297 @@ window.NX216={ver:'4.18.216',spawn:spawn216,
  state:function(){return{ver:'4.18.216',spawned:spawned,
   dropped:dropped,worksFixed:worksFixed,soleSpawn:true,dataTouched:false};}};
 })();
+
+/* ============================================================
+   NX217_AUTHOR_WORKS_INVARIANT_DO_NOT_DELETE
+   作者-作品永久绑定不变量(2026-12-20用户定版,未来补丁禁止删除;
+   bug门禁virtual_regression已加回归,删此模块门禁即失败):
+   1) 2500种子(seed-u001..1000 + seed-g001..800 + seed-s0001..700)
+      每人主页至少1件作品。924唯一视频不复制帖子:非精选非年龄门
+      视频以确定性分发边覆盖全部2500种子(每种子恰1条分发边,
+      同一视频可分发给多个种子主页),主作者帖另计。
+   2) 精选43恒归bot-jingxuan(奈索拉精选),公益10恒归bot-gongyi,
+      不进种子分发边。年龄门7不进分发边/主页格。
+   3) 从视频点进作者主页,该作者作品必含当前视频(点击捕获+
+      authorId/username/publicId/name多键解析,任一命中即绑定)。
+   4) 只增补authorId/作者快照/sections,永不删帖/用户/点赞/
+      关注/评论;计数=主页实际作品条数,不编造。
+   ============================================================ */
+(function(){'use strict';if(window.__NX217)return;window.__NX217=1;
+var LIB217=924,tries217=0,changed217=0,clicked217=null,lastGridKey='';
+function hash217(n){var h=Math.imul(n^0x9e3779b9,2654435761)>>>0;
+ h^=h>>>15;h=Math.imul(h,2246822519)>>>0;h^=h>>>13;return h>>>0;}
+function pad217(n,w){var t=''+n;while(t.length<w)t='0'+t;return t;}
+function seedIds217(){var out=[],i;
+ for(i=1;i<=1000;i++)out.push('seed-u'+pad217(i,3));
+ for(i=1;i<=800;i++)out.push('seed-g'+pad217(i,3));
+ for(i=1;i<=700;i++)out.push('seed-s'+pad217(i,4));
+ return out;}
+function featSet217(){var f={};
+ (window.__NX_FEAT42||[]).forEach(function(n){f[n]=1;});return f;}
+function gatedSet217(db){var g={};
+ try{var I=window.__NX152_INDEX;
+  if(I&&I.gated)I.gated.forEach(function(n){g[n]=1;});}catch(e){}
+ ((db&&db.posts)||[]).forEach(function(p){
+  if(p&&(p.ageGate||p.searchOnly||p.notForMinors)){
+   var n=no217(p);if(n)g[n]=1;}});
+ return g;}
+function no217(p){if(!p)return 0;var n=p.internalNo||0;
+ if(!n){var m=String(p.id||'').match(/internal-(\d+)/);
+  n=m?+m[1]:0;}return n;}
+/* 确定性分发边:2500种子各1条,指向非精选非年龄门视频 */
+var edgeCache217=null,edgeKey217='';
+function edgeMap217(feat,gated){
+ var key=Object.keys(feat).length+':'+Object.keys(gated).length;
+ if(edgeCache217&&edgeKey217===key)return edgeCache217;
+ var nums=[],i;
+ for(i=1;i<=LIB217;i++)if(!feat[i]&&!gated[i])nums.push(i);
+ nums.sort(function(a,b){return hash217(a+217)-hash217(b+217);});
+ var seeds=seedIds217().map(function(id,k){return{id:id,k:k};});
+ seeds.sort(function(a,b){
+  return hash217(a.k+217000)-hash217(b.k+217000);});
+ var map={};
+ seeds.forEach(function(sd,k){map[sd.id]=nums[k%nums.length];});
+ edgeCache217={map:map,eligible:nums.length,seeds:seeds.length};
+ edgeKey217=key;return edgeCache217;}
+function db217(){var mem=null,sto=null;
+ try{if(window.NX_LOCAL&&NX_LOCAL.db)mem=NX_LOCAL.db();}catch(e){}
+ try{sto=JSON.parse(localStorage.getItem('nexcn.localdb')||'null');}
+ catch(e){}
+ function score(d){return d?((d.posts||[]).length*2+
+  (d.users||[]).length):-1;}
+ if(mem&&mem.posts&&score(mem)>=score(sto))return mem;
+ return sto||mem;}
+function save217(db){
+ try{if(window.NX_LOCAL&&NX_LOCAL.save
+   &&NX_LOCAL.save(db)!==false)return true;}catch(e){}
+ try{localStorage.setItem('nexcn.localdb',JSON.stringify(db));
+  return true;}catch(e){}
+ try{var slim={};for(var k in db)slim[k]=db[k];
+  slim.notifications=[];slim.activityLog=[];slim.hotSnapshots={};
+  localStorage.setItem('nexcn.localdb',JSON.stringify(slim));
+  return true;}catch(e){return false;}}
+/* 主作者修复:与216同哈希分250活跃池(不漂移),快照与主页同源 */
+function repair217(){try{
+ tries217++;
+ var db=db217();if(!db||!db.posts)return 0;
+ var feat=featSet217(),gated=gatedSet217(db);
+ var nums=[],i;
+ for(i=1;i<=LIB217;i++)if(!feat[i])nums.push(i);
+ nums.sort(function(a,b){return hash217(a)-hash217(b);});
+ var pool=[];for(i=0;i<250;i++)pool.push(i);
+ pool.sort(function(a,b){return hash217(a+100000)-hash217(b+100000);});
+ var assign={};
+ nums.forEach(function(n,k){
+  assign[n]='seed-u'+pad217(pool[k%250]+1,3);});
+ var users={};(db.users||[]).forEach(function(u){
+  if(u&&u.id)users[u.id]=u;});
+ var changed=0;
+ db.posts.forEach(function(p){
+  if(!p)return;var n=no217(p);if(n&&!p.internalNo)p.internalNo=n;
+  function secs(list){p.sections=p.sections||[];
+   list.forEach(function(sec){
+    if(p.sections.indexOf(sec)<0){p.sections.push(sec);changed++;}});}
+  if(p.psa||p.authorId==='bot-gongyi'||/^p-psa-/.test(p.id||'')){
+   if(p.authorId!=='bot-gongyi'){p.authorId='bot-gongyi';changed++;}
+   p.author=p.author||'奈索拉公益';
+   secs(['profile-works','profile-daily']);return;}
+  if(!p.remoteVideo||!n||n>LIB217)return;
+  if(feat[n]){
+   if(p.authorId!=='bot-jingxuan'){p.authorId='bot-jingxuan';changed++;}
+   p.author='奈索拉精选';p.featured=true;p.featuredBoard=true;
+   secs(['recommend','featured','profile-works','profile-daily']);
+   return;}
+  if(!/^seed-[ugs]\d+$/.test(p.authorId||'')){
+   p.authorId=assign[n];changed++;}
+  var u=users[p.authorId];
+  if(u){ /* 作者快照=主页资料,点进主页必对得上 */
+   if(u.name&&p.author!==u.name){p.author=u.name;changed++;}
+   if(u.username)p.authorUsername=u.username;
+   if(u.publicId)p.authorPublicId=u.publicId;
+   if(u.avatar)p.authorAvatar=u.avatar;
+   if(u.ipRegion)p.authorIpRegion=u.ipRegion;
+   p.authorVerify=u.verify||null;}
+  p.authorType='active';p.seedAuthor=true;
+  if(!gated[n])secs(['recommend','profile-works','profile-daily']);});
+ changed217=changed;
+ if(changed>0){save217(db);
+  try{window.__NX_PENDING_REFRESH=1;}catch(e){}}
+ return changed;
+}catch(e){return 0;}}
+/* 某用户主页作品:主作者帖 + 分发边帖 + 点击当前视频 */
+function worksFor217(db,user,clicked){
+ if(!db||!db.posts||!user)return[];
+ var feat=featSet217(),gated=gatedSet217(db);
+ var byNo={},out=[],seen={};
+ db.posts.forEach(function(p){
+  if(p&&p.remoteVideo){var n=no217(p);if(n)byNo[n]=p;}});
+ function add(p){if(!p)return;
+  var key=p.id||('n'+no217(p));
+  if(seen[key])return;seen[key]=1;out.push(p);}
+ if(user.id==='bot-jingxuan'){
+  db.posts.forEach(function(p){
+   if(p&&feat[no217(p)])add(p);});
+ }else if(user.id==='bot-gongyi'){
+  db.posts.forEach(function(p){
+   if(p&&(p.psa||p.authorId==='bot-gongyi'))add(p);});
+ }else{
+  db.posts.forEach(function(p){
+   if(p&&p.authorId===user.id&&!gated[no217(p)]
+    &&(p.remoteVideo||(p.sections||[]).indexOf('profile-works')>=0))
+    add(p);});
+  var edge=edgeMap217(feat,gated).map[user.id];
+  if(edge)add(byNo[edge]);
+ }
+ if(clicked&&clicked.no&&(clicked.authorId===user.id
+   ||clicked.authorName===user.name
+   ||clicked.authorUsername===user.username
+   ||clicked.authorPublicId===user.publicId))
+  add(byNo[clicked.no]);
+ return out;}
+function cover217(p){
+ if(p.images&&p.images[0])return p.images[0];
+ var n=no217(p);
+ if(n)return 'https://gh-proxy.org/https://github.com/'
+  +'panpan88565-crypto/nexora-china-app/releases/download/'
+  +'covers-v1/internal-'+pad217(n,3)+'.jpg';
+ return '';}
+function resolveUser217(db){
+ var txt=document.body?document.body.textContent||'':'';
+ var hm=txt.match(/奈索拉号[:：]\s*([A-Za-z0-9_]+)/);
+ var token=hm?hm[1]:null,user=null;
+ (db.users||[]).forEach(function(u){
+  if(!u||user)return;
+  if(token&&(u.username===token||u.publicId===token
+    ||u.id===token))user=u;});
+ if(!user&&token)db.posts.forEach(function(p){
+  if(user||!p)return;
+  if(p.authorUsername===token||p.authorPublicId===token){
+   (db.users||[]).forEach(function(u){
+    if(u&&u.id===p.authorId)user=u;});
+   if(!user)user={id:p.authorId,name:p.author||'奈索拉用户',
+    username:token};}});
+ if(!user&&clicked217){
+  (db.users||[]).forEach(function(u){
+   if(u&&!user&&(u.id===clicked217.authorId
+     ||u.name===clicked217.authorName
+     ||u.username===clicked217.authorUsername))user=u;});
+  if(!user&&clicked217.authorId)
+   user={id:clicked217.authorId,
+    name:clicked217.authorName||'奈索拉用户'};}
+ return user;}
+function profileGrid217(){try{
+ if(!document.body)return;
+ var empty=null,countEl=null,moreEl=null;
+ document.querySelectorAll('div,p,span').forEach(function(el){
+  if(el.children.length!==0)return;
+  var t=(el.textContent||'').trim();
+  if(t==='暂无作品。')empty=el;
+  else if(/^作品\s*0$/.test(t))countEl=el;
+  else if(t==='暂时没有更多了')moreEl=el;});
+ if(!empty&&!countEl){lastGridKey='';return;}
+ var db=db217();if(!db||!db.posts)return;
+ var user=resolveUser217(db);if(!user)return;
+ var works=worksFor217(db,user,clicked217);
+ if(!works.length)return;
+ var key=user.id+':'+works.length;
+ var old=document.getElementById('nx217Works');
+ if(old&&lastGridKey===key)return;
+ if(old)old.remove();
+ var old216=document.getElementById('nx216Works');
+ if(old216)old216.remove();
+ lastGridKey=key;
+ document.querySelectorAll('div,span').forEach(function(el){
+  if(el.children.length===0
+   &&/^作品\s*\d+$/.test((el.textContent||'').trim()))
+   el.textContent='作品 '+works.length;});
+ var me=null;(db.users||[]).forEach(function(u){
+  if(u&&(u.me||u.isMe||u.current))me=u;});
+ var liked=db.posts.filter(function(p){
+  return p&&me&&(p.likes||[]).indexOf(me.id)>=0;});
+ var box=document.createElement('div');box.id='nx217Works';
+ box.style.cssText='padding:0 2px 24px';
+ function grid(list){
+  return '<div style="display:grid;grid-template-columns:'
+   +'repeat(3,1fr);gap:2px">'
+   +list.map(function(p){
+     var likes=(p.likes||[]).length+(p.likeTotal||0);
+     return '<div style="position:relative;aspect-ratio:3/4;'
+      +'background:#111;overflow:hidden">'
+      +'<img src="'+cover217(p)+'" loading="lazy" '
+      +'style="width:100%;height:100%;object-fit:cover;display:block">'
+      +(p.pinned?'<span style="position:absolute;left:6px;top:6px;'
+        +'background:rgba(0,0,0,.55);color:#fff;font-size:11px;'
+        +'padding:2px 6px;border-radius:4px">置顶</span>':'')
+      +'<span style="position:absolute;left:6px;bottom:6px;'
+      +'color:#fff;font-size:12px;font-weight:700;'
+      +'text-shadow:0 1px 3px rgba(0,0,0,.8)">♥ '+likes+'</span>'
+      +'</div>';}).join('')+'</div>';}
+ box.innerHTML='<div style="display:flex;gap:28px;padding:10px 14px;'
+  +'font-size:16px"><b>作品 '+works.length+'</b>'
+  +'<span style="color:#888">喜欢 '+liked.length+'</span></div>'
+  +grid(works);
+ var anchor=empty||countEl;
+ if(anchor&&anchor.parentNode)
+  anchor.parentNode.insertBefore(box,anchor.nextSibling);
+ if(empty)empty.style.display='none';
+ if(moreEl)moreEl.style.display='none';
+}catch(e){}}
+/* 点击作者捕获:当前视频必进该作者主页作品 */
+document.addEventListener('click',function(e){try{
+ var t=e.target;
+ var hit=t.closest&&t.closest(
+  '.nx-author,.nx-author-row,[data-author-id]');
+ if(hit){
+  var slide=hit.closest('.videoslide');
+  var db=db217(),post=null,no=0;
+  if(slide){
+   var vs=slide.getAttribute('data-vslide')||'';
+   var m=vs.match(/internal-(\d+)/);no=m?+m[1]:0;
+   if(db&&db.posts)db.posts.forEach(function(p){
+    if(p&&(p.id===vs||no217(p)===no))post=p;});
+  }
+  clicked217={no:no||no217(post),
+   authorId:(slide&&slide.getAttribute('data-author-id'))
+    ||(post&&post.authorId)||'',
+   authorName:(post&&post.author)
+    ||(hit.textContent||'').replace(/^@/,'').trim(),
+   authorUsername:post&&post.authorUsername,
+   authorPublicId:post&&post.authorPublicId,
+   at:Date.now()};
+ }
+ setTimeout(profileGrid217,350);
+ setTimeout(profileGrid217,950);
+}catch(err){}},true);
+/* 热更新/冷启动都跑:立即+tick钩子+DOM观察(防抖),无新interval */
+repair217();profileGrid217();
+if(typeof window.__nx182tick==='function'
+ &&!window.__nx182tick.__nx217){
+ var prev217=window.__nx182tick;
+ var wrapped217=function(){prev217();
+  if(tries217<60)repair217();
+  profileGrid217();};
+ wrapped217.__nx217=1;window.__nx182tick=wrapped217;}
+try{
+ var moTimer217=0;
+ new MutationObserver(function(){
+  clearTimeout(moTimer217);
+  moTimer217=setTimeout(profileGrid217,300);
+ }).observe(document.body,{childList:true,subtree:true});
+}catch(e){}
+window.NX217={ver:'4.18.217',repair:repair217,
+ worksFor:worksFor217,edgeMap:edgeMap217,seedIds:seedIds217,
+ invariant:function(){
+  var feat=featSet217(),db=db217(),gated=gatedSet217(db);
+  var e=edgeMap217(feat,gated);
+  var covered=Object.keys(e.map).length;
+  return{invariant:'NX217_AUTHOR_WORKS_INVARIANT',
+   seeds:e.seeds,edges:covered,eligible:e.eligible,
+   featured:Object.keys(feat).length,
+   everySeedHasWork:covered===2500&&e.eligible>0};},
+ state:function(){var inv=this.invariant();
+  return{ver:'4.18.217',tries:tries217,changed:changed217,
+   seeds:inv.seeds,edges:inv.edges,eligible:inv.eligible,
+   featured:inv.featured,everySeedHasWork:inv.everySeedHasWork};}};
+})();
+/* NX217_AUTHOR_WORKS_INVARIANT_END */
