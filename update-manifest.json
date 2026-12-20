@@ -3,21 +3,21 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "07c37382729e00a32e96ade927c5b1642bce90f8723a4ec21f00394a60597beb",
+      "hash": "3375b93388017558c95f15b57a98962e742b445b241fce650067776a6af74bd0",
       "mirrors": [
         "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.org/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
       ],
       "path": "maint-20261216.js",
-      "size": 1006232,
-      "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js?v=4.18.240"
+      "size": 1007160,
+      "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js?v=4.18.242"
     }
   ],
-  "generatedAt": "2026-12-20T19:40:00+08:00",
+  "generatedAt": "2026-12-20T19:55:00+08:00",
   "minShellVersion": 36,
-  "notes": "这次更新：启动画面恢复品牌标志且不再久等。后台静默更新，重启生效，不弹窗、不需手动下载，保留登录与数据。",
-  "resourceVersion": "4.18.241",
+  "notes": "这次更新：登录验证按钮不再卡住无反馈。后台静默更新，重启生效，不弹窗、不需手动下载，保留登录与数据。",
+  "resourceVersion": "4.18.242",
   "shellVersion": 89,
   "targetVersion": "4.18.23",
   "updatePolicy": {

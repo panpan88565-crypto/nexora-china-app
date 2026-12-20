@@ -7181,7 +7181,7 @@ function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){
  return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
 function toast(msg){try{if(window.NX_DIALOG&&NX_DIALOG.toast)
  NX_DIALOG.toast(msg);else if(window.NX_TOAST)NX_TOAST(msg);}catch(e){}}
-function authMsg(msg){var el=$('authMsg');if(el)el.textContent=msg;}
+function authMsg(msg){var el=$('authMsg');if(el){el.textContent=msg;el.style.display='block';}toast(msg);}/*242:提示必可见,不再像按钮卡死*/
 
 /* --- 版本标记 4.18.82 --- */
 
@@ -7375,9 +7375,10 @@ function serverVerifyThenEnter(email,password,name,attempt){
     500);});}
   authMsg('连不上服务器（已自动重试1次）。本地没有这个账号；可先点「注册」建本地账号，联网后自动同步到服务器。');
   log('server-enter','timeout');});}
-var busy=false;
+var busy=false,busyAt=0;
 function handleAuth(mode){
- if(busy)return;
+ if(busy&&Date.now()-busyAt<15000){authMsg('正在验证，请稍等…');return;}
+ busy=false;/*242:busy卡死15s自愈*/
  var emEl=$('authEmail'),pwEl=$('authPassword');
  var email=String((emEl&&emEl.value)||'').trim().toLowerCase();
  var password=String((pwEl&&pwEl.value)||'');
@@ -7393,9 +7394,9 @@ function handleAuth(mode){
   authMsg('验证码不对，已换一题，请重新填。');
   var c=newCaptcha();var q=$('captchaQ');
   if(q)q.textContent='验证码：'+c.q;capEl.value='';return;}
- busy=true;
+ busy=true;busyAt=Date.now();
  var d=db(),u=localUser(d,email);
- function fin(){busy=false;}
+ function fin(){busy=false;busyAt=0;}
  if(mode==='register'){
   if(password.length<8){authMsg('密码至少8位。');fin();return;}
   if(u){authMsg('该邮箱已在本机注册，请直接登录。');fin();return;}
@@ -17491,8 +17492,19 @@ function dedupeCaptcha(){try{
    var ct=c.textContent||'';
    if(ct.indexOf('人机验证')>=0&&c.querySelectorAll('img').length>=6)inner=true;});
   if(!inner)boxes.push(el);});
- boxes.forEach(function(el,i){el.style.display=i?'none':'';});
-}catch(e){}}/*239:双份验证码只留一份*/
+ var keep=0,keepScore=-1;
+ boxes.forEach(function(el,i){var sc=((el.textContent||'').match(/✓/g)||[]).length;
+  if(sc>keepScore){keepScore=sc;keep=i;}});
+ boxes.forEach(function(el,i){el.style.display=i===keep?'':'none';
+  if(i===keep){el.style.maxHeight='52vh';el.style.overflowY='auto';
+   el.style.marginBottom='88px';}});
+ /*242:留已选那份+网格可滚到底行;双验证按钮只留壳主按钮*/
+ var btns=[];document.querySelectorAll('button').forEach(function(b){
+  if(/验证并登录/.test(b.textContent||''))btns.push(b);});
+ if(btns.length>1){var main=btns.filter(function(b){
+   return (b.textContent||'').trim()==='验证并登录';})[0]||btns[0];
+  btns.forEach(function(b){if(b!==main)b.style.display='none';});}
+}catch(e){}}/*239:双份验证码只留一份;242:留已选份+按钮去重*/
 function scanNode(n){try{
  dedupeCaptcha();
  if(!n||n.nodeType!==1)return;
