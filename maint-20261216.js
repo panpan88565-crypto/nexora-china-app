@@ -17176,3 +17176,106 @@ document.addEventListener('DOMContentLoaded',sweep);
 try{new MutationObserver(function(){sweep();}).observe(document.documentElement,{childList:true,subtree:true});}catch(e){}
 window.__NX231_STATE=function(){return{ver:'4.18.231',silentUpdateDisclosure:true};};
 })();
+
+/*232:单层-推荐池917写死不小循环+青色闪去除;未下发真机未验
+ 录屏263c0f20:牙刷/绿鼻子/咖啡/MAN等starter6条循环。
+ 根源:内嵌索引只到817,818-924靠网络清单;批次塌成starter
+ 小批时155只看db总量不修批次,POOL67重置只等手动点推荐,
+ 202池<100直接放弃 -> 924在库也刷不到。
+ 修(单模块无interval):补818-924帖(真实标题),flowBatch.ids
+ 写死全量917(924-7年龄门,公益不在内),保前缀/seen,追加段
+ 确定性洗牌;starter小循环已证实时静默重载一次(限1次/天);
+ 刷新青点#25f4ee改品牌紫+停跳动,去青色闪。数据/登录不动。*/
+(function(){'use strict';if(window.__NX232)return;window.__NX232=1;
+try{localStorage.removeItem('nx415.dismissedUpdate');}catch(e){}
+var T818=["滑雪日常", "三明治日常", "草地日常", "牛排日常", "烤盘日常", "迷彩日常", "睡觉日常", "手势日常", "走廊日常", "烤鸡日常", "一字马造型", "双马尾自拍", "长发女生自拍", "浇糖浆", "大饼卷肉摊位", "一起吃炸鸡", "后厨做菜", "老虎下水", "直发女生自拍", "黑猫办公椅", "红色毛衣日常", "夜晚双人舞", "往肉上撒料", "散落的纸张", "紫白球衣日常", "帘子后探出的爪子", "香脆烤皮特写", "桌边托腮日常", "杯装炒年糕", "金枪鱼寿司制作", "一桌家常菜", "后厨拿碗", "捆扎大肉块", "客厅电视游戏", "整只章鱼", "脚下地面", "切瓜备菜", "城市夜景", "一桌肉菜", "蓝布上的脚", "白裙造型", "夜晚自拍", "围巾自拍", "草地拍照", "白衣日常", "夜晚手机", "麦当劳鸡块", "雪山草甸", "火锅聚餐", "蝴蝶结自拍", "平底锅煎肉", "走廊三人合拍", "海边沙滩", "紫光自拍", "盘中酱菜特写", "室内摆拍日常", "开箱两盒披萨", "夜晚街头合影", "扶眼镜自拍", "走廊制服日常", "圣诞白板讲解", "大屏前仰头看", "女生笑着拿筷子", "夜晚路边站立", "捞面入调料碗", "抱着虎斑猫", "手机液态玻璃特写", "黑衣长发夜拍", "操场边一起吃饭", "绿色背带裤舞蹈", "台面上撕开保鲜膜备餐", "夜街里穿球衣的女孩", "夜里举着一条鱼", "手提烤战斧牛排", "暗光下黑色上衣自拍", "热气腾腾石锅肉饭", "铁盘雪花牛肉片", "自助餐台前打菜", "三文鱼寿司", "海苔叉烧拉面", "夜里的大树", "猫耳双人合拍", "户外手工做吃的", "猫耳斗篷站床上", "夜景塔下双人合拍", "室内对镜自拍日常", "夜路灯下的树影", "切烤肉", "夜里树下格纹裙", "举着法棍的男人", "室内长发微笑", "空木砧板特写", "灰围巾灯光下", "绿西装制服女生", "雨夜街道灯光", "白T女生挥手", "黑卫衣走老房子旁", "海边花园小路", "夜空下俯瞰城市灯火", "踩着雪往前走", "岩石间的绿植", "海边公路与海上风机", "夕阳下的户外舞台", "一束光下的小猫", "雨夜小巷路灯倒影", "雪原落日与远山", "山坡上翻倒的红车"],TOP818=["日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常", "日常"];
+var GATED={485:1,486:1,487:1,488:1,490:1,495:1,497:1};
+var LIB=924,POOL=917,tries=0,done=0,added=0,reloaded=0;
+function pad(n){return String(n).padStart(3,'0');}
+function lsJson(k){try{return JSON.parse(localStorage.getItem(k)||'null');}catch(e){return null;}}
+function hash(s){var h=0x811c9dc5;s=String(s);for(var i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,0x01000193)>>>0;}return h;}
+function eligibleIds(){var a=[];for(var n=1;n<=LIB;n++)if(!GATED[n])a.push('internal-'+pad(n));return a;}
+function ensurePosts(db){
+ var RR=window.NX_REMOTE_ROTATION;if(!RR||!RR.toPost||!db||!db.posts)return false;
+ var have={};db.posts.forEach(function(p){if(p&&p.id)have[p.id]=p;});
+ var I=window.__NX152_INDEX;
+ if(I&&I.buildItems)I.buildItems().forEach(function(it){
+  if(!have['p-remote-'+it.id]){var p=RR.toPost(it,Date.now(),null);
+   db.posts.push(p);have[p.id]=p;added++;}});
+ for(var i=0;i<T818.length;i++){var n=818+i,id='internal-'+pad(n);
+  if(have['p-remote-'+id])continue;
+  var it={id:id,title:T818[i],topic:TOP818[i],authorType:'active',
+   videoUrl:'https://github.com/panpan88565-crypto/nexora-china-app/releases/download/media-v1/'+id+'.mp4',
+   reviewStatus:'approved',banned:false};
+  if(n===877){it.featured=true;it.featuredBoard=true;it.author='奈索拉精选';it.authorId='bot-jingxuan';it.sourceLabel='视频来源于站外，侵权删除';}
+  var p2=RR.toPost(it,Date.now(),null);
+  if(!p2.images||!p2.images.length)p2.images=['https://gh-proxy.org/https://github.com/panpan88565-crypto/nexora-china-app/releases/download/covers-v1/'+id+'.jpg'];
+  db.posts.push(p2);have[p2.id]=p2;added++;}
+ db.posts.forEach(function(p){if(!p||!p.remoteVideo)return;
+  var m=String(p.id||'').match(/internal-(\d+)$/);if(!m)return;
+  var n=+m[1];p.internalNo=n;
+  if(GATED[n]||p.ageGate||p.searchOnly||p.psa||p.authorId==='bot-gongyi'){
+   if(p.sections)p.sections=p.sections.filter(function(s){return s!=='recommend';});return;}
+  p.sections=Array.isArray(p.sections)?p.sections:[];
+  if(p.sections.indexOf('recommend')<0)p.sections.push('recommend');});
+ return true;}
+function fixBatch(db){
+ var all=eligibleIds(),have={};all.forEach(function(id){have[id]=1;});
+ var fb=lsJson('nexcn.flowBatch');
+ fb=(fb&&Array.isArray(fb.ids))?fb:{ids:[],seen:[],cycleSeen:[]};
+ function prune(a){var s={},o=[];(Array.isArray(a)?a:[]).forEach(function(id){
+  id=String(id);if(have[id]&&!s[id]){s[id]=1;o.push(id);}});return o;}
+ fb.ids=prune(fb.ids);fb.seen=prune(fb.seen);fb.cycleSeen=prune(fb.cycleSeen);
+ var inB={};fb.ids.forEach(function(id){inB[id]=1;});
+ var rest=all.filter(function(id){return !inB[id];});
+ rest.sort(function(a,b){return hash('nx232'+a)-hash('nx232'+b);});
+ fb.ids=fb.ids.concat(rest);
+ if(fb.seen.length>POOL*0.9)fb.seen=fb.seen.slice(-20);
+ if(fb.cycleSeen.length>=POOL)fb.cycleSeen=[];
+ fb.poolSize=POOL;fb.library=LIB;
+ try{localStorage.setItem('nexcn.flowBatch',JSON.stringify(fb));}catch(e){}
+ if(db){db.flowBatch=fb;}
+ return fb.ids.length;}
+function starterLoop(){
+ var f=document.getElementById('videoFeed');if(!f)return false;
+ var ss=f.querySelectorAll('.videoslide'),seen={},uniq=0,starter=0;
+ for(var i=0;i<ss.length;i++){var k=ss[i].getAttribute('data-vslide')||'';
+  var v=ss[i].querySelector('video');
+  var src=v?(v.currentSrc||v.getAttribute('src')||''):'';
+  var m=src.match(/internal-(\d+)/);if(m)k='internal-'+m[1];
+  if(!k)continue;if(!seen[k]){seen[k]=1;uniq++;}
+  if(/^(starter-|internal-0*(499|319|147|349|184|109)$)/.test(k))starter++;}
+ return ss.length>=4&&uniq<=6&&starter>=3;}
+function css(){try{if(document.getElementById('nx232css')||!document.head)return;
+ var st=document.createElement('style');st.id='nx232css';
+ st.textContent='.nx-rec-dots i:first-child{background:#7b2ff7!important}'
+  +'.nx-rec-dots i{animation:none!important}';
+ document.head.appendChild(st);}catch(e){}}
+function run(){if(done)return;tries++;css();
+ try{
+  var db=null;try{if(window.NX_LOCAL&&NX_LOCAL.db)db=NX_LOCAL.db();}catch(e){}
+  if(!db)db=lsJson('nexcn.localdb');
+  if(!db||!db.posts){if(tries<10){setTimeout(run,800);return;}
+   fixBatch(null);done=1;return;}
+  if(!ensurePosts(db)&&tries<10){setTimeout(run,800);return;}
+  var n=fixBatch(db);
+  try{if(window.NX_LOCAL&&NX_LOCAL.save)NX_LOCAL.save();
+   else localStorage.setItem('nexcn.localdb',JSON.stringify(db));}catch(e){}
+  done=1;
+  /* starter小循环已证实才静默重载一次,不冒充日常刷新 */
+  setTimeout(function(){try{
+   if(!starterLoop())return;
+   var last=+localStorage.getItem('nx232reload')||0;
+   if(Date.now()-last<86400000)return;
+   localStorage.setItem('nx232reload',String(Date.now()));
+   reloaded=1;
+   if(window.NX_MANUAL_REFRESH&&NX_MANUAL_REFRESH.markManual)NX_MANUAL_REFRESH.markManual();
+   if(window.NEXORA_APP&&NEXORA_APP.loadVideoFeed)NEXORA_APP.loadVideoFeed();
+   else if(window.NEXORA_APP&&NEXORA_APP.refresh)NEXORA_APP.refresh();
+  }catch(e){}},1200);
+  window.__NX232_STATE=function(){return{ver:'4.18.232',pool:n,library:LIB,added:added,reloaded:reloaded};};
+ }catch(e){if(tries<10)setTimeout(run,800);}}
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',function(){setTimeout(run,400);});
+else setTimeout(run,400);
+window.__NX232_STATE=function(){return{ver:'4.18.232',pool:POOL,library:LIB,added:added,reloaded:reloaded};};
+})();
