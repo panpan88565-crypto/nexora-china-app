@@ -1,25 +1,25 @@
 {
-  "apkUrl": "https://github.com/panpan88565-crypto/nexora-china-app/releases/download/v4.18.21/nexora-china-app-v4.18.21.apk",
+  "apkUrl": "https://github.com/panpan88565-crypto/nexora-china-app/releases/download/v4.18.23/nexora-china-app-v4.18.23.apk",
   "app": "nexora-china",
   "files": [
     {
-      "hash": "86102b3702440d4e8be72ae4fe88ca0e6cb05ec834230d71884d0fa588d6e79b",
+      "hash": "618787f8f9e7ce27609589a9a2b9327e444cce2be6a09dbc1bd3de9c0d5fc49e",
       "mirrors": [
         "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.org/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
       ],
       "path": "maint-20261216.js",
-      "size": 960745,
-      "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js?v=4.18.227"
+      "size": 968625,
+      "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js?v=4.18.229"
     }
   ],
   "generatedAt": "2026-12-20T18:05:00+08:00",
   "minShellVersion": 36,
-  "notes": "这次更新：恢复稳定体验，后台静默更新，不用手动下载。",
-  "resourceVersion": "4.18.227",
-  "shellVersion": 87,
-  "targetVersion": "4.18.21",
+  "notes": "这次更新：恢复稳定体验，后台静默更新，重启生效，不用手动下载。",
+  "resourceVersion": "4.18.229",
+  "shellVersion": 89,
+  "targetVersion": "4.18.23",
   "updatePolicy": {
     "forceBelow": "4.13.0",
     "note": "4.13.0以前强制更新;4.13.0-4.17.15只提示不强制",
