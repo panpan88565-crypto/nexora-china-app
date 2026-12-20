@@ -1936,7 +1936,7 @@ window.NX_WALL63={endsAt:END,blocked:alive,exitApp:exitApp};
    if(f.scrollTop+f.clientHeight>=f.scrollHeight-40){
     var key=(ss[0]&&ss[0].dataset.vslide)||"";
     if(hintFor===key)return;hintFor=key;lastHint=Date.now();
-    if(window.NX_TOAST)NX_TOAST("滑到底了，双击「推荐」刷新下一批");}
+    /*202:817全入推荐池,删滑到底提示*/}
   },{passive:true});}
  capAndHint();setInterval(capAndHint,500);
  /* 兜底:内部代码仍整屏重建(整点等)时恢复原位置+掐其余声音 */
@@ -17262,3 +17262,36 @@ window.NX195={ver:'4.18.195',enterBg:enterBg,enterFg:enterFg,
    resumes:resumes,dataTouched:false};}};
 })();
 /*NX200_END*/
+
+/*202:推荐池817全入(除公益广告),主页不再过少/划到底。
+ 根源:flowBatch批次仅100条,滑完即提示划到底。
+ 修:localdb全部remoteVideo帖(除flowArchived公益)补recommend
+ sections,flowBatch.ids扩至全量(保现有顺序前缀+seen不丢,
+ 新增按库序追加),poolSize同步。不刷新不重建当前feed
+ (手动铁律),重启/手动点推荐后全量生效。保数据:只补
+ sections与批次ids,不删帖不改点赞评论账号登录。*/
+(function(){if(window.NX202)return;var done=0,tries=0;
+function run(){if(done)return;tries++;
+ try{var db=JSON.parse(localStorage.getItem('nexcn.localdb')||'null');
+  if(!db||!db.posts){if(tries<15)setTimeout(run,1000);return;}
+  var all=[],changed=0;
+  db.posts.forEach(function(p){if(!p||!p.remoteVideo||p.flowArchived)return;
+   if(p.authorId==='bot-gongyi')return;
+   p.sections=Array.isArray(p.sections)?p.sections:[];
+   if(p.sections.indexOf('recommend')<0){p.sections.push('recommend');changed++;}
+   all.push(String(p.id).replace(/^p-remote-/,''));});
+  if(all.length<100){if(tries<15)setTimeout(run,1000);return;}
+  if(changed)try{localStorage.setItem('nexcn.localdb',JSON.stringify(db));}catch(e){}
+  var fb=null;try{fb=JSON.parse(localStorage.getItem('nexcn.flowBatch')||'null');}catch(e){}
+  fb=(fb&&Array.isArray(fb.ids))?fb:{ids:[],seen:[],cycleSeen:[]};
+  var have={};fb.ids.forEach(function(id){have[id]=1;});
+  var added=0;all.forEach(function(id){if(!have[id]){fb.ids.push(id);added++;}});
+  fb.poolSize=all.length;
+  try{localStorage.setItem('nexcn.flowBatch',JSON.stringify(fb));}catch(e){}
+  done=1;window.NX202={ver:'4.18.202',pool:all.length,added:added,
+   sectionsFixed:changed,state:function(){return{ver:'4.18.202',
+   pool:all.length,added:added};}};
+ }catch(e){if(tries<15)setTimeout(run,1000);}}
+if(document.readyState==='loading')
+ document.addEventListener('DOMContentLoaded',function(){setTimeout(run,600);});
+else setTimeout(run,600);})();

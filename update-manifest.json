@@ -3,7 +3,7 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "703b76ff72654d32549fbb364a773f5062589abd44cbeaa2d19a21a95bcb13d5",
+      "hash": "6f3a0916c1bd58e2a770ee63953f813fb2ff3aee9e52200512c3cda033d43f52",
       "mirrors": [
         "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
@@ -11,14 +11,14 @@
         "https://fastly.jsdelivr.net/gh/panpan88565-crypto/nexora-china-app@main/maint-20261216.js"
       ],
       "path": "maint-20261216.js",
-      "size": 987205,
+      "size": 989129,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     }
   ],
-  "generatedAt": "2026-12-20T12:24:00+08:00",
+  "generatedAt": "2026-12-20T12:31:00+08:00",
   "minShellVersion": 36,
-  "notes": "这次更新：打开不再跳回之前看过的视频，推荐页不再显示发布日期，切换视频更顺畅。登录和你的内容都会保留。",
-  "resourceVersion": "4.18.201",
+  "notes": "这次更新：推荐里的视频更全了，不会再轻易划到底。登录和你的内容都会保留。",
+  "resourceVersion": "4.18.202",
   "shellVersion": 87,
   "targetVersion": "4.18.21",
   "updatePolicy": {
