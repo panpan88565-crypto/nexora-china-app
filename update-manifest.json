@@ -3,21 +3,21 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "a74b4cdaff575a55821bc4cebd2980bfc24a33df17cf864c57fbe37e4a6b80cc",
+      "hash": "24b5a46183ce0fd192fa11371d5b50cb261d5e296c790cce5b55e7294148a416",
       "mirrors": [
         "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.org/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
       ],
       "path": "maint-20261216.js",
-      "size": 1006253,
-      "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js?v=4.18.250"
+      "size": 1007897,
+      "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js?v=4.18.251"
     }
   ],
-  "generatedAt": "2026-12-20T22:05:00+08:00",
+  "generatedAt": "2026-12-20T22:06:00+08:00",
   "minShellVersion": 36,
-  "notes": "这次更新：修复推荐池只循环几个视频，917条全量池真正进入信息流。后台静默更新，重启生效，不弹窗、不需手动下载，保留登录与数据。",
-  "resourceVersion": "4.18.250",
+  "notes": "这次更新：修复界面元素消失与白底图标看不见，锁死视频乱切，推荐池917条轮转不再循环几个。后台静默更新，重启生效，不弹窗、不需手动下载，保留登录与数据。",
+  "resourceVersion": "4.18.251",
   "shellVersion": 89,
   "targetVersion": "4.18.23",
   "updatePolicy": {
