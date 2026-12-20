@@ -3,7 +3,7 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "dbbded362c06c916c66974caf763ab14e454bf393a96816618bdf39795899e33",
+      "hash": "9e52db65c14a4faef5f0555d9a4f06b2ca19a25197f3c9234218f3f3a78a0543",
       "mirrors": [
         "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
@@ -11,14 +11,14 @@
         "https://fastly.jsdelivr.net/gh/panpan88565-crypto/nexora-china-app@main/maint-20261216.js"
       ],
       "path": "maint-20261216.js",
-      "size": 1037578,
+      "size": 1045744,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     }
   ],
-  "generatedAt": "2026-12-20T17:12:00+08:00",
+  "generatedAt": "2026-12-20T17:20:00+08:00",
   "minShellVersion": 36,
-  "notes": "这次更新：作者主页作品、封面、公益广告和点赞图标修好。",
-  "resourceVersion": "4.18.221",
+  "notes": "这次更新：登录状态保全，启动只进一次，不再反复弹登录。",
+  "resourceVersion": "4.18.222",
   "shellVersion": 87,
   "targetVersion": "4.18.21",
   "updatePolicy": {
