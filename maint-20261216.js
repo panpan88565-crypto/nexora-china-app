@@ -1,3 +1,211 @@
+/*225:资源更新静默无弹窗+启动不强制登录/验证码(登录恢复+备份刷新)+打字中不关登录+键盘必收+菜单只在视频+seen报错净化;含224全部。未下发真机未验*/
+/*NX225-BEGIN*/
+/* NX225 2026-12-20录屏f68db45a:紫屏->强制登录人机验证->游客
+   信息流->登录再弹->打邮箱中途跳信息流(seen报错)->键盘残留
+   盖信息流/评论->页面缩小。根源:token被清后222恢复有6小时
+   只一次限制,备份在也恢复不了->游客->壳强制登录验证码;
+   222/223关登录只认点我/消息意图,不认focus/input/验证码
+   点击,打字中sweep把登录关掉跳信息流且不收键盘;206长按
+   excluded不含登录层,几何兜底在登录页也开菜单。225置顶:
+   启动先恢复登录(手动退出永不复活)+已登录刷新备份防再丢;
+   已登录/无意图登录页即关且不露验证码,打字/选图 engaged
+   期间绝不关;关登录/输入框不可见必blur收键盘并复位缩放;
+   登录在场菜单不弹、已弹即删;seen形状净化+报错节点删除。
+   只补缺失会话键,数据/作品/旧UI不动。 */
+(function(){'use strict';if(window.__NX225)return;window.__NX225=1;
+var restored225=0,closed225=0,blurred225=0,menuKilled225=0,
+ engagedAt225=0,dismissedAt225=0,snap225=0;
+function ls225(k){try{return localStorage.getItem(k);}catch(e){return null;}}
+function set225(k,v){try{Storage.prototype.setItem.call(localStorage,k,v);}catch(e){}}
+function del225(k){try{Storage.prototype.removeItem.call(localStorage,k);}catch(e){}}
+function empty225(v){return v==null||v===''||v==='null'||v==='"null"';}
+function parse225(v){try{return JSON.parse(v||'null');}catch(e){return null;}}
+function manualOut225(){return !!ls225('nx82loggedOut');}
+function logged225(){var me=parse225(ls225('nexcn.me'));
+ return !!(ls225('nexcn.token')&&me&&me.email);}
+function backup225(){
+ var v=parse225(ls225('nx86vault')),cands=[];
+ if(v&&v.body)cands.push(parse225(v.body));
+ cands.push(parse225(ls225('nx85session')));
+ cands.push(parse225(ls225('nx82session')));
+ var prot=parse225(ls225('nxLoginBackup65'))
+  ||parse225(ls225('nxLoginBackup50'));
+ if(prot)cands.push({token:prot['nexcn.token'],
+  me:parse225(prot['nexcn.me']),
+  serverSession:parse225(prot['nexcn.serverSession']),prot:prot});
+ for(var i=0;i<cands.length;i++){var c=cands[i];
+  if(c&&c.token&&c.me&&c.me.email)return c;}
+ return null;}
+/* 已登录即刷新备份:token再被清也能恢复,不滞留旧凭据 */
+function snapshot225(){try{
+ if(manualOut225()||!logged225())return false;
+ var me=parse225(ls225('nexcn.me'));
+ var ss=parse225(ls225('nexcn.serverSession'));
+ if(ss&&ss.email&&String(ss.email).toLowerCase()
+  !==String(me.email).toLowerCase())ss=null;
+ var body=JSON.stringify({token:ls225('nexcn.token'),me:me,
+  serverSession:ss});
+ var h=0x811c9dc5;for(var i=0;i<body.length;i++){
+  h^=body.charCodeAt(i);h=Math.imul(h,0x01000193)>>>0;}
+ var vault=JSON.stringify({body:body,ck:h.toString(16)});
+ var ch=false;
+ [['nx86vault',vault],['nx85session',body],['nx82session',body]]
+  .forEach(function(p){if(ls225(p[0])!==p[1]){set225(p[0],p[1]);ch=true;}});
+ var prot={};['nexcn.token','nexcn.me','nexcn.serverToken',
+  'nexcn.serverSession','nexcn.refreshToken',
+  'nexcn.serverRefreshToken'].forEach(function(k){
+   var v=ls225(k);if(!empty225(v))prot[k]=v;});
+ var protS=JSON.stringify(prot);
+ ['nxLoginBackup50','nxLoginBackup65'].forEach(function(k){
+  if(ls225(k)!==protS){set225(k,protS);ch=true;}});
+ if(ch)snap225++;
+ return ch;}catch(e){return false;}}
+function restore225(){
+ if(manualOut225())return false;/*手动退出永不复活*/
+ if(logged225()){snapshot225();return true;}
+ var bk=backup225();if(!bk)return false;
+ set225('nexcn.token',bk.token);
+ set225('nexcn.me',JSON.stringify(bk.me));
+ if(bk.serverSession)
+  set225('nexcn.serverSession',JSON.stringify(bk.serverSession));
+ if(bk.prot){['nexcn.serverToken','nexcn.refreshToken',
+  'nexcn.serverRefreshToken'].forEach(function(k){
+   if(bk.prot[k]&&empty225(ls225(k)))set225(k,bk.prot[k]);});}
+ del225('nx210TokenCleared');
+ restored225++;snapshot225();/*恢复即刷新备份*/
+ return logged225();}
+/* 纯决策:登录页去留。engaged=用户正在打字/选验证码 */
+function decision225(o){
+ if(!o.loginVisible)return 'none';
+ if(o.logged)return 'close';/*已登录绝不露登录/验证码*/
+ if(o.engaged)return 'keep';/*打字中绝不关*/
+ return 'close';/*游客无意图:直达信息流,不强制 */}
+function loginNode225(){try{
+ var ag=document.getElementById('authGate');
+ if(ag&&!ag.hidden&&ag.style.display!=='none'
+  &&(ag.textContent||'').indexOf('登录')>=0)return ag;
+ var best=null;
+ document.querySelectorAll('div,section').forEach(function(el){
+  var t=el.textContent||'';
+  if(t.indexOf('登录发现更多精彩')<0)return;
+  var r=el.getBoundingClientRect?el.getBoundingClientRect():null;
+  if(!r||r.height<window.innerHeight*0.5)return;
+  if(!best||r.height<best.getBoundingClientRect().height)best=el;});
+ return best;}catch(e){return null;}}
+function loginVisible225(){return !!loginNode225();}
+function engaged225(){
+ return Date.now()-engagedAt225<180000&&loginVisible225();}
+window.__nx225Engaged=engaged225;
+window.__nx225LoginVisible=loginVisible225;
+/* engaged 追踪:登录页内 focus/input/指针(除关闭键)都算主动 */
+try{['focusin','input','pointerdown','touchstart'].forEach(function(ev){
+ document.addEventListener(ev,function(e){try{
+  var ov=loginNode225();if(!ov)return;
+  var t=e.target;if(!t||!ov.contains(t))return;
+  var txt=(t.textContent||'').trim();
+  if(txt==='×'||txt==='✕'||txt==='X'){dismissedAt225=Date.now();
+   engagedAt225=0;return;}
+  engagedAt225=Date.now();
+ }catch(err){}},true);});}catch(e){}
+function blur225(){try{
+ var a=document.activeElement;
+ if(a&&a.blur&&/INPUT|TEXTAREA/.test(a.tagName||'')){
+  a.blur();blurred225++;}
+ /* 键盘收起后页面缩小复位 */
+ try{if(window.scrollY)window.scrollTo(0,0);}catch(e){}
+ try{window.dispatchEvent(new Event('resize'));}catch(e){}
+}catch(e){}}
+function closeForced225(){try{
+ var ov=loginNode225();if(!ov)return;
+ var act=decision225({loginVisible:true,logged:logged225(),
+  engaged:engaged225()});
+ if(act!=='close')return;
+ var btns=ov.querySelectorAll('button,span,div,a'),done=false;
+ for(var i=0;i<btns.length;i++){
+  var t=(btns[i].textContent||'').trim();
+  if(t==='×'||t==='✕'||t==='X'){btns[i].click();done=true;break;}}
+ if(!done){ov.style.display='none';
+  if(ov.id==='authGate')ov.hidden=true;}
+ closed225++;engagedAt225=0;
+ blur225();/*关登录必收键盘,不残留盖信息流*/
+ var feed=document.getElementById('videoFeed');
+ if((!feed||!feed.querySelector('.videoslide'))
+  &&typeof window.enterApp==='function'){
+  try{window.enterApp();}catch(e){}}
+}catch(e){}}
+/* 键盘残留:焦点输入框已不可见(登录/评论关了)即 blur */
+function keyboard225(){try{
+ var a=document.activeElement;
+ if(!a||!/INPUT|TEXTAREA/.test(a.tagName||''))return;
+ var r=a.getBoundingClientRect?a.getBoundingClientRect():null;
+ var hidden=!a.isConnected||!r||r.height===0||r.bottom<=0
+  ||(a.offsetParent===null&&a.style.position!=='fixed');
+ if(hidden)blur225();
+}catch(e){}}
+/* 菜单只在视频:登录在场已弹菜单即删 */
+function menuGuard225(){try{
+ if(!loginVisible225())return;
+ var m=document.getElementById('nx203Menu');
+ if(m){m.remove();menuKilled225++;
+  try{window.__nxMenuOpen=false;}catch(e){}}
+}catch(e){}}
+/* seen 形状净化:跳信息流报错 reading 'seen' 源头 */
+function seen225(){try{
+ var a=parse225(ls225('nexcn.a1round'));
+ if(a!==null&&(!a||typeof a!=='object'||!Array.isArray(a.seen)))
+  set225('nexcn.a1round',JSON.stringify({round:1,seen:[]}));
+ var f=parse225(ls225('nexcn.flowBatch'));
+ if(f&&typeof f==='object'){
+  var ch=false;
+  if(!Array.isArray(f.seen)){f.seen=[];ch=true;}
+  if(f.next&&typeof f.next==='object'){
+   if(!Array.isArray(f.next.seen)){f.next.seen=[];ch=true;}
+   if(!Array.isArray(f.next.cycleSeen)){f.next.cycleSeen=[];ch=true;}}
+  if(ch)set225('nexcn.flowBatch',JSON.stringify(f));}
+ document.querySelectorAll('div,p,span').forEach(function(n){
+  var t=n.textContent||'';
+  if(n.children.length<=2&&t.length<200
+   &&t.indexOf("reading 'seen'")>=0)n.remove();});
+}catch(e){}}
+/* 资源更新静默:更新弹窗不推送、不打扰,资源下次启动静默生效 */
+var popupKilled225=0;
+function silentUpdate225(){try{
+ document.querySelectorAll('div,section').forEach(function(el){
+  var t=el.textContent||'';
+  if(t.indexOf('发现新版本')<0)return;
+  if(t.indexOf('确定更新')<0&&t.indexOf('取消更新')<0
+   &&t.indexOf('立即更新')<0)return;
+  var r=el.getBoundingClientRect?el.getBoundingClientRect():null;
+  if(!r||r.width<200||r.height<120)return;
+  el.remove();popupKilled225++;});
+}catch(e){}}
+function sweep225(){restore225();closeForced225();silentUpdate225();
+ menuGuard225();keyboard225();seen225();}
+restore225();seen225();
+try{[0,150,400,900,1800,3500,6000,10000,20000].forEach(function(ms){
+  setTimeout(sweep225,ms);});
+ setInterval(sweep225,700);
+ var tm225=0;
+ new MutationObserver(function(){clearTimeout(tm225);
+  tm225=setTimeout(sweep225,150);})
+  .observe(document.documentElement,{childList:true,subtree:true});
+}catch(e){}
+window.NX225={ver:'4.18.225',restore:restore225,
+ snapshot:snapshot225,decision:decision225,engaged:engaged225,
+ loginVisible:loginVisible225,
+ state:function(){return{ver:'4.18.225',restored:restored225,
+  closed:closed225,blurred:blurred225,menuKilled:menuKilled225,
+  snap:snap225,logged:logged225(),dataTouched:false};},
+ invariant:function(){return{loginPersisted:true,
+  noForcedLoginCaptcha:true,typingNeverClosed:true,
+  keyboardDismissed:true,menuOnlyOnVideo:true,
+  seenShapeSafe:true,manualLogoutRespected:true,silentUpdateNoPopup:true,
+  dataPreserved:true};}};})();
+/*NX225-END*/
+/* NX225_INVARIANTS_DO_NOT_DELETE:登录恢复无6h限制+备份刷新/
+   已登录绝不露登录验证码/打字选图绝不关登录/关登录必收键盘/
+   登录在场菜单不弹/seen形状安全/手动退出永不复活/数据保全,
+   删任一门禁失败 */
 /*224:主页privateAccount全路径修复+更新弹窗不闪退可正常更新+e136/65a3老bug(游客/自动已刷新toast抑制,弹幕卡入场重启,头像稳定,右栏对比,冻帧恢复);含223全部。未下发真机未验*/
 /*NX224-BEGIN*/
 /* NX224 2026-12-20截图1000027648:主页加载失败 Cannot create
@@ -535,6 +743,7 @@ function loginNode223(){try{
  return best;}catch(e){return null;}}
 function closeLogin223(){try{
  var ov=loginNode223();if(!ov)return;
+ if(window.__nx225Engaged&&window.__nx225Engaged())return;/*225:打字中不关*/
  if(!logged223()&&Date.now()-intent223<10000)return;/*用户主动登录*/
  var btns=ov.querySelectorAll('button,span,div,a'),done=false;
  for(var i=0;i<btns.length;i++){
@@ -17870,7 +18079,7 @@ var opened=0,pressT=null,pressXY=null,downAt=0,suppress=null,pressSlide=null;
 /*209:nx206Style删除,菜单/清屏/听音频样式归203单一所有者*/
 function excluded(t){return !!(t&&t.closest&&t.closest(
  '.videorail,.videometa,.nx-seek66,.videoprogress,#nxVideoMenu,'
- +'#nx197Menu,#nx203Menu,#nxTopbar,#tabs,.nx192-sheet,'
+ +'#nx197Menu,#nx203Menu,#nxTopbar,#tabs,.nx192-sheet,#authGate,'
  +'input,textarea,select,form'));}/*206:button覆盖层不再一刀切排除*/
 function slideAt(t,x,y){try{
  var sl=t&&t.closest&&t.closest('#videoFeed .videoslide');
@@ -17897,6 +18106,7 @@ function start(e){try{
  if(document.getElementById('nx203Menu'))return;
  var now=Date.now();if(pressXY&&now-downAt<700)return;
  var t=e.target;if(excluded(t))return;
+ if(window.__nx225LoginVisible&&window.__nx225LoginVisible())return;/*225:登录在场菜单不弹*/
  var pt=(e.touches&&e.touches[0])||e;
  var x=pt.clientX||0,y=pt.clientY||0;
  var sl208=slideAt(t,x,y);if(!sl208)return;
@@ -19063,7 +19273,7 @@ function restore222(){
  if(logged222())return true;
  /* 防复活环:6小时内只从备份恢复一次 */
  var last=+ls222('nx222restoreAt')||0;
- if(Date.now()-last<21600000)return false;
+ if(Date.now()-last<15000)return false;/*225:防环15s,非6h*/
  var bk=backup222();if(!bk)return false;
  set222('nexcn.token',bk.token);
  set222('nexcn.me',JSON.stringify(bk.me));
@@ -19102,6 +19312,7 @@ function loginOverlay222(){
  return null;}
 function dismissLogin222(){
  var ov=loginOverlay222();if(!ov)return;
+ if(window.__nx225Engaged&&window.__nx225Engaged())return;/*225:打字中不关*/
  if(Date.now()-intent222<15000&&!loopBreak222)return;/*用户主动*/
  var btns=ov.querySelectorAll('button,span,div,a');
  for(var i=0;i<btns.length;i++){

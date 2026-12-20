@@ -3,7 +3,7 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "a955c2983231f5f234db24bf9dbc6240ee49c4d36ecc47511598a817b0da3c11",
+      "hash": "18cfd5b9b7e66ae46dcd7bd30ffb5144f3849c1a017684bfeee26b31bd9540b6",
       "mirrors": [
         "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
@@ -11,20 +11,20 @@
         "https://fastly.jsdelivr.net/gh/panpan88565-crypto/nexora-china-app@main/maint-20261216.js"
       ],
       "path": "maint-20261216.js",
-      "size": 1074999,
+      "size": 1085405,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     }
   ],
-  "generatedAt": "2026-12-20T17:40:00+08:00",
+  "generatedAt": "2026-12-20T17:45:00+08:00",
   "minShellVersion": 36,
-  "notes": "这次更新：修复主页加载失败。",
-  "resourceVersion": "4.18.224",
+  "notes": "",
+  "resourceVersion": "4.18.225",
   "shellVersion": 87,
   "targetVersion": "4.18.21",
   "updatePolicy": {
     "forceBelow": "4.13.0",
     "note": "4.13.0以前强制更新;4.13.0-4.17.15只提示不强制",
-    "promptEveryStartup": true,
+    "promptEveryStartup": false,
     "promptFrom": "4.13.0",
     "promptThrough": "4.17.15"
   }
