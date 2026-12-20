@@ -3,7 +3,7 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "0ec717888dc0bf482fab064db00e3b1025c52ffe4fca908ea5e7f3c7d0219015",
+      "hash": "20d6b609342c182ac6413042183c89c02909851cf2c173a05964f39868e0ac04",
       "mirrors": [
         "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
@@ -11,14 +11,14 @@
         "https://fastly.jsdelivr.net/gh/panpan88565-crypto/nexora-china-app@main/maint-20261216.js"
       ],
       "path": "maint-20261216.js",
-      "size": 999758,
+      "size": 1005300,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     }
   ],
-  "generatedAt": "2026-12-20T16:25:00+08:00",
+  "generatedAt": "2026-12-20T16:35:00+08:00",
   "minShellVersion": 36,
-  "notes": "这次更新：弹幕不再重叠，画面不再乱闪。",
-  "resourceVersion": "4.18.215",
+  "notes": "这次更新：弹幕重叠和画面乱闪的源头已删除。",
+  "resourceVersion": "4.18.216",
   "shellVersion": 87,
   "targetVersion": "4.18.21",
   "updatePolicy": {
