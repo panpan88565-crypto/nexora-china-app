@@ -17200,3 +17200,90 @@ window.NX195={ver:'4.18.195',enterBg:enterBg,enterFg:enterFg,
  window.NX198=window.NX196;window.NX199=window.NX196;
 })();
 /*NX196_END*/
+
+/* NX200 4.18.200 点按暂停/继续+中央标志(用户2026-12-20 12:14:
+   给用户暂停和继续播放的权利,点一下出现标志然后消失,再点恢复)。
+   审计根源:原生切换__nx182toggle只定义从未被调用;壳点按只切
+   DOM video,而Media3原生层照播、tick184又把DOM压成暂停静音,
+   所以点按既不暂停也无标志。200源头接管feed点按(捕获并阻断
+   壳的DOM切换防双切):原生在播走__nx182toggle(m3Pause/Resume),
+   否则DOM pause/play。暂停显播放三角常驻,继续显暂停双杠闪现
+   淡出。滑动(位移/时长/feed滚动)/长按(197先吞click)/按钮/
+   右栏/作者区/进度条/菜单不触发。保817/精选42/种子2500/
+   账号/登录/旧UI,不新增interval/observer。 */
+(function(){'use strict';if(window.__NX200)return;window.__NX200=1;
+ var taps=0,pauses=0,resumes=0,down=null;
+ try{var st=document.createElement('style');st.id='nx200Style';
+  st.textContent=
+   '.videoslide .nx200-icon{position:absolute;left:50%;top:50%;'
+   +'width:64px;height:64px;margin:-32px 0 0 -32px;border-radius:50%;'
+   +'background:rgba(0,0,0,.45);color:#fff;font-size:26px;'
+   +'display:flex;align-items:center;justify-content:center;'
+   +'pointer-events:none;opacity:0;transition:opacity .35s;z-index:60}'
+   +'.videoslide[data-nx-user-paused="1"] .nx200-icon.nx200-show'
+   +'{opacity:1}'
+   +'.videoslide .nx200-icon.nx200-flash{opacity:1;transition:none}'
+   +'.videoslide:not([data-nx-active="1"]) .nx200-icon{opacity:0!important}'
+   +'#videoFeed .videoslide .nx-play-badge{display:none!important}';
+  (document.head||document.documentElement).appendChild(st);}catch(e){}
+ function iconOf(slide){try{
+  var ic=slide.querySelector(':scope > .nx200-icon');
+  if(!ic){ic=document.createElement('div');
+   ic.className='nx200-icon';ic.setAttribute('aria-hidden','true');
+   slide.appendChild(ic);}
+  return ic;}catch(e){return null;}}
+ function showIcon(slide,paused){try{
+  var ic=iconOf(slide);if(!ic)return;
+  ic.textContent=paused?'\u25B6':'\u275A\u275A';
+  ic.classList.remove('nx200-flash');
+  if(paused){ic.classList.add('nx200-show');}
+  else{ic.classList.remove('nx200-show');
+   void ic.offsetWidth;ic.classList.add('nx200-flash');
+   setTimeout(function(){ic.classList.remove('nx200-flash');},60);}
+ }catch(e){}}
+ function isPaused(slide,v){return !!((slide.dataset
+  &&slide.dataset.nxUserPaused==='1')||(v&&v.__nxUserPaused));}
+ function toggle(slide){try{
+  var v=slide.querySelector('video');if(!v)return false;
+  var was=isPaused(slide,v),M=window.__nxM3||{};
+  if(M.activeId&&window.__nx182toggle){window.__nx182toggle(v);}
+  else if(was){if(slide.dataset)delete slide.dataset.nxUserPaused;
+   v.__nxUserPaused=false;
+   var p=v.play&&v.play();if(p&&p.catch)p.catch(function(){});}
+  else{if(slide.dataset)slide.dataset.nxUserPaused='1';
+   v.__nxUserPaused=true;try{v.pause();}catch(e){}}
+  taps++;if(was)resumes++;else pauses++;
+  showIcon(slide,!was);return true;
+ }catch(e){return false;}}
+ function excluded(t){return !!(t&&t.closest&&t.closest(
+  'button,a,input,textarea,select,form,.videorail,.videometa,'
+  +'.nx-seek66,.videoprogress,#nxVideoMenu,#nx197Menu,.nx192-sheet,'
+  +'#nxTopbar,#tabs,.nx200-icon'));}
+ try{
+  document.addEventListener('pointerdown',function(e){try{
+   var slide=e.target&&e.target.closest
+    &&e.target.closest('#videoFeed .videoslide');
+   var f=document.getElementById('videoFeed');
+   down=slide?{x:e.clientX,y:e.clientY,at:Date.now(),slide:slide,
+    top:f?f.scrollTop:0}:null;
+  }catch(err){down=null;}},true);
+  document.addEventListener('click',function(e){try{
+   var t=e.target;if(!t||!t.closest)return;
+   var slide=t.closest('#videoFeed .videoslide');
+   if(!slide||excluded(t))return;
+   if(!down||down.slide!==slide)return;
+   var dx=e.clientX-down.x,dy=e.clientY-down.y;
+   var f=document.getElementById('videoFeed');
+   if(dx*dx+dy*dy>144||Date.now()-down.at>400
+    ||(f&&Math.abs(f.scrollTop-down.top)>4))return;/*滑动不算点按*/
+   down=null;
+   e.preventDefault();e.stopPropagation();
+   if(e.stopImmediatePropagation)e.stopImmediatePropagation();
+   toggle(slide);
+  }catch(err){}},true);
+ }catch(e){}
+ window.NX200={ver:'4.18.200',toggle:toggle,
+  state:function(){return{ver:'4.18.200',taps:taps,pauses:pauses,
+   resumes:resumes,dataTouched:false};}};
+})();
+/*NX200_END*/
