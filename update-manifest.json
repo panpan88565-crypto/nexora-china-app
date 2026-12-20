@@ -3,21 +3,21 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "a0e40fb9c80b8f76a050c90917f6e2fd12a4c923e1b3129a297912f57455127a",
+      "hash": "42d8413b75e4a31949d0f39d99d61e71f0a0d9f8f4a8d5e56d72ddfd08293f61",
       "mirrors": [
         "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.org/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
       ],
       "path": "maint-20261216.js",
-      "size": 1008287,
-      "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js?v=4.18.252"
+      "size": 1010570,
+      "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js?v=4.18.253"
     }
   ],
-  "generatedAt": "2026-12-20T22:15:00+08:00",
+  "generatedAt": "2026-12-20T22:27:57+08:00",
   "minShellVersion": 36,
-  "notes": "这次更新：修复登录验证超过25秒无结果，超时必出提示可重试。后台静默更新，重启生效，不弹窗、不需手动下载，保留登录与数据。",
-  "resourceVersion": "4.18.252",
+  "notes": "这次更新：修复长按菜单滑不动、滑不到底、退不出的问题，关掉重开也能正常滑。后台静默更新，重启生效，不弹窗、不需手动下载，保留登录与数据。",
+  "resourceVersion": "4.18.253",
   "shellVersion": 89,
   "targetVersion": "4.18.23",
   "updatePolicy": {
