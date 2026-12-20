@@ -3,7 +3,7 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "8c35d2e1cb5bbb8193ce1ac492246aebf13b9b5108c4fea2b59431cca3eaa990",
+      "hash": "67059e382fee45ee49962cf401c51e7455062bdf8b057381efc59cc77c4886d9",
       "mirrors": [
         "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
@@ -11,14 +11,14 @@
         "https://fastly.jsdelivr.net/gh/panpan88565-crypto/nexora-china-app@main/maint-20261216.js"
       ],
       "path": "maint-20261216.js",
-      "size": 888611,
+      "size": 907399,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     }
   ],
-  "generatedAt": "2026-12-20T09:41:00+08:00",
+  "generatedAt": "2026-12-20T10:05:00+08:00",
   "minShellVersion": 36,
-  "notes": "技术事故批量修复:Media3单主人(DOM调度停手/全静音/feed起播全拦,防串音卡顿);原生画面祖先链透明(有声无画);183/184 tick包装生效(删启动黑屏加载文案/弹幕守卫);进度条原生单写seek原生;候选链加360兜底线提速恢复;详情/精选可见即停原生;广场字对齐其他板块;安全键盘头不重叠;精选卡补真实封面;全部原比例contain;弹幕出入场:右边缘外入场匀速左行完整穿出左边缘,不中途消失(去重/重叠巡检/定时删除守卫,用户暂停才冻结);旧UI/817/精选42/种子2500/账号数据原样。真机未验。",
-  "resourceVersion": "4.18.184",
+  "notes": "P0有声无画+弹幕重叠:祖先链运行时全透明(不靠类名清单,漏层盖原生画面根治),出帧后藏全屏媒体子层未出帧留封面;无帧看门狗(音频pos走4s无framed停原生回退DOM360单路,本会话该条不再起原生);弹幕单闸门(同层上限9/同文案去重/暂停不进新条/车道按现存条重算防追尾);并入:启动动画后黑屏/视频加载中绝对禁止(未就绪只续品牌启动画面,就绪切主页/登录),白边破图硬删,缺封面按id补R2/gh镜像,feed/详情/主页下滑pan-y解锁;旧UI/817/精选42/种子2500/账号数据原样,全部原比例contain。真机未验。",
+  "resourceVersion": "4.18.185",
   "shellVersion": 87,
   "targetVersion": "4.18.21",
   "updatePolicy": {
