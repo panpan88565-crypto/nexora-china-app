@@ -17112,3 +17112,39 @@ document.addEventListener('visibilitychange',function(){if(document.visibilitySt
 try{new MutationObserver(function(){apply();}).observe(document.documentElement,{attributes:true,subtree:true,attributeFilter:['hidden']});}catch(e){}
 window.__NX229_STATE=function(){return{ver:'4.18.229',guest:!token(),authHidden:!!(document.getElementById('authGate')||{}).hidden};};
 })();
+
+/*230:单层修复-seen报错文案/头像热力闪烁/弹幕右截断;未下发真机未验*/
+(function(){'use strict';if(window.__NX230)return;window.__NX230=1;
+try{localStorage.removeItem('nx415.dismissedUpdate');}catch(e){}
+/* seen形状净化:flowBatch及嵌套seen非数组一律补[]，防reading 'seen' */
+try{var raw=localStorage.getItem('nexcn.localdb');if(raw){var db=JSON.parse(raw),dirty=false;
+ (function walk(o,d){if(!o||typeof o!=='object'||d>6)return;
+  if('seen' in o&&!Array.isArray(o.seen)){o.seen=[];dirty=true;}
+  if('cycleSeen' in o&&!Array.isArray(o.cycleSeen)){o.cycleSeen=[];dirty=true;}
+  for(var k in o)walk(o[k],d+1);})(db,0);
+ if(db&&db.flowBatch&&(!Array.isArray(db.flowBatch.ids)||!Array.isArray(db.flowBatch.seen))){db.flowBatch={ids:[],seen:[]};dirty=true;}
+ if(dirty)localStorage.setItem('nexcn.localdb',JSON.stringify(db));}}catch(e){}
+function css(){try{if(document.getElementById('nx230css')||!document.head)return;
+ var st=document.createElement('style');st.id='nx230css';
+ st.textContent=
+ /* 头像:占位渐变+图不透明无过渡,防闪logo/绿闪 */
+ '.nx-avatar,.avatar,.author-avatar{background:linear-gradient(135deg,#7b2ff7,#38b6e8)!important}'
+ +'.nx-avatar img,.avatar img,.author-avatar img{opacity:1!important;transition:none!important}'
+ /* 热力胶囊:可见性写死无过渡,防闪现消失 */
+ '[class*="heat"],.nx183heat{opacity:1!important;visibility:visible!important;transition:none!important;animation:none!important}'
+ /* 弹幕:强制运行不暂停(相机除外由旧层管),右入不截断卡住 */
+ '.danmaku-item,.nx-danmaku-item,[class*="danmaku"]>*{animation-play-state:running!important;will-change:transform}'
+ +'.danmaku,.nx-danmaku{overflow:hidden!important}';
+ document.head.appendChild(st);}catch(e){}}
+function sweep(){try{css();
+ /* seen等内部报错文案节点直接删(只删含报错的最小节点,不动祖先容器) */
+ var els=document.querySelectorAll('div,span,p');
+ for(var i=0;i<els.length;i++){var el=els[i];
+  if(el.children.length===0&&/reading 'seen'|Cannot read propert|privateAccount/.test(el.textContent||''))
+   el.remove();}
+}catch(e){}}
+sweep();
+document.addEventListener('DOMContentLoaded',sweep);
+try{new MutationObserver(function(){sweep();}).observe(document.documentElement,{childList:true,subtree:true});}catch(e){}
+window.__NX230_STATE=function(){return{ver:'4.18.230'};};
+})();

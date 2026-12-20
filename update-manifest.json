@@ -3,21 +3,21 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "618787f8f9e7ce27609589a9a2b9327e444cce2be6a09dbc1bd3de9c0d5fc49e",
+      "hash": "fecdb7703b0db20d5e66b4fa58ee5c044734a52bc6b567ee6625baea8ffc4347",
       "mirrors": [
         "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.org/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
       ],
       "path": "maint-20261216.js",
-      "size": 968625,
-      "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js?v=4.18.229"
+      "size": 971017,
+      "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js?v=4.18.230"
     }
   ],
   "generatedAt": "2026-12-20T18:05:00+08:00",
   "minShellVersion": 36,
-  "notes": "这次更新：恢复稳定体验，后台静默更新，重启生效，不用手动下载。",
-  "resourceVersion": "4.18.229",
+  "notes": "这次更新：修复报错文案与闪烁，后台静默更新，重启生效，不用手动下载。",
+  "resourceVersion": "4.18.230",
   "shellVersion": 89,
   "targetVersion": "4.18.23",
   "updatePolicy": {
