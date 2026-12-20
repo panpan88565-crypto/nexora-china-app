@@ -3,21 +3,21 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "60ce601237ab965a3a04d1380ef8ca876e80d7b55c595e25fa9906a9e9e60732",
+      "hash": "73dd990ea63a0a76fab96ae07906bad899bfb631afa2e91178d65e6e0114839a",
       "mirrors": [
         "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.org/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
       ],
       "path": "maint-20261216.js",
-      "size": 1007491,
-      "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js?v=4.18.244"
+      "size": 1009192,
+      "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js?v=4.18.245"
     }
   ],
-  "generatedAt": "2026-12-20T20:12:00+08:00",
+  "generatedAt": "2026-12-20T20:20:00+08:00",
   "minShellVersion": 36,
-  "notes": "这次更新：启动画面恢复奈索拉LOGO，长按菜单滑动更跟手。后台静默更新，重启生效，不弹窗、不需手动下载，保留登录与数据。",
-  "resourceVersion": "4.18.244",
+  "notes": "这次更新：登录同步更快、切视频不乱切不黑闪、白底右栏看得清、弹幕不卡边。后台静默更新，重启生效，不弹窗、不需手动下载，保留登录与数据。",
+  "resourceVersion": "4.18.245",
   "shellVersion": 89,
   "targetVersion": "4.18.23",
   "updatePolicy": {
