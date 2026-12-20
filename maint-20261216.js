@@ -17242,6 +17242,7 @@ function sweep(){try{css();
 function sweepAdded(nodes){try{css();
  nodes.forEach(function(n){try{
   if(!n||n.nodeType!==1)return;
+  if(n.classList&&n.classList.contains('videoslide'))return;/*243:视频条跳过*/
   var els=[n];
   if(n.querySelectorAll)n.querySelectorAll('div,span,p')
    .forEach(function(el){els.push(el);});
@@ -17287,14 +17288,8 @@ function sweepAdded(nodes){try{
  nodes.forEach(function(n){try{
   if(!n||n.nodeType!==1)return;
   if(n.id==='authAgree'||(n.querySelector&&n.querySelector('#authAgree')))hit=true;
-  var el=n;
-  for(var d=0;el&&d<7;d++,el=el.parentElement){
-   var t=el.textContent||'';
-   if(el.children&&el.children.length>0&&t.length>200&&t.length<20000
-    &&/用户服务协议|用户协议|隐私政策/.test(t)
-    &&!/后台静默更新说明/.test(t)
-    &&el.className&&/modal|dialog|sheet|page|agreement|privacy|terms/i.test(String(el.className)))
-    hit=true;}
+  /*243:只看节点自身类名,不再逐节点爬祖先读全文*/
+  if(n.className&&/modal|dialog|sheet|page|agreement|privacy|terms/i.test(String(n.className)))hit=true;
  }catch(e){}});
  if(hit)sweep();
 }catch(e){}}
@@ -17425,7 +17420,7 @@ var CITY=['这个角度的城市太有感觉了','晚霞和灯光一起亮起来
  '城市的夜晚果然有魔力','水面倒影比实景还梦幻','这条街晚上肯定很热闹'];
 var GAME=['方块村庄的黄昏也太治愈了','这光影绝了','老玩家一眼就懂',
  '细节做得好认真','这画风越看越上头','想进去住一晚'];
-var removed=0,fixed=0,splashOff=false;
+var removed=0,fixed=0,splashOff=false,lastCap=0;/*243:验证码去重节流*/
 function css(){try{if(document.getElementById('nx234css')||!document.head)return;
  var st=document.createElement('style');st.id='nx234css';
  st.textContent=
@@ -17435,7 +17430,7 @@ function css(){try{if(document.getElementById('nx234css')||!document.head)return
   +'{visibility:visible!important;opacity:1!important;z-index:2!important}'
   +'.nx-danmaku-item{animation-play-state:running!important}'
   +'@keyframes nx234cap{to{opacity:0;visibility:hidden}}'
-  +'#nx234splash{animation:nx234cap .35s ease 2.6s forwards}';/*240硬上限*/
+  +'#nx234splash{animation:nx234cap .35s ease 1.4s forwards}';/*243:硬上限1.4s*/
  document.head.appendChild(st);}catch(e){}}
 function splash(){try{
  var now=Date.now();
@@ -17459,8 +17454,8 @@ function splash(){try{
   d.style.opacity='0';
   setTimeout(function(){d.style.display='none';d.remove();},380);};
  document.addEventListener('playing',off,true);
- setTimeout(off,2500);
- setTimeout(function(){d.style.display='none';d.remove();},3200);
+ setTimeout(off,1400);
+ setTimeout(function(){d.style.display='none';d.remove();},1900);/*243*/
  }catch(e){}}
 function fixItem(el){try{
  var layer=el.parentElement;if(!layer)return;
@@ -17506,7 +17501,10 @@ function dedupeCaptcha(){try{
   btns.forEach(function(b){if(b!==main)b.style.display='none';});}
 }catch(e){}}/*239:双份验证码只留一份;242:留已选份+按钮去重*/
 function scanNode(n){try{
- dedupeCaptcha();
+ var ag=document.getElementById('authGate');
+ var rel=n&&n.textContent&&n.textContent.indexOf('人机验证')>=0;
+ if((rel||!ag||!ag.hidden)&&Date.now()-lastCap>800){lastCap=Date.now();dedupeCaptcha();}
+ /*243:登录门关着时零全文档扫描,启动不再被堵*/
  if(!n||n.nodeType!==1)return;
  if(n.classList&&n.classList.contains('nx-danmaku-item'))fixItem(n);
  var t=(n.children&&n.children.length)?'':(n.textContent||'').trim();
