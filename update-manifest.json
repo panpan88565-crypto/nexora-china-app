@@ -3,21 +3,21 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "161b2cc1a4f14ecefdbf93f109521912a5a0347d10bda6b5ed13443bb6e12a70",
+      "hash": "b55e033e171871cd7c5cb3d477ac2f7240fff93ad39dd2092b2b5171dc319d32",
       "mirrors": [
         "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.org/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
       ],
       "path": "maint-20261216.js",
-      "size": 985730,
-      "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js?v=4.18.233"
+      "size": 989925,
+      "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js?v=4.18.234"
     }
   ],
-  "generatedAt": "2026-12-20T18:52:00+08:00",
+  "generatedAt": "2026-12-20T18:56:00+08:00",
   "minShellVersion": 36,
-  "notes": "这次更新：长按菜单可以顺畅下滑查看全部功能。后台静默更新，重启生效，不弹窗、不需手动下载，保留登录与数据。",
-  "resourceVersion": "4.18.233",
+  "notes": "这次更新：启动画面恢复紫色，弹幕不再重叠跑题。后台静默更新，重启生效，不弹窗、不需手动下载，保留登录与数据。",
+  "resourceVersion": "4.18.234",
   "shellVersion": 89,
   "targetVersion": "4.18.23",
   "updatePolicy": {

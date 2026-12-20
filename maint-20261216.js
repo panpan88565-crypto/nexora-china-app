@@ -17342,3 +17342,83 @@ window.__NX233_STATE=function(){return{ver:'4.18.233',
  menuOpen:!!document.getElementById('nx203Menu'),
  prepared:!!document.querySelector('#nx203Menu .nx214-inner')};};
 })();
+
+/*234:单层-黑启动+弹幕重叠跑题;未下发真机未验
+ 录屏cb5221d2逐帧:黑底logo启动约2.5s->黑信息流->出画面->
+ 切条黑约3s(正在恢复文案压顶栏)->Minecraft黄昏条弹幕三条
+ 同刻右入且文案城市夜晚跑题。
+ 根源:原生splash黑底在资源eval前,资源层改不了那段(诚实
+ 边界,需壳包);eval后无紫色盖层衔接,首帧未到即黑流,切条
+ 封面未先行。弹幕:192分类city在game前,黄昏先命中city,
+ Minecraft标题也生成城市文案;同刻多源入场同轨追尾。
+ 修(单模块无interval):紫色启动盖层衔接至首帧playing或
+ 2.5s上限自动撤;active条封面强制可见至framed;恢复文案
+ 小节点删;弹幕入场同轨矩形重叠删新条,标题含方块/
+ Minecraft而文案为城市句则换游戏句。数据/登录/924不动。*/
+(function(){'use strict';if(window.__NX234)return;window.__NX234=1;
+try{localStorage.removeItem('nx415.dismissedUpdate');}catch(e){}
+var CITY=['这个角度的城市太有感觉了','晚霞和灯光一起亮起来绝了',
+ '城市的夜晚果然有魔力','水面倒影比实景还梦幻','这条街晚上肯定很热闹'];
+var GAME=['方块村庄的黄昏也太治愈了','这光影绝了','老玩家一眼就懂',
+ '细节做得好认真','这画风越看越上头','想进去住一晚'];
+var removed=0,fixed=0,splashOff=false;
+function css(){try{if(document.getElementById('nx234css')||!document.head)return;
+ var st=document.createElement('style');st.id='nx234css';
+ st.textContent=
+  '.videoslide[data-nx-active="1"]:not([data-nx-framed="1"]) '
+  +'img.nx-poster,.videoslide[data-nx-active="1"]'
+  +':not([data-nx-framed="1"]) img.nx-slide-img'
+  +'{visibility:visible!important;opacity:1!important;z-index:2!important}'
+  +'.nx-danmaku-item{animation-play-state:running!important}';
+ document.head.appendChild(st);}catch(e){}}
+function splash(){try{
+ if(sessionStorage.getItem('nx234boot'))return;
+ sessionStorage.setItem('nx234boot','1');
+ var d=document.createElement('div');d.id='nx234splash';
+ d.style.cssText='position:fixed;inset:0;z-index:99999;'
+  +'background:linear-gradient(160deg,#2a1454,#12082e);'
+  +'display:flex;flex-direction:column;align-items:center;'
+  +'justify-content:center;color:#fff;pointer-events:none;'
+  +'transition:opacity .35s';
+ d.innerHTML='<div style="font-size:34px;font-weight:800;'
+  +'letter-spacing:6px">奈索拉</div>';
+ (document.body||document.documentElement).appendChild(d);
+ var off=function(){if(splashOff)return;splashOff=true;
+  d.style.opacity='0';setTimeout(function(){d.remove();},380);};
+ document.addEventListener('playing',off,true);
+ setTimeout(off,2500);}catch(e){}}
+function fixItem(el){try{
+ var layer=el.parentElement;if(!layer)return;
+ var slide=layer.closest?layer.closest('.videoslide'):null;
+ var cap=slide?slide.querySelector('.nx-caption,.videometa'):null;
+ var title=cap?cap.textContent:'';
+ var t=(el.textContent||'').trim();
+ if(/Minecraft|方块/i.test(title)
+  &&CITY.some(function(c){return t.indexOf(c.slice(0,6))>=0;})){
+  el.textContent=GAME[Math.floor(Math.random()*GAME.length)];
+  fixed++;}
+ var r=el.getBoundingClientRect();
+ if(!r.width)return;
+ var sib=layer.children;
+ for(var i=0;i<sib.length;i++){var o=sib[i];
+  if(o===el||!o.getBoundingClientRect)continue;
+  var q=o.getBoundingClientRect();
+  if(Math.abs(q.top-r.top)<12&&q.right>r.left+8&&q.left<r.right-8){
+   el.remove();removed++;return;}}
+}catch(e){}}
+function scanNode(n){try{
+ if(!n||n.nodeType!==1)return;
+ if(n.classList&&n.classList.contains('nx-danmaku-item'))fixItem(n);
+ var t=(n.children&&n.children.length)?'':(n.textContent||'').trim();
+ if(/^正在恢复/.test(t)&&t.length<30){n.remove();return;}
+ if(n.querySelectorAll)n.querySelectorAll('.nx-danmaku-item')
+  .forEach(fixItem);
+}catch(e){}}
+css();splash();
+try{new MutationObserver(function(ms){ms.forEach(function(m){
+ m.addedNodes.forEach(scanNode);});})
+ .observe(document.documentElement,{childList:true,subtree:true});}catch(e){}
+document.addEventListener('DOMContentLoaded',function(){css();splash();});
+window.__NX234_STATE=function(){return{ver:'4.18.234',
+ splashOff:splashOff,overlapRemoved:removed,topicFixed:fixed};};
+})();
