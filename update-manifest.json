@@ -3,21 +3,21 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "c49c1bdc2ce49c8f20fe6afa07f1fe5514f6c75f61de456d44b39f0fb5c88871",
+      "hash": "b3bbc5c1e1d471bb5c5bb1967813613b61f647fe306de8ce0dfc9bb4b13ee5cf",
       "mirrors": [
         "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.org/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
       ],
       "path": "maint-20261216.js",
-      "size": 991383,
-      "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js?v=4.18.238"
+      "size": 994661,
+      "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js?v=4.18.239"
     }
   ],
-  "generatedAt": "2026-12-20T19:21:00+08:00",
+  "generatedAt": "2026-12-20T19:27:00+08:00",
   "minShellVersion": 36,
-  "notes": "这次更新：雪山红军视频评论与弹幕致敬，长按菜单不再挡登录。后台静默更新，重启生效，不弹窗、不需手动下载，保留登录与数据。",
-  "resourceVersion": "4.18.238",
+  "notes": "这次更新：精选视频点开就能播，线路更快。后台静默更新，重启生效，不弹窗、不需手动下载，保留登录与数据。",
+  "resourceVersion": "4.18.239",
   "shellVersion": 89,
   "targetVersion": "4.18.23",
   "updatePolicy": {
