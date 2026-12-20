@@ -3,7 +3,7 @@
   "app": "nexora-china",
   "files": [
     {
-      "hash": "27fbe816fa74da0c767e4c22b35dfc31f13674c2af6ae152397d406fb60808db",
+      "hash": "20329a1063d668e7c453c7d9dbe9d50036db3a99c5e61422238d81a4d31bb9c5",
       "mirrors": [
         "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
         "https://gh-proxy.com/https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js",
@@ -11,14 +11,14 @@
         "https://fastly.jsdelivr.net/gh/panpan88565-crypto/nexora-china-app@main/maint-20261216.js"
       ],
       "path": "maint-20261216.js",
-      "size": 1010778,
+      "size": 942754,
       "url": "https://raw.githubusercontent.com/panpan88565-crypto/nexora-china-app/main/maint-20261216.js"
     }
   ],
-  "generatedAt": "2026-12-20T13:18:07+08:00",
+  "generatedAt": "2026-12-20T13:36:11+08:00",
   "minShellVersion": 36,
-  "notes": "这次更新：长按菜单只保留一套，不再叠加挡住点击；播放和滑动更稳。登录和你的内容都会保留。",
-  "resourceVersion": "4.18.207",
+  "notes": "这次更新：维护、登录、推荐和播放的冲突逻辑合并清理，退出登录更干净，精选和公益内容保持不变，滑动和长按菜单更稳。登录和你的内容都会保留。",
+  "resourceVersion": "4.18.208",
   "shellVersion": 87,
   "targetVersion": "4.18.21",
   "updatePolicy": {
