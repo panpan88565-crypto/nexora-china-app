@@ -1051,6 +1051,121 @@ function maintenanceGate(req, env, url) {
     maintenance: st }, 503);
 }
 
+// ===== src/publish.js =====
+// Publish: sole owner of user-work upload + metadata (formal60).
+// The client never holds MEDIA_UPLOAD_SECRET: it uploads with its
+// session token to this handler, which streams the body into the
+// current video warehouse (Coritan SG) via storage.js s3Fetch and
+// records metadata in D1. Works enter status=review; only
+// status=approved rows are served to the recommendation pool.
+
+
+
+const PUBLISH_PROVIDER = "coritan";
+const MAX_BYTES = 2 * 1024 * 1024 * 1024; // original quality, no squeeze
+const KINDS = { video: "media-v1", image: "media-v1", cover: "covers-v1" };
+const EXT = { "video/mp4": "mp4", "video/webm": "webm",
+  "video/quicktime": "mov", "image/jpeg": "jpg", "image/png": "png",
+  "image/webp": "webp" };
+let ensured = false;
+async function ensureTable(env) {
+  if (ensured) return;
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS user_works(
+    id TEXT PRIMARY KEY,user_id TEXT NOT NULL,title TEXT,desc TEXT,
+    topic TEXT,tags TEXT,partition TEXT,copyright TEXT,source TEXT,
+    declaration TEXT,city TEXT,visibility TEXT,provider TEXT,
+    media_key TEXT,cover_key TEXT,media_type TEXT,size INTEGER,
+    status TEXT DEFAULT 'uploading',created_at INTEGER,updated_at INTEGER)`).run();
+  ensured = true;
+}
+const clean = (v, n) => String(v || "").slice(0, n);
+async function handlePublish(req, env, url, fetchImpl) {
+  const p = url.pathname;
+  if (!p.startsWith("/api/publish")) return null;
+  if (req.method === "OPTIONS") return json({ ok: true });
+  await ensureTable(env);
+  // Public pool feed: approved works only, newest first.
+  if (p === "/api/publish/works" && req.method === "GET") {
+    const rows = await env.DB.prepare(
+      `SELECT w.id,w.title,w.desc,w.topic,w.tags,w.media_key,w.cover_key,
+        w.provider,w.created_at,u.name author,u.username author_id
+       FROM user_works w JOIN users u ON u.id=w.user_id
+       WHERE w.status='approved' AND w.visibility='公开'
+       ORDER BY w.created_at DESC LIMIT 100`).all();
+    return json({ ok: true, works: (rows.results || []).map((r) => ({
+      id: r.id, title: r.title, desc: r.desc, topic: r.topic,
+      tags: JSON.parse(r.tags || "[]"), author: r.author,
+      authorId: r.author_id, provider: r.provider,
+      videoUrl: `/media/${r.provider}/${r.media_key}`,
+      coverUrl: r.cover_key ? `/media/${r.provider}/${r.cover_key}` : "",
+      createdAt: r.created_at })) });
+  }
+  const me = await authUser(env, req);
+  if (!me) return json({ error: "未登录" }, 401);
+  if (p === "/api/publish/init" && req.method === "POST") {
+    const b = await req.json().catch(() => ({}));
+    if (!clean(b.title, 80).trim()) return json({ error: "标题不能为空" }, 400);
+    const id = "w-" + [...crypto.getRandomValues(new Uint8Array(9))]
+      .map((x) => x.toString(16).padStart(2, "0")).join("");
+    const now = Date.now();
+    await env.DB.prepare(`INSERT INTO user_works(id,user_id,title,desc,topic,
+      tags,partition,copyright,source,declaration,city,visibility,provider,
+      status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      .bind(id, me.id, clean(b.title, 80), clean(b.desc, 2000),
+        clean(b.topic || b.partition || "日常", 40),
+        JSON.stringify((b.tags || []).slice(0, 20).map((t) => clean(t, 40))),
+        clean(b.partition, 40), clean(b.copyright, 10), clean(b.source, 200),
+        clean(b.declaration, 80), clean(b.city, 40),
+        clean(b.visibility || "公开", 10), PUBLISH_PROVIDER,
+        "uploading", now, now).run();
+    return json({ ok: true, workId: id, provider: PUBLISH_PROVIDER });
+  }
+  const m = p.match(/^\/api\/publish\/([\w-]+)\/(media|complete)$/);
+  if (!m) return json({ error: "not found" }, 404);
+  const work = await env.DB.prepare(
+    "SELECT * FROM user_works WHERE id=? AND user_id=?")
+    .bind(m[1], me.id).first();
+  if (!work) return json({ error: "作品不存在" }, 404);
+  if (m[2] === "complete" && req.method === "POST") {
+    if (!work.media_key) return json({ error: "还没上传文件" }, 400);
+    const head = await s3Fetch(env, work.provider, "HEAD", work.media_key,
+      { fetchImpl });
+    if (!head?.ok) return json({ error: "文件还没到仓里" }, 409);
+    try { await head.body?.cancel(); } catch {}
+    await env.DB.prepare(
+      "UPDATE user_works SET status='review',updated_at=? WHERE id=?")
+      .bind(Date.now(), work.id).run();
+    return json({ ok: true, workId: work.id, status: "review" });
+  }
+  if (m[2] === "media" && req.method === "PUT") {
+    const kind = url.searchParams.get("kind") || "video";
+    if (!KINDS[kind]) return json({ error: "kind 不对" }, 400);
+    const type = (req.headers.get("content-type") || "").split(";")[0];
+    const ext = EXT[type];
+    if (!ext || (kind === "cover" && !type.startsWith("image/")) ||
+        (kind !== "cover" && !type.startsWith(kind + "/")))
+      return json({ error: "文件类型不支持" }, 415);
+    const len = Number(req.headers.get("content-length") || 0);
+    if (!req.body || len <= 0) return json({ error: "空文件" }, 400);
+    if (len > MAX_BYTES) return json({ error: "文件太大了" }, 413);
+    const key = `${KINDS[kind]}/user-works/${work.id}-${kind}.${ext}`;
+    const res = await s3Fetch(env, work.provider, "PUT", key, {
+      body: req.body, unsignedPayload: true,
+      unsignedHeaders: { "content-length": String(len) },
+      headers: { "content-type": type }, fetchImpl });
+    if (!res) return json({ error: "视频仓未接通" }, 503);
+    try { await res.body?.cancel(); } catch {}
+    if (!res.ok) return json({ error: "上传到仓失败", status: res.status }, 502);
+    const col = kind === "cover" ? "cover_key" : "media_key";
+    await env.DB.prepare(
+      `UPDATE user_works SET ${col}=?,media_type=?,size=?,updated_at=? WHERE id=?`)
+      .bind(key, type, len, Date.now(), work.id).run();
+    return json({ ok: true, workId: work.id, key,
+      url: `/media/${work.provider}/${key}` }, 201);
+  }
+  return json({ error: "not found" }, 404);
+}
+
 // ===== src/index.js =====
 // Durable Object class must be exported from the Worker entry.
 
@@ -1063,6 +1178,7 @@ export default { async fetch(req, env) {
   return maintenanceGate(req, env, url) ||
     (await handleHealthMaintenance(req, env, url)) ||
     (await handleMedia(req, env, url)) ||
+    (await handlePublish(req, env, url)) ||
     (await handlePlaza(req, env, url)) ||
     (await handleHot(req, url)) ||
     (await handleTranslate(req, env, url)) ||
