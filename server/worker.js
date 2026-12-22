@@ -1075,7 +1075,8 @@ async function ensureTable(env) {
     topic TEXT,tags TEXT,partition TEXT,copyright TEXT,source TEXT,
     declaration TEXT,city TEXT,visibility TEXT,provider TEXT,
     media_key TEXT,cover_key TEXT,media_type TEXT,size INTEGER,
-    status TEXT DEFAULT 'uploading',created_at INTEGER,updated_at INTEGER)`).run();
+    status TEXT DEFAULT 'uploading',featured INTEGER DEFAULT 0,created_at INTEGER,updated_at INTEGER)`).run();
+  try { await env.DB.prepare("ALTER TABLE user_works ADD COLUMN featured INTEGER DEFAULT 0").run(); } catch {}
   ensured = true;
 }
 const clean = (v, n) => String(v || "").slice(0, n);
@@ -1088,17 +1089,61 @@ async function handlePublish(req, env, url, fetchImpl) {
   if (p === "/api/publish/works" && req.method === "GET") {
     const rows = await env.DB.prepare(
       `SELECT w.id,w.title,w.desc,w.topic,w.tags,w.media_key,w.cover_key,
-        w.provider,w.created_at,u.name author,u.username author_id
+        w.provider,w.featured,w.created_at,u.name author,u.username author_id
        FROM user_works w JOIN users u ON u.id=w.user_id
        WHERE w.status='approved' AND w.visibility='公开'
        ORDER BY w.created_at DESC LIMIT 100`).all();
     return json({ ok: true, works: (rows.results || []).map((r) => ({
       id: r.id, title: r.title, desc: r.desc, topic: r.topic,
       tags: JSON.parse(r.tags || "[]"), author: r.author,
-      authorId: r.author_id, provider: r.provider,
+      authorId: r.author_id, provider: r.provider, featured: !!r.featured,
       videoUrl: `/media/${r.provider}/${r.media_key}`,
       coverUrl: r.cover_key ? `/media/${r.provider}/${r.cover_key}` : "",
       createdAt: r.created_at })) });
+  }
+  // Admin review (formal65): sole owner stays here. Guarded by the
+  // existing upload secret header (constant-time, fail-closed when
+  // unset); the client never holds it. Approve/reject closes the
+  // review loop without hand-editing D1.
+  if (p.startsWith("/api/publish/admin/")) {
+    const want = env?.MEDIA_UPLOAD_SECRET;
+    if (!want) return json({ error: "admin not wired" }, 503);
+    const got = req.headers.get("x-media-upload-secret") || "";
+    let diff = got.length ^ want.length;
+    for (let i = 0; i < Math.max(got.length, want.length); i++)
+      diff |= (got.charCodeAt(i) || 0) ^ (want.charCodeAt(i) || 0);
+    if (diff !== 0) return json({ error: "unauthorized" }, 401);
+    if (p === "/api/publish/admin/queue" && req.method === "GET") {
+      const st = ["review","approved","rejected","uploading"]
+        .includes(url.searchParams.get("status"))
+        ? url.searchParams.get("status") : "review";
+      const rows = await env.DB.prepare(
+        `SELECT w.*,u.name author,u.username author_id FROM user_works w
+         JOIN users u ON u.id=w.user_id WHERE w.status=?
+         ORDER BY w.created_at ASC LIMIT 100`).bind(st).all();
+      return json({ ok: true, status: st, works: (rows.results || [])
+        .map((r) => ({ id: r.id, title: r.title, desc: r.desc,
+          topic: r.topic, declaration: r.declaration,
+          visibility: r.visibility, featured: !!r.featured,
+          author: r.author, authorId: r.author_id,
+          videoUrl: r.media_key ? `/media/${r.provider}/${r.media_key}` : "",
+          coverUrl: r.cover_key ? `/media/${r.provider}/${r.cover_key}` : "",
+          createdAt: r.created_at })) });
+    }
+    const am = p.match(/^\/api\/publish\/admin\/([\w-]+)\/(approve|reject)$/);
+    if (am && req.method === "POST") {
+      const b = await req.json().catch(() => ({}));
+      const st = am[2] === "approve" ? "approved" : "rejected";
+      const r = await env.DB.prepare(
+        `UPDATE user_works SET status=?,featured=?,updated_at=?
+         WHERE id=? AND status='review'`)
+        .bind(st, st === "approved" && b.featured ? 1 : 0,
+          Date.now(), am[1]).run();
+      if (!r?.meta?.changes) return json({ error: "不在审核队列" }, 409);
+      return json({ ok: true, workId: am[1], status: st,
+        featured: st === "approved" && !!b.featured });
+    }
+    return json({ error: "not found" }, 404);
   }
   const me = await authUser(env, req);
   if (!me) return json({ error: "未登录" }, 401);
