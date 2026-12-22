@@ -117,8 +117,14 @@ function objectUrl(p, key) {
 }
 
 // SigV4 header signing, service s3. fetchImpl injectable for tests.
+// unsignedHeaders (e.g. Range, Content-Length) are forwarded verbatim
+// but never enter the canonical request: some warehouses/CDNs rewrite
+// or drop Range before origin auth, and a signed Range then fails
+// signature checks. unsignedPayload streams large PUT bodies without
+// buffering them whole just to hash (UNSIGNED-PAYLOAD, TLS transport).
 async function s3Fetch(env, name, method, key,
-    { body = null, headers = {}, fetchImpl = fetch } = {}) {
+    { body = null, headers = {}, unsignedHeaders = {},
+      unsignedPayload = false, fetchImpl = fetch } = {}) {
   const p = resolveProvider(env,name);
   const c = p && creds(env, p);
   if (!c) return null; // provider not wired yet: caller fail-softs
@@ -126,10 +132,12 @@ async function s3Fetch(env, name, method, key,
   const now = new Date();
   const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, "");
   const date = amzDate.slice(0, 8);
-  const payloadHash = await sha256hex(body ?? "");
+  const payloadHash = unsignedPayload ? "UNSIGNED-PAYLOAD"
+    : await sha256hex(body ?? "");
+  const lower = o => Object.fromEntries(
+    Object.entries(o).map(([k, v]) => [k.toLowerCase(), v]));
   const signed = { host: url.host, "x-amz-content-sha256": payloadHash,
-    "x-amz-date": amzDate, ...Object.fromEntries(
-      Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v])) };
+    "x-amz-date": amzDate, ...lower(headers) };
   const names = Object.keys(signed).sort();
   const canonical = [method, url.pathname, "",
     names.map(n => `${n}:${String(signed[n]).trim()}\n`).join(""),
@@ -141,7 +149,7 @@ async function s3Fetch(env, name, method, key,
   for (const part of [p.region, "s3", "aws4_request"]) k = await hmac(k, part);
   const signature = storageHex(await hmac(k, toSign));
   return fetchImpl(url.href, { method, body,
-    headers: { ...signed,
+    headers: { ...signed, ...lower(unsignedHeaders),
       authorization: `AWS4-HMAC-SHA256 Credential=${c.id}/${scope}, ` +
         `SignedHeaders=${names.join(";")}, Signature=${signature}` } });
 }
@@ -195,30 +203,75 @@ async function restoreUserArchive(env, uid, fetchImpl) {
 }
 
 // ---- video gateway (Coritan SG first, Tigris reserve) --------------
-// GET/HEAD only, three media prefixes only, no bucket listing, Range
-// forwarded verbatim and the body streamed (never buffered whole).
+// GET/HEAD public read + authenticated PUT upload, three media
+// prefixes only, no bucket listing, Range forwarded unsigned and
+// bodies streamed (never buffered whole). Any upstream failure is a
+// fail-soft 502, never an unhandled throw into the dispatch layer.
 const MEDIA_PREFIXES = ["media-v1/", "media-low-v1/", "covers-v1/"];
+const uploadAuthorized = (req, env) => {
+  const want = env?.MEDIA_UPLOAD_SECRET;
+  const got = req.headers.get("x-media-upload-secret") || "";
+  if (!want || got.length !== want.length) return false;
+  let diff = 0;
+  for (let i = 0; i < want.length; i++)
+    diff |= got.charCodeAt(i) ^ want.charCodeAt(i);
+  return diff === 0;
+};
 async function handleMedia(req, env, url, fetchImpl) {
   const m = url.pathname.match(/^\/media\/([a-z]+)\/(.+)$/);
-  if (m && PROVIDERS[m[1]]?.role !== "video") return null; // b2/user data: no route
-  if (!m) return null;
-  if (req.method !== "GET" && req.method !== "HEAD")
+  if (!m || PROVIDERS[m[1]]?.role !== "video") return null; // b2/user data: no route
+  if (!["GET", "HEAD", "PUT"].includes(req.method))
     return new Response("method not allowed", { status: 405 });
-  const key = decodeURIComponent(m[2]);
-  if (!MEDIA_PREFIXES.some(p => key.startsWith(p)) || key.includes(".."))
+  let key;
+  try { key = decodeURIComponent(m[2]); }
+  catch { return new Response("not found", { status: 404 }); }
+  if (!MEDIA_PREFIXES.some(p => key.startsWith(p)) || key.includes("..") ||
+      key.includes("\\") || key.endsWith("/"))
     return new Response("not found", { status: 404 });
-  const range = req.headers.get("range");
-  const res = await s3Fetch(env, m[1], req.method, key,
-    { headers: range ? { range } : {}, fetchImpl });
-  if (!res) return new Response("storage not wired", { status: 503 });
-  const out = new Headers();
-  for (const h of ["content-type", "content-length", "content-range",
-                   "accept-ranges", "etag", "last-modified"])
-    if (res.headers.get(h)) out.set(h, res.headers.get(h));
-  out.set("cache-control", "public, max-age=31536000, immutable");
-  out.set("access-control-allow-origin", "*");
-  return new Response(req.method === "HEAD" ? null : res.body,
-    { status: res.status, headers: out });
+  try {
+    if (req.method === "PUT") {
+      if (!env?.MEDIA_UPLOAD_SECRET)
+        return new Response("upload not wired", { status: 503 });
+      if (!uploadAuthorized(req, env))
+        return new Response("unauthorized", { status: 401 });
+      if (!req.body) return new Response("empty body", { status: 400 });
+      const unsigned = {};
+      const len = req.headers.get("content-length");
+      if (len) unsigned["content-length"] = len;
+      const res = await s3Fetch(env, m[1], "PUT", key, {
+        body: req.body, unsignedPayload: true, unsignedHeaders: unsigned,
+        headers: { "content-type":
+          req.headers.get("content-type") || "application/octet-stream" },
+        fetchImpl });
+      if (!res) return new Response("storage not wired", { status: 503 });
+      const etag = res.headers.get("etag");
+      try { await res.body?.cancel(); } catch {}
+      if (!res.ok)
+        return new Response(JSON.stringify(
+          { ok: false, error: "upstream upload failed", status: res.status }),
+          { status: 502, headers: { "content-type": "application/json" } });
+      return new Response(JSON.stringify(
+        { ok: true, provider: m[1], key, ...(etag ? { etag } : {}) }),
+        { status: 201, headers: { "content-type": "application/json" } });
+    }
+    const range = req.headers.get("range");
+    const res = await s3Fetch(env, m[1], req.method, key,
+      { unsignedHeaders: range ? { range } : {}, fetchImpl });
+    if (!res) return new Response("storage not wired", { status: 503 });
+    const out = new Headers();
+    for (const h of ["content-type", "content-length", "content-range",
+                     "accept-ranges", "etag", "last-modified"])
+      if (res.headers.get(h)) out.set(h, res.headers.get(h));
+    out.set("cache-control", "public, max-age=31536000, immutable");
+    out.set("access-control-allow-origin", "*");
+    if (req.method === "HEAD") {
+      try { await res.body?.cancel(); } catch {}
+      return new Response(null, { status: res.status, headers: out });
+    }
+    return new Response(res.body, { status: res.status, headers: out });
+  } catch {
+    return new Response("storage upstream error", { status: 502 });
+  }
 }
 
 // ===== src/account.js =====
