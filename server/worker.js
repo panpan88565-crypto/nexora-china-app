@@ -1166,6 +1166,71 @@ async function handlePublish(req, env, url, fetchImpl) {
   return json({ error: "not found" }, 404);
 }
 
+// ===== src/proxy.js =====
+// Formal62 mainland countermeasure: server-side proxy owner for the
+// two client features that used to call third-party hosts directly
+// (news RSS aggregators, Google Input Tools). Client only ever
+// talks to our custom-domain doors; the Worker fetches upstream.
+// Allowlist only — never an open proxy. Failures answer 502 and the
+// client keeps its cache / local dictionary / 原文入口 fallback.
+const NEWS_FEEDS = {
+  xinhua: "https://plink.anyfeeder.com/newscn/whxw",
+  chinanews: "https://www.chinanews.com.cn/rss/china.xml",
+  people: "https://plink.anyfeeder.com/people",
+  cctv: "https://rsshub.app/cctv/china",
+};
+const LEXICON_ITC = new Set([
+  "zh-t-i0-pinyin", "zh-t-i0-wubi-1986", "en-t-i0-und"]);
+const proxyJson = (obj, status = 200) => new Response(
+  JSON.stringify(obj), { status,
+    headers: { "content-type": "application/json" } });
+
+async function handleProxy(req, url, fetchImpl = fetch) {
+  const news = url.pathname.match(/^\/api\/news\/(\w+)$/);
+  if (news && NEWS_FEEDS[news[1]]) {
+    try {
+      const res = await fetchImpl(NEWS_FEEDS[news[1]], {
+        headers: { "user-agent": "Mozilla/5.0 NEXORA" } });
+      if (!res.ok) return proxyJson({ error: "news upstream" }, 502);
+      return new Response(await res.text(), { status: 200, headers: {
+        "content-type": "application/rss+xml; charset=utf-8",
+        "cache-control": "public, max-age=600" } });
+    } catch { return proxyJson({ error: "news upstream" }, 502); }
+  }
+  if (url.pathname === "/api/lexicon" && req.method === "GET") {
+    const text = (url.searchParams.get("text") || "").slice(0, 40);
+    const itc = url.searchParams.get("itc") || "";
+    if (!text || !LEXICON_ITC.has(itc))
+      return proxyJson({ error: "bad lexicon query" }, 400);
+    const u = "https://inputtools.google.com/request?" +
+      new URLSearchParams({ text, itc, num: "12", cp: "0", cs: "1",
+        ie: "utf-8", oe: "utf-8", app: "nexora" });
+    try {
+      const res = await fetchImpl(u);
+      if (!res.ok) return proxyJson({ error: "lexicon upstream" }, 502);
+      return new Response(await res.text(), { status: 200, headers: {
+        "content-type": "application/json" } });
+    } catch { return proxyJson({ error: "lexicon upstream" }, 502); }
+  }
+  if (url.pathname === "/api/lexicon/handwriting" &&
+      req.method === "POST") {
+    try {
+      const body = await req.text();
+      if (body.length > 200000)
+        return proxyJson({ error: "too large" }, 413);
+      const res = await fetchImpl(
+        "https://www.google.com/inputtools/request" +
+        "?ime=handwriting&app=nexora&cs=1",
+        { method: "POST", body,
+          headers: { "Content-Type": "application/json" } });
+      if (!res.ok) return proxyJson({ error: "lexicon upstream" }, 502);
+      return new Response(await res.text(), { status: 200, headers: {
+        "content-type": "application/json" } });
+    } catch { return proxyJson({ error: "lexicon upstream" }, 502); }
+  }
+  return null;
+}
+
 // ===== src/index.js =====
 // Durable Object class must be exported from the Worker entry.
 
@@ -1182,6 +1247,7 @@ export default { async fetch(req, env) {
     (await handlePlaza(req, env, url)) ||
     (await handleHot(req, url)) ||
     (await handleTranslate(req, env, url)) ||
+    (await handleProxy(req, url)) ||
     (await handleMusic(req, env, url)) ||
     (await handleSync(req, env, url)) ||
     (await handleDm(req, env, url)) ||
