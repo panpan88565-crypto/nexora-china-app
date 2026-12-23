@@ -1878,6 +1878,194 @@ async function handleNotify(req, env, url) {
   return json({ error: "not found" }, 404);
 }
 
+// ===== src/ai-analysis.js =====
+// AI work analysis: sole server owner (formal130, user 2026-12-23
+// 22:49). Audit root cause this closes: the ✦AI panel was a local
+// deterministic template (src/comments.js aiSummary) fed only
+// title/topic/caption/topics + seed comment lines — no frames, no
+// audio, no on-screen text, no Workers AI call anywhere. A work
+// whose caption equalled its title therefore answered 「这条讲什么」
+// with one title sentence while the frame itself carried the whole
+// argument as subtitles. Now every work gets one structured
+// analysis record built by the extraction pipeline
+// (~/workspace/nexora-ai-analysis/: ffmpeg scene+uniform frames,
+// faster-whisper transcript, RapidOCR on-screen text, vision
+// description per segment) and cached permanently in D1 with a
+// version. Long-tail works enqueue on first ask and answer with an
+// honest 解析中 state until the record lands; nothing is invented
+// about frames nobody extracted.
+
+
+const ANALYSIS_VERSION = 1;
+const ANALYSIS_KINDS = ["video", "image", "gif", "text", "music"];
+
+// Record shape (one per work, versioned):
+// { workId, kind, version, title, durationSec, speech,
+//   summary:{oneLine, full}, timeline:[{t0,t1,visual,spoken,onscreen}],
+//   themes:[], highlights:[{t,label}], discussion:{clusters:[{topic,
+//   count,examples:[]}], note}, rewatch, sources:{frames,asr,ocr,vision},
+//   analyzedAt }
+function validateAnalysis(rec) {
+  if (!rec || typeof rec !== "object") return "record required";
+  if (!/^[A-Za-z0-9_.:-]{1,80}$/.test(String(rec.workId || "")))
+    return "workId invalid";
+  if (!ANALYSIS_KINDS.includes(rec.kind)) return "kind invalid";
+  if (!rec.summary?.oneLine || !rec.summary?.full) return "summary required";
+  if (!Array.isArray(rec.timeline)) return "timeline required";
+  for (const s of rec.timeline) {
+    if (!Number.isFinite(s.t0) || !Number.isFinite(s.t1) || s.t1 < s.t0)
+      return "timeline segment times invalid";
+    if (!s.visual && !s.spoken && !s.onscreen)
+      return "timeline segment empty";
+  }
+  // No-speech works must not carry invented dialogue.
+  if (rec.speech === false &&
+      rec.timeline.some((s) => String(s.spoken || "").trim()))
+    return "spoken lines present but speech=false";
+  return null;
+}
+function aiSegmentAt(rec, atSec) {
+  const tl = rec?.timeline || [];
+  if (!tl.length) return null;
+  const at = Math.max(0, Number(atSec) || 0);
+  return tl.find((s) => at >= s.t0 && at < s.t1) ||
+    (at < tl[0].t0 ? tl[0] : tl[tl.length - 1]);
+}
+// Backfill priority: featured > food-gold > high plays > rest;
+// publish-approve and first-ask enqueue ahead of the long tail.
+function queuePriority({ featured, foodGold, plays, trigger }) {
+  if (trigger === "ask") return 90;
+  if (trigger === "publish") return 80;
+  if (featured) return 70;
+  if (foodGold) return 60;
+  if ((plays || 0) >= 10000) return 50;
+  if ((plays || 0) >= 1000) return 40;
+  return 10;
+}
+
+let aiEnsured = false;
+async function ensureAiAnalysis(env) {
+  if (aiEnsured || !env?.DB) return;
+  const stmts = [
+    `CREATE TABLE IF NOT EXISTS ai_analysis(
+      work_id TEXT PRIMARY KEY,version INTEGER NOT NULL,
+      kind TEXT,status TEXT NOT NULL DEFAULT 'ready',
+      record_json TEXT,updated_at INTEGER)`,
+    `CREATE TABLE IF NOT EXISTS ai_analysis_queue(
+      work_id TEXT PRIMARY KEY,priority INTEGER DEFAULT 10,
+      status TEXT NOT NULL DEFAULT 'queued',trigger_src TEXT,
+      attempts INTEGER DEFAULT 0,created_at INTEGER,updated_at INTEGER)`,
+    `CREATE INDEX IF NOT EXISTS idx_ai_queue
+      ON ai_analysis_queue(status,priority DESC,created_at)`,
+  ];
+  for (const sql of stmts)
+    try { await env.DB.prepare(sql).run(); } catch {}
+  aiEnsured = true;
+}
+const aiWorkIdOk = (id) => /^[A-Za-z0-9_.:-]{1,80}$/.test(String(id || ""));
+async function enqueueAnalysis(env, workId, opts = {}) {
+  if (!env?.DB || !aiWorkIdOk(workId)) return false;
+  await ensureAiAnalysis(env);
+  const now = Date.now();
+  const pr = queuePriority(opts);
+  await env.DB.prepare(
+    `INSERT INTO ai_analysis_queue(work_id,priority,status,trigger_src,
+       created_at,updated_at) VALUES(?,?,'queued',?,?,?)
+     ON CONFLICT(work_id) DO UPDATE SET
+       priority=MAX(priority,excluded.priority),updated_at=excluded.updated_at
+       WHERE status='queued'`)
+    .bind(workId, pr, opts.trigger || "backfill", now, now).run();
+  return true;
+}
+
+async function handleAiAnalysis(req, env, url) {
+  if (!url.pathname.startsWith("/api/ai/")) return null;
+  if (!env?.DB) return json({ error: "db unavailable" }, 503);
+  await ensureAiAnalysis(env);
+  const admin = () => {
+    const want = env?.MEDIA_UPLOAD_SECRET;
+    return !!want &&
+      (req.headers.get("x-media-upload-secret") || "") === want;
+  };
+  // GET /api/ai/analysis?id= -> ready record | 解析中 | 未排队
+  if (req.method === "GET" && url.pathname === "/api/ai/analysis") {
+    const id = url.searchParams.get("id") || "";
+    if (!aiWorkIdOk(id)) return json({ error: "id invalid" }, 400);
+    const row = await env.DB.prepare(
+      "SELECT version,status,record_json,updated_at FROM ai_analysis WHERE work_id=?")
+      .bind(id).first();
+    if (row?.status === "ready" && row.record_json) {
+      try {
+        return json({ ok: true, status: "ready", version: row.version,
+          record: JSON.parse(row.record_json) });
+      } catch { /* fall through to pending */ }
+    }
+    const q = await env.DB.prepare(
+      "SELECT status,priority FROM ai_analysis_queue WHERE work_id=?")
+      .bind(id).first();
+    return json({ ok: true, status: q ? "pending" : "none",
+      queueStatus: q?.status || null });
+  }
+  // POST /api/ai/analysis/trigger {id, featured, foodGold, plays}
+  // First ask / publish-approve enqueue; idempotent.
+  if (req.method === "POST" &&
+      url.pathname === "/api/ai/analysis/trigger") {
+    const b = await req.json().catch(() => ({}));
+    if (!aiWorkIdOk(b.id)) return json({ error: "id invalid" }, 400);
+    const row = await env.DB.prepare(
+      "SELECT status FROM ai_analysis WHERE work_id=? AND status='ready'")
+      .bind(b.id).first();
+    if (row) return json({ ok: true, status: "ready" });
+    await enqueueAnalysis(env, b.id,
+      { ...b, trigger: b.trigger === "publish" ? "publish" : "ask" });
+    return json({ ok: true, status: "pending" });
+  }
+  // Admin: pipeline pulls the queue, uploads finished records.
+  if (req.method === "GET" && url.pathname === "/api/ai/admin/queue") {
+    if (!admin()) return json({ error: "forbidden" }, 403);
+    const limit = Math.min(100,
+      Math.max(1, Number(url.searchParams.get("limit")) || 20));
+    const rows = await env.DB.prepare(
+      `SELECT work_id,priority,trigger_src,attempts,created_at
+       FROM ai_analysis_queue WHERE status='queued'
+       ORDER BY priority DESC,created_at ASC LIMIT ?`)
+      .bind(limit).all();
+    return json({ ok: true, queue: rows.results || [] });
+  }
+  if (req.method === "POST" && url.pathname === "/api/ai/admin/record") {
+    if (!admin()) return json({ error: "forbidden" }, 403);
+    const rec = await req.json().catch(() => null);
+    const err = validateAnalysis(rec);
+    if (err) return json({ error: err }, 400);
+    const now = Date.now();
+    await env.DB.prepare(
+      `INSERT INTO ai_analysis(work_id,version,kind,status,record_json,
+         updated_at) VALUES(?,?,?,'ready',?,?)
+       ON CONFLICT(work_id) DO UPDATE SET version=excluded.version,
+         kind=excluded.kind,status='ready',
+         record_json=excluded.record_json,updated_at=excluded.updated_at`)
+      .bind(rec.workId, rec.version || ANALYSIS_VERSION, rec.kind,
+        JSON.stringify(rec), now).run();
+    await env.DB.prepare(
+      "UPDATE ai_analysis_queue SET status='done',updated_at=? WHERE work_id=?")
+      .bind(now, rec.workId).run();
+    return json({ ok: true, workId: rec.workId });
+  }
+  if (req.method === "POST" && url.pathname === "/api/ai/admin/enqueue") {
+    if (!admin()) return json({ error: "forbidden" }, 403);
+    const b = await req.json().catch(() => ({}));
+    const ids = Array.isArray(b.ids) ? b.ids.slice(0, 500) : [];
+    let n = 0;
+    for (const it of ids) {
+      const id = typeof it === "string" ? it : it?.id;
+      if (await enqueueAnalysis(env, id,
+        typeof it === "object" ? it : {})) n++;
+    }
+    return json({ ok: true, enqueued: n });
+  }
+  return json({ error: "not found" }, 404);
+}
+
 // ===== src/hot.js =====
 // GET /api/hot/weibo|bilibili — own hot-list proxy, DailyHotApi-style
 // (imsyy/DailyHotApi, MIT: direct platform endpoints + normalized
@@ -2586,6 +2774,7 @@ function maintenanceGate(req, env, url) {
 
 
 
+
 const PUBLISH_PROVIDER = "coritan";
 const MAX_BYTES = 2 * 1024 * 1024 * 1024; // original quality, no squeeze
 // formal127 (user 20:36 画质上限不超过8K): 8K以内原比例原画质不
@@ -2789,6 +2978,9 @@ async function handlePublish(req, env, url, fetchImpl) {
         const w = await env.DB.prepare(
           "SELECT * FROM user_works WHERE id=?").bind(am[1]).first();
         if (w) await initTraffic(env, w);
+        // Formal130: approved work enters AI analysis queue at once.
+        await enqueueAnalysis(env, am[1],
+          { trigger: "publish", featured: !!b.featured });
       } catch {}
       return json({ ok: true, workId: am[1], status: st,
         featured: st === "approved" && !!b.featured });
@@ -3550,6 +3742,7 @@ export default { async fetch(req, env) {
     (await handleProxy(req, url)) ||
     (await handleMusic(req, env, url)) ||
     (await handleNotify(req, env, url)) ||
+    (await handleAiAnalysis(req, env, url)) ||
     (await handleSync(req, env, url)) ||
     (await handleDm(req, env, url)) ||
     (await handleVerify(req, env, url)) ||
