@@ -1440,11 +1440,25 @@ function createSelfieVerify({ json, authUser, sha256, s3Fetch }) {
       reason_code TEXT,checklist TEXT,image_deleted_at INTEGER)`).run();
     try { await env.DB.prepare(
       "ALTER TABLE users ADD COLUMN verified_at INTEGER").run(); } catch {}
+    // formal90 fallback column: encrypted payload held in D1 only
+    // when the B2 PUT fails (device submit 502, 2026-12-23 14:08 —
+    // challenge/camera/frames all fine, store PUT was the failure).
+    try { await env.DB.prepare(
+      "ALTER TABLE selfie_verify ADD COLUMN payload_enc TEXT").run(); } catch {}
   }
   const adminOk = (req, env) => env.MEDIA_UPLOAD_SECRET &&
     req.headers.get("x-media-upload-secret") === env.MEDIA_UPLOAD_SECRET;
 
   async function deleteImage(env, row) {
+    if (row.payload_enc) {
+      await env.DB.prepare(
+        "UPDATE selfie_verify SET payload_enc=NULL WHERE id=?")
+        .bind(row.id).run();
+      const check = await env.DB.prepare(
+        "SELECT payload_enc FROM selfie_verify WHERE id=?")
+        .bind(row.id).first();
+      if (check?.payload_enc) return false;
+    }
     if (!row.object_key) return true;
     const res = await s3Fetch(env, "b2", "DELETE", row.object_key, {});
     if (!res?.ok && res?.status !== 404) return false;
@@ -1478,12 +1492,17 @@ function createSelfieVerify({ json, authUser, sha256, s3Fetch }) {
         const row = await env.DB.prepare(
           "SELECT * FROM selfie_verify WHERE id=? AND status='pending'")
           .bind(id).first();
-        if (!row?.object_key) return json({ error: "not found" }, 404);
+        if (!row?.object_key && !row?.payload_enc)
+          return json({ error: "not found" }, 404);
         const key = await imageKey(env);
         if (!key) return json({ error: "image key not wired" }, 503);
-        const res = await s3Fetch(env, "b2", "GET", row.object_key, {});
-        if (!res?.ok) return json({ error: "image missing" }, 410);
-        const { iv, data } = await res.json();
+        let iv, data;
+        if (row.payload_enc) ({ iv, data } = JSON.parse(row.payload_enc));
+        else {
+          const res = await s3Fetch(env, "b2", "GET", row.object_key, {});
+          if (!res?.ok) return json({ error: "image missing" }, 410);
+          ({ iv, data } = await res.json());
+        }
         const plain = await crypto.subtle.decrypt(
           { name: "AES-GCM", iv: unb64(iv) }, key, unb64(data));
         const payload = JSON.parse(new TextDecoder().decode(plain));
@@ -1593,13 +1612,22 @@ function createSelfieVerify({ json, authUser, sha256, s3Fetch }) {
       const cipher = await crypto.subtle.encrypt(
         { name: "AES-GCM", iv }, key, plain);
       const objectKey = `verify/v1/${await sha256("nexora-selfie:" + row.id)}.json.enc`;
-      const res = await s3Fetch(env, "b2", "PUT", objectKey, {
-        body: JSON.stringify({ v: 1, iv: b64(iv), data: b64(cipher) }),
-        headers: { "content-type": "application/json" } });
-      if (!res?.ok) return json({ error: "提交失败，稍后再试" }, 502);
+      const payload = JSON.stringify(
+        { v: 1, iv: b64(iv), data: b64(cipher) });
+      // formal90: B2 PUT is retried once (same key, idempotent);
+      // if the store still refuses, the SAME AES-GCM payload is
+      // held in D1 payload_enc so the user's submit lands instead
+      // of 502 — admin read/decide/purge treat both stores alike
+      // and delete-then-verify applies to either. Never plaintext.
+      let res = await s3Fetch(env, "b2", "PUT", objectKey, {
+        body: payload, headers: { "content-type": "application/json" } });
+      if (!res?.ok) res = await s3Fetch(env, "b2", "PUT", objectKey, {
+        body: payload, headers: { "content-type": "application/json" } });
+      const stored = !!res?.ok;
       await env.DB.prepare(`UPDATE selfie_verify SET status='pending',
-        object_key=?,frame_count=?,total_bytes=? WHERE id=?`)
-        .bind(objectKey, frames.length, total, row.id).run();
+        object_key=?,payload_enc=?,frame_count=?,total_bytes=? WHERE id=?`)
+        .bind(stored ? objectKey : null, stored ? null : payload,
+          frames.length, total, row.id).run();
       return json({ ok: true, status: "pending",
         note: "已提交审核，审核后原图删除，只保留认证结论" });
     }
