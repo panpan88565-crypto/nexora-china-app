@@ -551,6 +551,1333 @@ async function handleAccount(req, env, url) {
 // Shared with sync.js/dm.js: one auth mechanism, one JSON/CORS shape.
 const authUser = auth;
 
+// ===== src/notify.js =====
+// Notifications + traffic （推流） + creator stats: sole server owner
+// (formal129, user 2026-12-23 22:34-22:39). Audit root cause this
+// closes: work counts were client-side hash pseudo-counts
+// (src/counts.js: like 96..2849 / comment 2..688 by work id — the
+// cat work's 1822 likes / 47 comments reproduce exactly from the
+// hash, no event ever happened), own-profile 获赞/粉丝 were
+// hardcoded 0, message shortcuts only printed a status line, and
+// the creator center read a local outbox + hardcoded zeros. One
+// event pipeline now feeds everything: real-user events (sync.js
+// react/push/follow hooks) and seed heat events (tiered traffic
+// pools below) both write notifications + work_stats +
+// stats_events in the same step, so work counts, profile totals,
+// message badges and creator center can never disagree. Seeds are
+// internal simulated audience with stable personas — never
+// presented as real people in any report; in-app they behave like
+// ordinary viewers (watch-time distribution, interest match,
+// day/night curve, staggered timing).
+
+
+const COUNT_CAP = 2850;
+// Tiered pools （抖音式分级流量池 + 叠加推荐）: cold start small,
+// promote only on engagement score, stop in the small pool when
+// data is weak. Every pool re-examines from zero （每池重新考核）.
+// Absolute sizes are scaled to the current 3000-seed + early
+// real-user base; ratios/thresholds are the real mechanism and
+// pools scale up proportionally as real users grow.
+// exposure = total impressions granted at this level, released in
+// `batches` small lots every ~intervalMin minutes (jittered,
+// night-slowed). Featured works start one level up, 1.5x lots.
+const POOLS = [
+  { level: 0, name: "冷启动池", exposure: 300, batches: 6, intervalMin: 20, promote: 0.98 },
+  { level: 1, name: "初级池", exposure: 1200, batches: 6, intervalMin: 30, promote: 1.06 },
+  { level: 2, name: "中级池", exposure: 4000, batches: 6, intervalMin: 45, promote: 1.14 },
+  { level: 3, name: "高级池", exposure: 12000, batches: 6, intervalMin: 60, promote: 1.22 },
+  { level: 4, name: "热门池", exposure: 30000, batches: 6, intervalMin: 90, promote: 1.30 },
+  { level: 5, name: "爆款池", exposure: 60000, batches: 6, intervalMin: 120, promote: Infinity },
+];
+const nhash = (t) => { let h = 2166136261;
+  for (const c of String(t)) { h ^= c.codePointAt(0); h = Math.imul(h, 16777619); }
+  return h >>> 0; };
+const rngOf = (seed) => { let s = seed >>> 0 || 1;
+  return () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; }; };
+const nclean = (v, n) => String(v || "").slice(0, n);
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+
+// Legacy display counts (pre-formal129 hash) — replicated ONLY to
+// backfill stock works once, so the 1822/47 the user already saw
+// is kept and turned into real event rows, never rolled back and
+// never used for new works (they start at 0 and grow by batches).
+function legacyCounts(id) {
+  const inRange = (salt, min, max) =>
+    min + (nhash(`${id}:${salt}`) % (max - min + 1));
+  return { like: inRange("like", 96, COUNT_CAP - 1),
+    comment: inRange("comment", 2, 688),
+    collect: inRange("collect", 8, 1240),
+    share: inRange("share", 3, 920) };
+}
+
+// Day/night curve (CST): deep night batches shrink and stretch,
+// evening prime time grows. Returns size + interval multipliers.
+function dayFactor(ts) {
+  const h = new Date(ts + 8 * 3600e3).getUTCHours();
+  if (h < 6) return { size: 0.35, interval: 3.0, hour: h };
+  if (h < 9) return { size: 0.7, interval: 1.5, hour: h };
+  if (h < 12) return { size: 1.0, interval: 1.0, hour: h };
+  if (h < 14) return { size: 1.15, interval: 0.9, hour: h };
+  if (h < 19) return { size: 1.0, interval: 1.0, hour: h };
+  if (h < 23) return { size: 1.3, interval: 0.8, hour: h };
+  return { size: 0.6, interval: 1.8, hour: h };
+}
+
+// ---- Seed personas: stable identity per seed index (0..2999,
+// same population size as the client seed library). Nickname,
+// home region, two interest categories, active window. The same
+// seed always shows the same face (client seedAvatarUrl by id),
+// name and IP属地， and pet works draw mostly pet-loving seeds.
+const NAME_A = ["山茶","阿哲","小满","南风","橘子","老街","青禾","柠檬","晚风","拾光","半糖","云朵","江边","桃子","夜航","松子","河马","小岛","枫叶","星野","抹茶","北巷","柚子","漫游","小鱼","晨光","海盐","栗子","薄荷","归朴","听雨","望舒","青衫","白鹭","远山","近水","长安","洛阳","姑苏","临安"];
+const NAME_B = ["花开","的日常","未满","知我意","汽水","口","青青","一颗","邮差","者","去冰","收藏家","散步","汽水铺","船","糖","先生","来信","小馆","","团子","","茶","者","干","里","味","糕","凉","田","轩","月","客","洲","人","台","故里","旧梦","城外","人家"];
+const REGIONS = ["广东","四川","江苏","浙江","山东","河南","湖北","湖南","河北","福建","安徽","辽宁","陕西","江西","重庆","云南","广西","山西","贵州","黑龙江","吉林","甘肃","内蒙古","新疆","天津","北京","上海","中国香港","中国台湾","海南"];
+const INTERESTS = ["萌宠","美食","旅行","日常","穿搭","音乐","游戏","运动","影视","搞笑","知识","美妆"];
+function seedPersona(idx) {
+  const i = ((idx % 3000) + 3000) % 3000;
+  const r = rngOf(nhash(`persona:${i}`));
+  const name = NAME_A[i % NAME_A.length] +
+    NAME_B[Math.floor(i / NAME_A.length) % NAME_B.length] +
+    (i >= NAME_A.length * NAME_B.length ? String(Math.floor(i / 1600) + 2) : "");
+  const interests = [INTERESTS[Math.floor(r() * INTERESTS.length)],
+    INTERESTS[Math.floor(r() * INTERESTS.length)]];
+  return { idx: i, id: `seed-${i}`, name: name || `用户${i}`,
+    region: REGIONS[Math.floor(r() * REGIONS.length)],
+    interests: [...new Set(interests)],
+    active: ["morning", "day", "evening", "night"][Math.floor(r() * 4)],
+    generosity: 0.5 + r() }; // some seeds like easily, some never
+}
+const topicCategory = (work) => {
+  const t = `${work?.topic || ""} ${work?.title || ""} ${work?.desc || ""} ${(work?.tags || []).join(" ")}`;
+  if (/猫|狗|宠|兔|鸟|鱼缸|仓鼠/.test(t)) return "萌宠";
+  if (/吃|美食|面|饭|菜|火锅|探店|烹饪|蛋糕|咖啡/.test(t)) return "美食";
+  if (/旅行|风景|城市|山|海|古镇|景点|打卡/.test(t)) return "旅行";
+  if (/穿搭|衣服|裙|鞋|包/.test(t)) return "穿搭";
+  if (/歌|音乐|唱|琴|吉他/.test(t)) return "音乐";
+  if (/游戏|电竞|王者|原神/.test(t)) return "游戏";
+  if (/跑|健身|球|运动|瑜伽/.test(t)) return "运动";
+  if (/电影|电视剧|影视|综艺/.test(t)) return "影视";
+  if (/搞笑|段子|沙雕|笑/.test(t)) return "搞笑";
+  if (/知识|科普|历史|学习|教程/.test(t)) return "知识";
+  if (/妆|口红|护肤|美妆/.test(t)) return "美妆";
+  return "日常";
+};
+// Pick the seq-th seed actor for a work: interest-matched seeds
+// dominate the cold pools (85%, the other 15% is exploration
+// traffic to unmatched users, anti-filter-bubble); higher pools
+// break out to the general audience （破圈） and matched share
+// falls to ~40%. Scan forward from a hashed start until a
+// persona likes this category.
+// Deterministic per (work, kind, seq) so batches never reshuffle.
+function seedActorFor(work, kind, seq, matchedShare = 0.85) {
+  const cat = topicCategory(work);
+  let idx = nhash(`${work.id}:${kind}:${seq}`) % 3000;
+  const matched = nhash(`${work.id}:${kind}:${seq}:m`) % 1000 <
+    matchedShare * 1000;
+  if (matched) for (let k = 0; k < 60; k++) {
+    const p = seedPersona((idx + k * 37) % 3000);
+    if (p.interests.includes(cat)) return p;
+  }
+  return seedPersona(idx);
+}
+
+// ---- Watch behaviour: every seed × work draws an independent
+// watch ratio. Distribution shifts with work quality, duration
+// (short completes more), interest match and kind （图文 = dwell /
+// page-through read ratio). Buckets: 秒划 <2s, 半程， 完播， 重播.
+function expectedComplete({ quality = 1, durationSec = 30,
+    matched = false, kind = "video" } = {}) {
+  const durFactor = kind === "video"
+    ? clamp(14 / Math.max(6, durationSec), 0.45, 1.5) : 1.1;
+  return clamp(0.26 * quality * durFactor * (matched ? 1.2 : 0.85),
+    0.02, 0.75);
+}
+function watchSample(r, { quality = 1, durationSec = 30, matched = false, kind = "video" } = {}) {
+  const pComplete = expectedComplete({ quality, durationSec, matched, kind });
+  const pSwipe = clamp(0.32 - 0.13 * quality * (matched ? 1.15 : 0.85),
+    0.05, 0.45);
+  const u = r();
+  let ratio;
+  if (u < pSwipe) ratio = r() * 0.06;                    // 秒划 <2s
+  else if (u < pSwipe + pComplete * 0.14)
+    ratio = 1.05 + r() * 0.85;                           // 重播
+  else if (u < pSwipe + pComplete) ratio = 0.92 + r() * 0.08; // 完播
+  else ratio = 0.1 + r() * 0.72;                         // 半程
+  return { ratio, complete: ratio >= 0.9, swipe: ratio < 0.07,
+    replay: ratio > 1.02 };
+}
+// Freshness decay （时效衰减）: new works get a boost, exposure
+// decays with age; long tail lives on search/profile/follow
+// sources (sourceSplit shifts with age). Publish time-of-day
+// speed is dayFactor (evening fast, deep night slow).
+function freshnessFactor(ageHours) {
+  if (ageHours < 6) return 1.15;
+  if (ageHours < 24) return 1.0;
+  if (ageHours < 72) return 0.8;
+  return 0.55;
+}
+// Author weight （作者权重）: history average, followers and
+// violations size the cold pool; new authors get a small
+// support bonus, never a free pass. Range 0.75..1.35.
+function authorWeight({ works = 0, avgLikes = 0,
+    followers = 0, violations = 0 } = {}) {
+  let w = 1;
+  if (!works) w += 0.1;                       // 新手扶持
+  else w += clamp((avgLikes - 60) / 600, -0.12, 0.18);
+  w += clamp(Math.log10(1 + followers) * 0.05, 0, 0.15);
+  w -= Math.min(0.3, violations * 0.1);       // 违规记录
+  return clamp(w, 0.75, 1.35);
+}
+// Audience composition per pool: matched share falls as the
+// work breaks out （破圈）; the unmatched slice is exploration.
+const matchedShareFor = (level) =>
+  [0.85, 0.8, 0.65, 0.5, 0.42, 0.4][clamp(level, 0, 5)];
+function qualityOf(work) {
+  const base = 0.72 + (nhash(`q:${work.id}`) % 100) / 100 * 0.56;
+  // Creator activities: participating works (activity tag in
+  // title/topic) get a real push-weight bonus, stated on the
+  // activity card. Same single quality owner, no second layer.
+  const activity = /奈索拉精选作者|此刻存档计划/.test(
+    `${work.title || ""} ${work.topic || ""}`) ? 0.25 : 0;
+  return clamp(base + (work.featured ? 0.3 : 0) + activity, 0.4, 1.7);
+}
+
+// One traffic batch plan (pure, deterministic): exposures ->
+// views (stayed) -> watch samples -> like/comment/danmaku/
+// collect/share/follow conversions, each step a minority of the
+// previous, follow the rarest (1-3% of likes). Small lots,
+// jittered, night-slowed; never a lump sum.
+function batchPlan({ work, level, batchNo, now, round = 0 }) {
+  const pool = POOLS[clamp(level, 0, POOLS.length - 1)];
+  const r = rngOf(nhash(`${work.id}:batch:${level}:${batchNo}:${round}`));
+  const df = dayFactor(now);
+  const q = qualityOf(work);
+  const ageHours = work.created_at
+    ? Math.max(0, (now - work.created_at) / 3600e3) : 1;
+  const lot = pool.exposure / pool.batches *
+    (work.featured ? 1.5 : 1) * (round ? 0.6 : 1) *
+    freshnessFactor(ageHours) *
+    clamp(Number(work.authorWeight) || 1, 0.75, 1.35);
+  const exposures = Math.max(1, Math.round(
+    lot * (0.7 + r() * 0.6) * df.size));
+  const views = Math.round(exposures * (0.55 + r() * 0.17));
+  // Watch distribution over a sample of viewers (cap 240 draws).
+  const draws = Math.min(views, 240);
+  const matchedShare = matchedShareFor(level);
+  let ratioSum = 0, completes = 0, swipes = 0, replays = 0;
+  let exploreDraws = 0, exploreCompletes = 0;
+  for (let i = 0; i < draws; i++) {
+    const matched = r() < matchedShare;
+    const w = watchSample(r, { quality: q,
+      durationSec: Number(work.durationSec) || 30,
+      matched, kind: work.kind || "video" });
+    ratioSum += Math.min(w.ratio, 1);
+    if (w.complete) completes++;
+    if (w.swipe) swipes++;
+    if (w.replay) replays++;
+    if (!matched) { exploreDraws++;
+      if (w.complete) exploreCompletes++; }
+  }
+  const completeRate = draws ? completes / draws : 0;
+  const avgWatch = draws ? ratioSum / draws : 0;
+  const conv = (base) => {
+    const x = views * base * q * (0.75 + r() * 0.5);
+    return Math.floor(x) + (r() < x - Math.floor(x) ? 1 : 0);
+  };
+  const likes = conv(0.055);
+  const comments = Math.min(12, conv(0.004));
+  const danmaku = Math.min(12, conv(0.003));
+  const collects = conv(0.02);
+  const shares = conv(0.011);
+  const followX = likes * (0.01 + r() * 0.02);
+  const follows = Math.floor(followX) +
+    (r() < followX - Math.floor(followX) ? 1 : 0);
+  const profileVisits = Math.round(views * 0.013 * q *
+    (0.75 + r() * 0.5));
+  // Negative feedback （负反馈）: 不感兴趣 / 举报 / 负面评论 rise
+  // as quality falls; they deduct from the promotion score.
+  const neg = (base) => {
+    const x = views * base * clamp(1.35 - q, 0.25, 1.1) *
+      (0.6 + r() * 0.8);
+    return Math.floor(x) + (r() < x - Math.floor(x) ? 1 : 0);
+  };
+  const notInterested = neg(0.0016);
+  const reports = neg(0.00012);
+  const negativeComments = Math.min(comments,
+    Math.round(comments * clamp(0.3 - q * 0.18, 0.02, 0.3) * r()));
+  const watchSeconds = Math.round(views * avgWatch *
+    (work.kind === "video" ? (Number(work.durationSec) || 30) : 7));
+  const intervalMs = Math.round(pool.intervalMin * 60e3 *
+    (0.65 + r() * 0.7) * df.interval);
+  return { level, pool: pool.name, exposures, views,
+    completes: Math.round(views * completeRate),
+    completeRate, avgWatch, swipeRate: draws ? swipes / draws : 0,
+    replayRate: draws ? replays / draws : 0,
+    likes, comments, danmaku, collects, shares, follows,
+    profileVisits, watchSeconds, intervalMs, quality: q,
+    matchedShare, ageHours,
+    exploreCompleteRate: exploreDraws
+      ? exploreCompletes / exploreDraws : 0,
+    expectedComplete: matchedShare * expectedComplete(
+        { quality: 1, durationSec: Number(work.durationSec) || 30,
+          matched: true, kind: work.kind || "video" }) +
+      (1 - matchedShare) * expectedComplete(
+        { quality: 1, durationSec: Number(work.durationSec) || 30,
+          matched: false, kind: work.kind || "video" }),
+    notInterested, reports, negativeComments,
+    swipes: Math.round(views * (draws ? swipes / draws : 0)) };
+}
+// Promotion score from one level's cumulative rates. 完播率 is
+// the core term, then like/comment/share/collect/follow rates;
+// real-user engagement adds a bounded boost (real > seed).
+function engagementScore(s) {
+  // Weights: 完播率 highest, then 点赞/评论/分享/收藏/关注转化/
+  // 主页访问转化. Complete rate is normalised by the kind/
+  // duration expectation so 图文 and 长视频 compete fairly.
+  // Negative feedback deducts: 秒划率 above baseline, 不感兴趣，
+  // 举报， 负面评论占比. Real-user signals add a multiplied
+  // boost (realBoost, capped) — one real comment outweighs a
+  // batch of seed likes.
+  const views = Math.max(1, s.views || 0);
+  const rate = (n, base) => clamp((n || 0) / views / base, 0, 1.6);
+  const complete = clamp((s.completeRate ?? 0) /
+    Math.max(0.03, s.expectedComplete ?? 0.3), 0, 1.6);
+  const positive = complete * 0.32 + rate(s.likes, 0.055) * 0.22 +
+    rate(s.comments, 0.004) * 0.14 + rate(s.shares, 0.011) * 0.10 +
+    rate(s.collects, 0.02) * 0.08 +
+    clamp((s.follows || 0) / Math.max(1, s.likes || 0) / 0.02, 0, 1.6) * 0.07 +
+    rate(s.profileVisits, 0.013) * 0.07;
+  const swipePenalty = clamp(((s.swipeRate ?? 0.2) - 0.22) * 0.55,
+    0, 0.18);
+  const negPenalty = clamp(rate(s.notInterested, 0.0016) * 0.05 +
+    rate(s.reports, 0.00012) * 0.08 +
+    (s.comments ? (s.negativeComments || 0) / s.comments : 0) * 0.05,
+    0, 0.22);
+  const exploreBonus = s.exploreCompleteRate &&
+    s.exploreCompleteRate >= (s.completeRate ?? 0) * 0.9 ? 0.02 : 0;
+  return positive - swipePenalty - negPenalty + exploreBonus +
+    clamp((s.realBoost || 0), -0.2, 0.35);
+}
+function promotionFor(score, level, round = 0) {
+  if (level >= POOLS.length - 1) return "done";
+  if (score >= POOLS[level].promote) return "promote";
+  // 破圈回落： broke out to the general audience (level>=2) and
+  // data fell — drop one pool and re-examine there instead of
+  // stopping outright, once.
+  if (level >= 2 && score >= 0.6 && round < 2) return "fallback";
+  if (score >= 0.78 && round < 1) return "retry";
+  return "stop";
+}
+
+// Seed comment/danmaku lines: topic-matched, varied length and
+// tone, combined opener+core+tail so 47 comments are not 47
+// copies of one template. Internal seed content, labelled as
+// such in reports; in-app it reads as ordinary audience chatter.
+const LINES = {
+  "萌宠": ["这小家伙也太可爱了", "哈哈哈这个表情绝了", "毛茸茸的想rua", "它是不是在看镜头", "养猫的人都懂这个瞬间", "圆滚滚的太治愈了", "这眼神谁顶得住", "我家那只也这样", "可爱到犯规了", "多发点爱看", "这小爪子", "被萌化了今天"],
+  "美食": ["看着就饿了", "这碗太有食欲了", "在哪吃的求地址", "汤底看着就浓", "深夜放毒啊这是", "分量好足", "想复刻一下", "这卖相绝了", "口水下来了", "人均多少啊"],
+  "旅行": ["这地方也太美了", "列入清单了", "天气真好啊", "随手一拍都是壁纸", "想去走走", "人多吗现在", "这个角度绝了", "治愈系风景", "下次带我去", "光线太好了"],
+  "日常": ["生活气息拉满", "平平淡淡才是真", "记录得真好", "看着很舒服", "这就是日子啊", "随手拍都好看", "氛围感有了", "慢慢看很有感觉", "真实不做作", "喜欢这种日常"],
+  "穿搭": ["这身搭配绝了", "链接求一个", "颜色好显白", "版型看着不错", "学到了学到了", "气质拿捏了"],
+  "音乐": ["单曲循环了", "这嗓音绝了", "听着好治愈", "耳机党狂喜", "这首歌叫什么"],
+  "游戏": ["这操作秀啊", "学到了", "这波细节拉满", "带带我", "手速绝了"],
+  "运动": ["自律的人最帅", "坚持就是胜利", "这状态太好了", "向你学习", "燃起来了"],
+  "影视": ["这段演技绝了", "看哭了", "经典就是经典", "刷了好几遍", "台词太好了"],
+  "搞笑": ["哈哈哈哈笑不活了", "这也太逗了", "笑出声了", "人才啊", "反复观看"],
+  "知识": ["学到了感谢分享", "讲得真清楚", "原来是这样", "收藏了慢慢看", "涨知识了"],
+  "美妆": ["这个妆好干净", "色号求分享", "手也太巧了", "学起来", "好显气色"],
+};
+const OPENERS = ["", "", "", "哇，", "天呐，", "救命，", "说真的，", "有一说一，"];
+const TAILS = ["", "", "！", "～", "。", "😭", "🥹", "👍", "，蹲后续", "，已收藏"];
+function seedLine(work, seq, kind = "comment") {
+  const cat = topicCategory(work);
+  const pool = LINES[cat] || LINES["日常"];
+  const r = rngOf(nhash(`${work.id}:${kind}-line:${seq}`));
+  const core = pool[Math.floor(r() * pool.length)];
+  if (kind === "danmaku") return core;
+  return OPENERS[Math.floor(r() * OPENERS.length)] + core +
+    TAILS[Math.floor(r() * TAILS.length)];
+}
+
+// ---- Storage -------------------------------------------------
+let notifyEnsured = false;
+async function ensureNotify(env) {
+  if (notifyEnsured || !env?.DB) return;
+  const stmts = [
+    `CREATE TABLE IF NOT EXISTS notifications(
+      id TEXT PRIMARY KEY,user_id TEXT NOT NULL,type TEXT NOT NULL,
+      actor_id TEXT,actor_name TEXT,actor_region TEXT,is_seed INTEGER DEFAULT 0,
+      work_id TEXT,work_title TEXT,work_thumb TEXT,work_kind TEXT,
+      comment_id TEXT,text TEXT,agg_key TEXT,agg_count INTEGER DEFAULT 1,
+      read_at INTEGER,created_at INTEGER,updated_at INTEGER)`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_notif_agg
+      ON notifications(agg_key) WHERE agg_key IS NOT NULL`,
+    `CREATE INDEX IF NOT EXISTS idx_notif_user
+      ON notifications(user_id,updated_at DESC)`,
+    `CREATE TABLE IF NOT EXISTS work_stats(
+      work_id TEXT PRIMARY KEY,user_id TEXT NOT NULL,
+      level INTEGER DEFAULT 0,round INTEGER DEFAULT 0,
+      batch_no INTEGER DEFAULT 0,batch_in_level INTEGER DEFAULT 0,
+      state TEXT DEFAULT 'pushing',next_batch_at INTEGER,
+      exposures INTEGER DEFAULT 0,views INTEGER DEFAULT 0,
+      completes INTEGER DEFAULT 0,likes INTEGER DEFAULT 0,
+      comments INTEGER DEFAULT 0,danmaku INTEGER DEFAULT 0,
+      collects INTEGER DEFAULT 0,shares INTEGER DEFAULT 0,
+      follows_gained INTEGER DEFAULT 0,heat INTEGER DEFAULT 0,
+      real_boost REAL DEFAULT 0,backfilled INTEGER DEFAULT 0,
+      lvl_views INTEGER DEFAULT 0,lvl_completes INTEGER DEFAULT 0,
+      lvl_likes INTEGER DEFAULT 0,lvl_comments INTEGER DEFAULT 0,
+      lvl_collects INTEGER DEFAULT 0,lvl_shares INTEGER DEFAULT 0,
+      lvl_follows INTEGER DEFAULT 0,
+      created_at INTEGER,updated_at INTEGER)`,
+    `CREATE TABLE IF NOT EXISTS seed_follows(
+      seed_id TEXT NOT NULL,user_id TEXT NOT NULL,work_id TEXT,
+      created_at INTEGER,PRIMARY KEY(seed_id,user_id))`,
+    `CREATE TABLE IF NOT EXISTS seed_actions(
+      actor_id TEXT NOT NULL,work_id TEXT NOT NULL,kind TEXT NOT NULL,
+      created_at INTEGER,PRIMARY KEY(actor_id,work_id,kind))`,
+    `CREATE TABLE IF NOT EXISTS stats_events(
+      id TEXT PRIMARY KEY,user_id TEXT NOT NULL,work_id TEXT,
+      kind TEXT NOT NULL,amount INTEGER DEFAULT 1,at INTEGER,
+      source TEXT)`,
+    `CREATE INDEX IF NOT EXISTS idx_stats_events
+      ON stats_events(user_id,at)`,
+    `CREATE TABLE IF NOT EXISTS sync_posts(
+      id TEXT PRIMARY KEY,user_id TEXT,client_id TEXT,kind TEXT,
+      item_key TEXT,text TEXT,color TEXT,reply_to TEXT,
+      client_at INTEGER,created_at INTEGER,author_name TEXT,
+      author_region TEXT,UNIQUE(user_id,client_id))`,
+    `CREATE TABLE IF NOT EXISTS sync_reactions(
+      user_id TEXT,item_key TEXT,kind TEXT,created_at INTEGER,
+      PRIMARY KEY(user_id,item_key,kind))`,
+    `CREATE TABLE IF NOT EXISTS user_follows(
+      user_id TEXT,account_id TEXT,created_at INTEGER,
+      PRIMARY KEY(user_id,account_id))`,
+  ];
+  for (const sql of stmts)
+    try { await env.DB.prepare(sql).run(); } catch {}
+  try { await env.DB.prepare(
+    "ALTER TABLE user_works ADD COLUMN pinned INTEGER DEFAULT 0").run(); } catch {}
+  try { await env.DB.prepare(
+    "ALTER TABLE stats_events ADD COLUMN source TEXT").run(); } catch {}
+  for (const col of ["lvl_profile_visits INTEGER DEFAULT 0",
+      "lvl_swipes INTEGER DEFAULT 0",
+      "lvl_negatives INTEGER DEFAULT 0",
+      "author_weight REAL DEFAULT 1"])
+    try { await env.DB.prepare(
+      `ALTER TABLE work_stats ADD COLUMN ${col}`).run(); } catch {}
+  for (const col of ["author_name TEXT", "author_region TEXT"])
+    try { await env.DB.prepare(
+      `ALTER TABLE sync_posts ADD COLUMN ${col}`).run(); } catch {}
+  notifyEnsured = true;
+}
+const nid = () => "n-" + [...crypto.getRandomValues(new Uint8Array(9))]
+  .map((x) => x.toString(16).padStart(2, "0")).join("");
+async function recordEvent(env, userId, workId, kind, amount, at,
+    source = null) {
+  if (!amount) return;
+  try { await env.DB.prepare(
+    `INSERT INTO stats_events(id,user_id,work_id,kind,amount,at,source)
+     VALUES(?,?,?,?,?,?,?)`)
+    .bind(nid(), userId, workId || null, kind, amount, at, source).run(); }
+  catch {}
+}
+// View sources （观看来源）: seed batches split views across
+// surfaces with a拟真 distribution; real events carry their
+// surface. Shares always sum to the view total.
+const VIEW_SOURCES = ["首页推荐", "搜索", "个人主页", "关注", "其他"];
+function sourceSplit(views, seedKey = "", ageHours = 1) {
+  // Fresh works live on 首页推荐； as they age the long tail
+  // shifts to 搜索/个人主页/关注流续命.
+  const base = ageHours > 72 ? [0.42, 0.24, 0.16, 0.13, 0.05]
+    : ageHours > 24 ? [0.62, 0.15, 0.1, 0.09, 0.04]
+    : [0.78, 0.08, 0.06, 0.05, 0.03];
+  const r = rngOf(nhash(`src:${seedKey}`));
+  const weights = base.map((b) => b * (0.8 + r() * 0.4));
+  const total = weights.reduce((a, b) => a + b, 0);
+  let left = views;
+  return VIEW_SOURCES.map((source, i) => {
+    const amount = i === VIEW_SOURCES.length - 1 ? left
+      : Math.min(left, Math.round(views * weights[i] / total));
+    left -= amount;
+    return { source, amount };
+  }).filter((x) => x.amount > 0);
+}
+const pctChange = (cur, prev) =>
+  !prev ? null : (cur - prev) / prev;
+// Peer benchmark: 200 deterministic seed authors in the same
+// category, lognormal-ish 7/30-day metrics; returns peer means
+// and the user's percentile per dimension （账号诊断雷达）.
+function peerBenchmark(category, days, mine) {
+  const catFactor = { "萌宠": 1.25, "美食": 1.2, "搞笑": 1.35,
+    "影视": 1.15, "旅行": 1.05, "日常": 0.85 }[category] || 1;
+  const dims = ["views", "follows", "profileVisits", "publishes",
+    "interactions"];
+  const base = { views: 2600, follows: 9, profileVisits: 64,
+    publishes: 3, interactions: 210 };
+  const peers = [];
+  for (let i = 0; i < 200; i++) {
+    const r = rngOf(nhash(`peer:${category}:${i}`));
+    const skill = Math.exp((r() + r() + r() - 1.5) * 1.1);
+    const row = {};
+    for (const d of dims)
+      row[d] = base[d] * catFactor * (days / 7) * skill *
+        (0.7 + r() * 0.6);
+    peers.push(row);
+  }
+  const out = {};
+  for (const d of dims) {
+    const mean = peers.reduce((a, x) => a + x[d], 0) / peers.length;
+    const below = peers.filter((x) => x[d] <= (mine[d] || 0)).length;
+    out[d] = { mine: mine[d] || 0, peerMean: Math.round(mean),
+      percentile: Math.round(below / peers.length * 100) };
+  }
+  return out;
+}
+// Pure aggregations over stats_events rows (creator center).
+function aggregateEvents(rows, days, now = Date.now()) {
+  const dayMs = 86400e3, cst = 28800000;
+  const today = Math.floor((now + cst) / dayMs);
+  const sum = (list, kinds) => list
+    .filter((e) => kinds.includes(e.kind))
+    .reduce((a, e) => a + (e.amount || 0), 0);
+  const cur = rows.filter((e) => e.at >= now - days * dayMs);
+  const prev = rows.filter((e) =>
+    e.at >= now - 2 * days * dayMs && e.at < now - days * dayMs);
+  const metrics = (list) => {
+    const views = sum(list, ["view"]);
+    const exposures = sum(list, ["exposure"]);
+    const watch = sum(list, ["watch"]);
+    const completes = sum(list, ["complete"]);
+    return { views, exposures,
+      interactions: sum(list, ["like", "comment", "danmaku",
+        "collect", "share"]),
+      likes: sum(list, ["like"]), comments: sum(list, ["comment"]),
+      danmaku: sum(list, ["danmaku"]), collects: sum(list, ["collect"]),
+      shares: sum(list, ["share"]), follows: sum(list, ["follow"]),
+      profileVisits: sum(list, ["profile_visit"]),
+      publishes: sum(list, ["publish"]),
+      coverClickRate: exposures ? views / exposures : 0,
+      avgWatchSec: views ? watch / views : 0,
+      totalWatchSec: watch,
+      completeRate: views ? completes / views : 0 };
+  };
+  const trend = [];
+  for (let d = today - days + 1; d <= today; d++) {
+    const list = rows.filter((e) =>
+      Math.floor((e.at + cst) / dayMs) === d);
+    trend.push({ day: new Date(d * dayMs).toISOString().slice(0, 10),
+      ...metrics(list) });
+  }
+  const srcMap = {};
+  for (const e of cur) if (e.kind === "view")
+    srcMap[e.source || "首页推荐"] =
+      (srcMap[e.source || "首页推荐"] || 0) + (e.amount || 0);
+  const srcTotal = Object.values(srcMap).reduce((a, b) => a + b, 0);
+  const sources = VIEW_SOURCES.map((source) => ({
+    source, amount: srcMap[source] || 0,
+    share: srcTotal ? (srcMap[source] || 0) / srcTotal : 0 }));
+  const hours = Array.from({ length: 24 }, (_, hour) =>
+    ({ hour, views: 0 }));
+  for (const e of cur) if (e.kind === "view")
+    hours[new Date(e.at + cst).getUTCHours()].views += e.amount || 0;
+  const curM = metrics(cur), prevM = metrics(prev);
+  const change = {};
+  for (const k of Object.keys(curM))
+    change[k] = pctChange(curM[k], prevM[k]);
+  return { current: curM, previous: prevM, change, trend,
+    sources, hours };
+}
+async function workOf(env, workId) {
+  if (!workId) return null;
+  try {
+    return await env.DB.prepare(
+      `SELECT w.*,u.name author,u.username author_id
+       FROM user_works w JOIN users u ON u.id=w.user_id
+       WHERE w.id=?`).bind(workId).first();
+  } catch { return null; }
+}
+const thumbOf = (w) => {
+  if (!w) return "";
+  const keys = (() => { try { return JSON.parse(w.media_keys || "[]"); }
+    catch { return []; } })();
+  const key = w.cover_key || keys[0] || w.media_key || "";
+  return key ? `/media/${w.provider || "coritan"}/${key}` : "";
+};
+const kindOf = (w) => !w?.media_key ? "text"
+  : (w.media_type === "image/gif" || /\.gif$/i.test(w.media_key)) ? "gif"
+  : String(w.media_type || "").startsWith("image/") ? "image" : "video";
+
+// Insert or aggregate one notification. aggKey rows accumulate
+// (等N人赞了你的作品）, bump to unread and refresh the actor.
+async function notify(env, { userId, type, actor, work,
+    text = "", commentId = "", aggKey = null, aggCount = 1, at }) {
+  if (!userId || (actor && actor.id === userId)) return null;
+  const now = at || Date.now();
+  const row = { id: nid(), user_id: userId, type,
+    actor_id: actor?.id || "", actor_name: actor?.name || "奈索拉用户",
+    actor_region: actor?.region || "", is_seed: actor?.isSeed ? 1 : 0,
+    work_id: work?.id || "", work_title: work?.title || "",
+    work_thumb: thumbOf(work), work_kind: work ? kindOf(work) : "",
+    comment_id: commentId, text: nclean(text, 300),
+    agg_key: aggKey, agg_count: Math.max(1, aggCount),
+    created_at: now, updated_at: now };
+  if (aggKey) {
+    const old = await env.DB.prepare(
+      "SELECT id FROM notifications WHERE agg_key=?").bind(aggKey).first()
+      .catch(() => null);
+    if (old) {
+      await env.DB.prepare(
+        `UPDATE notifications SET agg_count=agg_count+?,actor_id=?,
+         actor_name=?,actor_region=?,is_seed=?,read_at=NULL,
+         updated_at=? WHERE agg_key=?`)
+        .bind(row.agg_count, row.actor_id, row.actor_name,
+          row.actor_region, row.is_seed, now, aggKey).run();
+      return old.id;
+    }
+  }
+  await env.DB.prepare(
+    `INSERT OR IGNORE INTO notifications(id,user_id,type,actor_id,
+     actor_name,actor_region,is_seed,work_id,work_title,work_thumb,
+     work_kind,comment_id,text,agg_key,agg_count,created_at,updated_at)
+     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+    .bind(row.id, row.user_id, row.type, row.actor_id, row.actor_name,
+      row.actor_region, row.is_seed, row.work_id, row.work_title,
+      row.work_thumb, row.work_kind, row.comment_id, row.text,
+      row.agg_key, row.agg_count, row.created_at, row.updated_at).run();
+  return row.id;
+}
+
+async function bumpStats(env, work, delta, at) {
+  // delta: {likes,comments,danmaku,collects,shares,follows,views,
+  // exposures,completes,heat,realBoost} — counts capped at 2850.
+  const s = await env.DB.prepare(
+    "SELECT * FROM work_stats WHERE work_id=?").bind(work.id).first()
+    .catch(() => null);
+  if (!s) return null;
+  const capInc = (cur, inc) => clamp((cur || 0) + (inc || 0), 0, COUNT_CAP);
+  const next = {
+    exposures: (s.exposures || 0) + (delta.exposures || 0),
+    views: (s.views || 0) + (delta.views || 0),
+    completes: (s.completes || 0) + (delta.completes || 0),
+    likes: capInc(s.likes, delta.likes),
+    comments: capInc(s.comments, delta.comments),
+    danmaku: capInc(s.danmaku, delta.danmaku),
+    collects: capInc(s.collects, delta.collects),
+    shares: capInc(s.shares, delta.shares),
+    follows: (s.follows_gained || 0) + (delta.follows || 0),
+    heat: capInc(s.heat, delta.heat),
+  };
+  await env.DB.prepare(
+    `UPDATE work_stats SET exposures=?,views=?,completes=?,likes=?,
+     comments=?,danmaku=?,collects=?,shares=?,follows_gained=?,
+     heat=?,real_boost=real_boost+?,updated_at=? WHERE work_id=?`)
+    .bind(next.exposures, next.views, next.completes, next.likes,
+      next.comments, next.danmaku, next.collects, next.shares,
+      next.follows, next.heat, delta.realBoost || 0, at, work.id).run();
+  const ev = [["like", delta.likes],
+    ["comment", delta.comments], ["danmaku", delta.danmaku],
+    ["collect", delta.collects], ["share", delta.shares],
+    ["follow", delta.follows]];
+  for (const [kind, amount] of ev)
+    if (amount > 0) await recordEvent(env, work.user_id, work.id,
+      kind, amount, at, delta.source || "首页推荐");
+  if (delta.exposures > 0) await recordEvent(env, work.user_id,
+    work.id, "exposure", delta.exposures, at);
+  if (delta.views > 0)
+    for (const part of sourceSplit(delta.views,
+        `${work.id}:${at}`, delta.ageHours ?? 1))
+      await recordEvent(env, work.user_id, work.id, "view",
+        part.amount, at, part.source);
+  if (delta.watchSeconds > 0) await recordEvent(env, work.user_id,
+    work.id, "watch", delta.watchSeconds, at);
+  if (delta.completes > 0) await recordEvent(env, work.user_id,
+    work.id, "complete", delta.completes, at);
+  if (delta.profileVisits > 0) await recordEvent(env, work.user_id,
+    work.id, "profile_visit", delta.profileVisits, at);
+  return { ...s, ...next, follows_gained: next.follows };
+}
+
+// ---- Traffic engine -------------------------------------------
+async function initTraffic(env, work, now = Date.now()) {
+  await ensureNotify(env);
+  const level = work.featured ? 1 : 0;
+  // Author weight from real history: past works' average likes,
+  // follower count, rejected （违规） count. New author = support.
+  let weight = authorWeight({});
+  try {
+    const hist = await env.DB.prepare(
+      `SELECT COUNT(*) works,
+       COALESCE(AVG(s.likes),0) avg_likes,
+       SUM(CASE WHEN w.status='rejected' THEN 1 ELSE 0 END) bad
+       FROM user_works w LEFT JOIN work_stats s ON s.work_id=w.id
+       WHERE w.user_id=? AND w.id<>?`).bind(work.user_id, work.id).first();
+    const fans = await env.DB.prepare(
+      `SELECT (SELECT COUNT(*) FROM seed_follows WHERE user_id=?) +
+       (SELECT COUNT(*) FROM user_follows WHERE followee_id=?) n`)
+      .bind(work.user_id, work.user_id).first().catch(() => null);
+    weight = authorWeight({ works: hist?.works || 0,
+      avgLikes: hist?.avg_likes || 0, followers: fans?.n || 0,
+      violations: hist?.bad || 0 });
+  } catch {}
+  const firstDelay = (work.featured ? 2 : 3) * 60e3 +
+    (nhash(work.id) % 5) * 60e3;
+  await env.DB.prepare(
+    `INSERT OR IGNORE INTO work_stats(work_id,user_id,level,state,
+     next_batch_at,created_at,updated_at,author_weight)
+     VALUES(?,?,?,'pushing',?,?,?,?)`)
+    .bind(work.id, work.user_id, level, now + firstDelay, now, now,
+      weight).run();
+  await recordEvent(env, work.user_id, work.id, "publish", 1, now);
+}
+async function applyBatch(env, work, s, now) {
+  const plan = batchPlan({ work: { ...work, kind: kindOf(work) },
+    level: s.level, batchNo: s.batch_no, round: s.round || 0, now });
+  // Claim this batch exactly once (lazy settle may race itself).
+  const claim = await env.DB.prepare(
+    `UPDATE work_stats SET batch_no=batch_no+1,
+     batch_in_level=batch_in_level+1,next_batch_at=?,updated_at=?
+     WHERE work_id=? AND batch_no=?`)
+    .bind(now + plan.intervalMs, now, work.id, s.batch_no).run();
+  if (!claim?.meta?.changes) return null;
+  const owner = work.user_id;
+  const seqBase = s.likes || 0;
+  // Likes: distinct seed actors, one like per seed per work.
+  let lastActor = null;
+  const likeInc = Math.min(plan.likes, COUNT_CAP - (s.likes || 0));
+  for (let i = 0; i < likeInc; i++) {
+    const actor = seedActorFor(work, "like", seqBase + i, plan.matchedShare);
+    lastActor = { ...actor, isSeed: true };
+    try { await env.DB.prepare(
+      `INSERT OR IGNORE INTO seed_actions(actor_id,work_id,kind,created_at)
+       VALUES(?,?,?,?)`).bind(actor.id, work.id, "like",
+      now - Math.floor(Math.random() * plan.intervalMs * 0.5)).run(); }
+    catch {}
+  }
+  if (likeInc > 0 && lastActor) await notify(env, { userId: owner,
+    type: "like", actor: lastActor, work, aggCount: likeInc,
+    aggKey: `${owner}:like:${work.id}:b${s.batch_no}`, at: now });
+  // Comments + danmaku: individual rows (visible in the panel,
+  // author name + region carried), staggered inside the batch.
+  const postSeed = async (kind, count, base) => {
+    let made = 0;
+    for (let i = 0; i < count; i++) {
+      const actor = seedActorFor(work, kind, base + i, plan.matchedShare);
+      const at = now - Math.floor(Math.random() * Math.min(plan.intervalMs, 30 * 60e3));
+      const text = seedLine(work, base + i, kind);
+      const cid = `seed-${work.id}-${kind}-${base + i}`;
+      const ins = await env.DB.prepare(
+        `INSERT OR IGNORE INTO sync_posts(id,user_id,client_id,kind,
+         item_key,text,reply_to,client_at,created_at,author_name,
+         author_region) VALUES(?,?,?,?,?,?,?,?,?,?,?)`)
+        .bind(cid, actor.id, cid, kind, work.id, text, null, at, at,
+          actor.name, actor.region).run().catch(() => null);
+      if (!ins?.meta?.changes) continue;
+      made++;
+      await notify(env, { userId: owner, type: kind,
+        actor: { ...actor, isSeed: true }, work, text,
+        commentId: cid, at });
+    }
+    return made;
+  };
+  const commentsMade = await postSeed("comment", plan.comments, s.comments || 0);
+  const danmakuMade = await postSeed("danmaku", plan.danmaku, s.danmaku || 0);
+  // Collect / share: aggregated rows like likes.
+  for (const [type, inc] of [["collect", plan.collects], ["share", plan.shares]]) {
+    if (inc <= 0) continue;
+    const actor = seedActorFor(work, type, (s[type + "s"] || 0) + inc);
+    await notify(env, { userId: owner, type,
+      actor: { ...actor, isSeed: true }, work, aggCount: inc,
+      aggKey: `${owner}:${type}:${work.id}:b${s.batch_no}`, at: now });
+  }
+  // Follows: rarest conversion, real seed_follows rows so the
+  // follower count and the fans tab always agree.
+  let followsMade = 0, lastFollower = null;
+  for (let i = 0; i < plan.follows; i++) {
+    const actor = seedActorFor(work, "follow",
+      (s.follows_gained || 0) + i * 13);
+    const ins = await env.DB.prepare(
+      `INSERT OR IGNORE INTO seed_follows(seed_id,user_id,work_id,created_at)
+       VALUES(?,?,?,?)`).bind(actor.id, owner, work.id, now)
+      .run().catch(() => null);
+    if (ins?.meta?.changes) { followsMade++; lastFollower = actor; }
+  }
+  if (followsMade && lastFollower) await notify(env, { userId: owner,
+    type: "follow", actor: { ...lastFollower, isSeed: true }, work,
+    aggCount: followsMade,
+    aggKey: `${owner}:follow:${work.id}:b${s.batch_no}`, at: now });
+  const after = await bumpStats(env, work, {
+    exposures: plan.exposures, views: plan.views,
+    completes: plan.completes, likes: likeInc,
+    comments: commentsMade, danmaku: danmakuMade,
+    collects: plan.collects, shares: plan.shares,
+    follows: followsMade, profileVisits: plan.profileVisits,
+    watchSeconds: plan.watchSeconds, ageHours: plan.ageHours,
+    heat: Math.round((plan.collects + plan.shares) * 0.6) }, now);
+  // Level bookkeeping + promotion decision at level end.
+  const lvl = { views: (s.lvl_views || 0) + plan.views,
+    completes: (s.lvl_completes || 0) + plan.completes,
+    likes: (s.lvl_likes || 0) + likeInc,
+    comments: (s.lvl_comments || 0) + commentsMade,
+    collects: (s.lvl_collects || 0) + plan.collects,
+    shares: (s.lvl_shares || 0) + plan.shares,
+    follows: (s.lvl_follows || 0) + followsMade,
+    profileVisits: (s.lvl_profile_visits || 0) + plan.profileVisits,
+    swipes: (s.lvl_swipes || 0) + plan.swipes,
+    negatives: (s.lvl_negatives || 0) + plan.notInterested +
+      plan.reports * 8 + plan.negativeComments * 4 };
+  const inLevel = (s.batch_in_level || 0) + 1;
+  let { level, round, state } = s;
+  let score = null;
+  if (inLevel >= POOLS[level].batches) {
+    score = engagementScore({ ...lvl,
+      completeRate: lvl.views ? lvl.completes / lvl.views : 0,
+      expectedComplete: plan.expectedComplete,
+      swipeRate: lvl.views ? lvl.swipes / lvl.views : 0,
+      notInterested: lvl.negatives,
+      exploreCompleteRate: plan.exploreCompleteRate,
+      realBoost: s.real_boost || 0 });
+    const verdict = promotionFor(score, level, round || 0);
+    if (verdict === "promote") { level++; round = 0; }
+    else if (verdict === "fallback") {
+      level = Math.max(0, level - 1); round = (round || 0) + 1; }
+    else if (verdict === "retry") { round = (round || 0) + 1; }
+    else state = verdict === "done" ? "done" : "stopped";
+    Object.keys(lvl).forEach((k) => { lvl[k] = 0; });
+    await env.DB.prepare(
+      `UPDATE work_stats SET level=?,round=?,state=?,batch_in_level=0,
+       lvl_views=0,lvl_completes=0,lvl_likes=0,lvl_comments=0,
+       lvl_collects=0,lvl_shares=0,lvl_follows=0,
+       lvl_profile_visits=0,lvl_swipes=0,lvl_negatives=0,updated_at=?
+       WHERE work_id=?`).bind(level, round, state, now, work.id).run();
+  } else {
+    await env.DB.prepare(
+      `UPDATE work_stats SET lvl_views=?,lvl_completes=?,lvl_likes=?,
+       lvl_comments=?,lvl_collects=?,lvl_shares=?,lvl_follows=?,
+       lvl_profile_visits=?,lvl_swipes=?,lvl_negatives=?,
+       updated_at=? WHERE work_id=?`)
+      .bind(lvl.views, lvl.completes, lvl.likes, lvl.comments,
+        lvl.collects, lvl.shares, lvl.follows, lvl.profileVisits,
+        lvl.swipes, lvl.negatives, now, work.id).run();
+  }
+  return { plan, score, level, state, after };
+}
+// Lazy settlement: called on notify/profile/works pulls. At most
+// 3 due batches per work per pull and the next batch is always
+// scheduled from NOW — coming back after a day offline never
+// dumps a day of traffic in one second. It keeps growing slowly.
+async function settleDue(env, now = Date.now(), limit = 20) {
+  await ensureNotify(env);
+  let rows = [];
+  try {
+    rows = (await env.DB.prepare(
+      `SELECT s.*,w.title,w.topic,w.desc,w.tags,w.media_key,
+       w.media_keys,w.cover_key,w.provider,w.media_type,w.featured,
+       w.created_at work_created
+       FROM work_stats s JOIN user_works w ON w.id=s.work_id
+       WHERE s.state='pushing' AND s.next_batch_at<=?
+         AND w.status='approved'
+       ORDER BY s.next_batch_at ASC LIMIT ?`)
+      .bind(now, limit).all()).results || [];
+  } catch { return 0; }
+  let applied = 0;
+  const perAuthor = new Map();
+  for (const s of rows) {
+    // 同作者频控： at most 2 of one author's works settle per
+    // pull, so their works never fight for the same batch.
+    const seen = perAuthor.get(s.user_id) || 0;
+    if (seen >= 2) continue;
+    perAuthor.set(s.user_id, seen + 1);
+    const work = { id: s.work_id, user_id: s.user_id, title: s.title,
+      created_at: s.work_created, authorWeight: s.author_weight,
+      topic: s.topic, desc: s.desc, tags: s.tags,
+      media_key: s.media_key, media_keys: s.media_keys,
+      cover_key: s.cover_key, provider: s.provider,
+      media_type: s.media_type, featured: s.featured };
+    let cur = s;
+    for (let k = 0; k < 3 && cur.state === "pushing" &&
+        cur.next_batch_at <= now; k++) {
+      const out = await applyBatch(env, work, cur, now).catch(() => null);
+      if (!out) break;
+      applied++;
+      cur = await env.DB.prepare(
+        "SELECT * FROM work_stats WHERE work_id=?")
+        .bind(work.id).first().catch(() => null);
+      if (!cur) break;
+      // Next batch was scheduled from now+interval by the claim,
+      // so the loop naturally stops after one batch unless the
+      // interval already elapsed during processing.
+      if (cur.next_batch_at > now) break;
+    }
+  }
+  return applied;
+}
+
+// ---- Stock backfill (idempotent, once per work) ---------------
+// Turns the legacy hash counts the user already saw into event
+// rows spread between work creation and now: aggregated like /
+// collect / share notifications, individual comment + danmaku
+// rows (visible in the panel), seed followers at ~2% of likes,
+// and a self-consistent historical play count
+// (exposures = likes/4.5%, views = 62% of exposures).
+async function backfillWork(env, work, now = Date.now()) {
+  await ensureNotify(env);
+  const existing = await env.DB.prepare(
+    "SELECT work_id FROM work_stats WHERE work_id=?").bind(work.id)
+    .first().catch(() => null);
+  if (existing) return { already: true };
+  const legacy = legacyCounts(work.id);
+  const real = await env.DB.prepare(
+    `SELECT
+     (SELECT COUNT(*) FROM sync_reactions WHERE item_key=? AND kind='like') likes,
+     (SELECT COUNT(*) FROM sync_posts WHERE item_key=? AND kind='comment') comments,
+     (SELECT COUNT(*) FROM sync_posts WHERE item_key=? AND kind='danmaku') danmaku`)
+    .bind(work.id, work.id, work.id).first().catch(() => ({}));
+  const likes = Math.max(legacy.like, real?.likes || 0);
+  const comments = Math.max(legacy.comment, real?.comments || 0);
+  const danmaku = Math.max(Math.round(legacy.comment * 0.7), real?.danmaku || 0);
+  const exposures = Math.round(likes / 0.045);
+  const views = Math.round(exposures * 0.62);
+  const completes = Math.round(views * 0.42);
+  const follows = Math.round(likes * 0.02);
+  const level = likes > 1200 ? 3 : likes > 500 ? 2 : 1;
+  const start = Math.min(work.created_at || now - 3600e3, now - 60e3);
+  const span = Math.max(60e3, now - start);
+  const at = (frac) => Math.round(start + span * clamp(frac, 0, 1));
+  await env.DB.prepare(
+    `INSERT OR IGNORE INTO work_stats(work_id,user_id,level,state,
+     batch_no,next_batch_at,exposures,views,completes,likes,comments,
+     danmaku,collects,shares,follows_gained,heat,backfilled,
+     created_at,updated_at)
+     VALUES(?,?,?,'pushing',?,?,?,?,?,?,?,?,?,?,?,?,1,?,?)`)
+    .bind(work.id, work.user_id, level, level * 6,
+      now + (30 + nhash(work.id) % 60) * 60e3,
+      exposures, views, completes, likes, comments, danmaku,
+      legacy.collect, legacy.share, follows,
+      Math.min(COUNT_CAP, Math.round((legacy.collect + legacy.share) * 0.6)),
+      work.created_at || now, now).run();
+  const owner = work.user_id;
+  // Aggregated like/collect/share history in uneven chunks.
+  const chunks = async (type, total, parts) => {
+    let left = total;
+    for (let i = 0; i < parts && left > 0; i++) {
+      const share = i === parts - 1 ? left
+        : Math.max(1, Math.round(total / parts *
+            (0.5 + (nhash(`${work.id}:${type}:${i}`) % 100) / 100)));
+      const n = Math.min(left, share); left -= n;
+      const actor = seedActorFor(work, type, total - left);
+      await notify(env, { userId: owner, type,
+        actor: { ...actor, isSeed: true }, work, aggCount: n,
+        aggKey: `${owner}:${type}:${work.id}:bf${i}`,
+        at: at((i + 1) / parts) });
+      await recordEvent(env, owner, work.id, type, n, at((i + 1) / parts));
+    }
+  };
+  await chunks("like", likes - (real?.likes || 0), 36);
+  await chunks("collect", legacy.collect, 8);
+  await chunks("share", legacy.share, 6);
+  for (let i = 0; i < 6; i++) {
+    const frac = (i + 1) / 6;
+    await recordEvent(env, owner, work.id, "exposure",
+      Math.round(exposures / 6), at(frac));
+    for (const part of sourceSplit(Math.round(views / 6),
+        `${work.id}:bf${i}`))
+      await recordEvent(env, owner, work.id, "view", part.amount,
+        at(frac), part.source);
+    await recordEvent(env, owner, work.id, "watch",
+      Math.round(views * 0.42 * 18 / 6), at(frac));
+    await recordEvent(env, owner, work.id, "complete",
+      Math.round(completes / 6), at(frac));
+    await recordEvent(env, owner, work.id, "profile_visit",
+      Math.round(views * 0.012 / 6), at(frac));
+  }
+  await recordEvent(env, owner, work.id, "publish", 1,
+    work.created_at || now);
+  // Individual comment + danmaku history.
+  const postHistory = async (kind, total, existingCount) => {
+    for (let i = existingCount; i < total; i++) {
+      const actor = seedActorFor(work, kind, i);
+      const when = at((i + 1) / (total + 1));
+      const text = seedLine(work, i, kind);
+      const cid = `seed-${work.id}-${kind}-${i}`;
+      const ins = await env.DB.prepare(
+        `INSERT OR IGNORE INTO sync_posts(id,user_id,client_id,kind,
+         item_key,text,reply_to,client_at,created_at,author_name,
+         author_region) VALUES(?,?,?,?,?,?,?,?,?,?,?)`)
+        .bind(cid, actor.id, cid, kind, work.id, text, null, when, when,
+          actor.name, actor.region).run().catch(() => null);
+      if (!ins?.meta?.changes) continue;
+      await notify(env, { userId: owner, type: kind,
+        actor: { ...actor, isSeed: true }, work, text,
+        commentId: cid, at: when });
+      await recordEvent(env, owner, work.id, kind, 1, when);
+    }
+  };
+  await postHistory("comment", comments, real?.comments || 0);
+  await postHistory("danmaku", danmaku, real?.danmaku || 0);
+  // Seed followers ~2% of likes, aggregated fan notifications.
+  let made = 0, last = null;
+  for (let i = 0; i < follows; i++) {
+    const actor = seedActorFor(work, "follow", i * 13);
+    const ins = await env.DB.prepare(
+      `INSERT OR IGNORE INTO seed_follows(seed_id,user_id,work_id,created_at)
+       VALUES(?,?,?,?)`).bind(actor.id, owner, work.id, at((i + 1) / (follows + 1)))
+      .run().catch(() => null);
+    if (ins?.meta?.changes) { made++; last = actor; }
+  }
+  const fanParts = Math.min(12, Math.max(1, Math.ceil(made / 3)));
+  let left = made;
+  for (let i = 0; i < fanParts && left > 0; i++) {
+    const n = i === fanParts - 1 ? left : Math.ceil(made / fanParts);
+    left -= n;
+    const actor = seedActorFor(work, "follow", (made - left) * 13);
+    await notify(env, { userId: owner, type: "follow",
+      actor: { ...actor, isSeed: true }, work, aggCount: n,
+      aggKey: `${owner}:follow:${work.id}:bf${i}`, at: at((i + 1) / fanParts) });
+    await recordEvent(env, owner, work.id, "follow", n, at((i + 1) / fanParts));
+  }
+  return { already: false, likes, comments, danmaku, views,
+    exposures, follows: made, level };
+}
+// Stock works (approved before formal129, no stats row) align on
+// first pull by owner/visitor; new works get stats at approval
+// and never pass through here.
+async function ensureStockForUser(env, userId, now = Date.now()) {
+  await ensureNotify(env);
+  let rows = [];
+  try {
+    rows = (await env.DB.prepare(
+      `SELECT w.* FROM user_works w
+       LEFT JOIN work_stats s ON s.work_id=w.id
+       WHERE w.user_id=? AND w.status='approved' AND s.work_id IS NULL
+       LIMIT 20`).bind(userId).all()).results || [];
+  } catch { return 0; }
+  for (const w of rows) await backfillWork(env, w, now).catch(() => {});
+  return rows.length;
+}
+
+// ---- Real-user events (same pipeline as seed events) ----------
+async function notifyRealEvent(env, { actor, type, workId,
+    text = "", commentId = "", replyTo = "", on = true }) {
+  await ensureNotify(env);
+  const work = await workOf(env, workId);
+  if (!work || !actor) return null;
+  const now = Date.now();
+  const me = { id: actor.id, name: actor.name || "奈索拉用户",
+    region: actor.region || "" };
+  if (["like", "collect", "share", "heat"].includes(type)) {
+    const kind = type === "heat" ? "share" : type;
+    if (work.user_id !== actor.id) {
+      await bumpStats(env, work,
+        { [kind + "s"]: on ? 1 : -1, realBoost: on ? 0.04 : -0.02 }, now)
+        .catch(() => {});
+      if (on) await notify(env, { userId: work.user_id, type: kind,
+        actor: me, work,
+        aggKey: `${work.user_id}:${kind}:${work.id}:r${Math.floor(now / 1800e3)}`,
+        at: now });
+    }
+    return work;
+  }
+  if (type === "comment" || type === "danmaku") {
+    await bumpStats(env, work,
+      { [type === "comment" ? "comments" : "danmaku"]: 1,
+        realBoost: 0.1 }, now).catch(() => {});
+    if (work.user_id !== actor.id)
+      await notify(env, { userId: work.user_id, type, actor: me,
+        work, text, commentId, at: now });
+    // Reply -> notify the original commenter (real users only).
+    if (replyTo) {
+      const orig = await env.DB.prepare(
+        `SELECT user_id FROM sync_posts
+         WHERE id=? OR client_id=? LIMIT 1`)
+        .bind(replyTo, replyTo).first().catch(() => null);
+      if (orig?.user_id && orig.user_id !== actor.id &&
+          !String(orig.user_id).startsWith("seed-"))
+        await notify(env, { userId: orig.user_id, type: "comment",
+          actor: me, work, text: `回复：${text}`, commentId, at: now });
+    }
+    // @mention -> notify that user.
+    for (const m of String(text).matchAll(/@([\w\u4e00-\u9fa5-]{2,24})/g)) {
+      const u = await env.DB.prepare(
+        "SELECT id FROM users WHERE username=? OR name=? LIMIT 1")
+        .bind(m[1], m[1]).first().catch(() => null);
+      if (u?.id && u.id !== actor.id)
+        await notify(env, { userId: u.id, type: "mention",
+          actor: me, work, text, commentId, at: now });
+    }
+    return work;
+  }
+  return work;
+}
+async function notifyFollow(env, actor, accountId, on = true) {
+  await ensureNotify(env);
+  if (!actor || !accountId || accountId === actor.id) return null;
+  const target = await env.DB.prepare(
+    "SELECT id,name,username FROM users WHERE id=? OR username=? LIMIT 1")
+    .bind(accountId, accountId).first().catch(() => null);
+  if (!target || target.id === actor.id) return null; // seed/official
+  if (on) await notify(env, { userId: target.id, type: "follow",
+    actor: { id: actor.id, name: actor.name || "奈索拉用户" },
+    work: null, aggKey: `${target.id}:follow:${actor.id}` });
+  await recordEvent(env, target.id, null, "follow", on ? 1 : 0, Date.now());
+  return target;
+}
+
+// ---- Stats / creator ------------------------------------------
+async function statsFor(env, user) {
+  await ensureNotify(env);
+  const r = await env.DB.prepare(
+    `SELECT
+     (SELECT COALESCE(SUM(MIN(likes,${COUNT_CAP})),0) FROM work_stats
+        WHERE user_id=?) liked_total,
+     (SELECT COALESCE(SUM(views),0) FROM work_stats WHERE user_id=?) views,
+     (SELECT COUNT(*) FROM user_follows WHERE account_id IN (?,?)) real_fans,
+     (SELECT COUNT(*) FROM seed_follows WHERE user_id=?) seed_fans,
+     (SELECT COUNT(*) FROM user_follows WHERE user_id=?) following,
+     (SELECT COUNT(*) FROM user_follows a JOIN user_follows b
+        ON a.account_id=b.user_id AND b.account_id=a.user_id
+        WHERE a.user_id=?) mutual`)
+    .bind(user.id, user.id, user.id, user.username || "", user.id,
+      user.id, user.id).first().catch(() => ({}));
+  return { likedTotal: r?.liked_total || 0, views: r?.views || 0,
+    followers: (r?.real_fans || 0) + (r?.seed_fans || 0),
+    seedFollowers: r?.seed_fans || 0, realFollowers: r?.real_fans || 0,
+    following: r?.following || 0, mutual: r?.mutual || 0 };
+}
+const TAB_TYPES = {
+  likes: ["like", "collect", "share", "favourite"],
+  comments: ["comment", "danmaku", "mention"],
+  fans: ["follow"],
+  rooms: ["room", "group"],
+};
+const notifRow = (r) => ({ id: r.id, type: r.type,
+  actorId: r.actor_id, actorName: r.actor_name,
+  actorRegion: r.actor_region || "", isSeed: !!r.is_seed,
+  workId: r.work_id, workTitle: r.work_title,
+  workThumb: r.work_thumb, workKind: r.work_kind,
+  commentId: r.comment_id, text: r.text || "",
+  aggCount: r.agg_count || 1, read: !!r.read_at,
+  createdAt: r.created_at, updatedAt: r.updated_at });
+
+async function handleNotify(req, env, url) {
+  const p = url.pathname;
+  if (!p.startsWith("/api/notify/") || req.method === "OPTIONS") return null;
+  await ensureNotify(env);
+  // One-time stock alignment (secret-guarded, idempotent). Also
+  // happens lazily on owner pulls; this is the explicit trigger.
+  if (p === "/api/notify/admin/backfill" && req.method === "POST") {
+    const want = env?.MEDIA_UPLOAD_SECRET;
+    if (!want) return json({ error: "admin not wired" }, 503);
+    if ((req.headers.get("x-media-upload-secret") || "") !== want)
+      return json({ error: "unauthorized" }, 401);
+    const b = await req.json().catch(() => ({}));
+    if (b.workId) {
+      const work = await workOf(env, String(b.workId));
+      if (!work) return json({ error: "作品不存在" }, 404);
+      return json({ ok: true, ...(await backfillWork(env, work)) });
+    }
+    const rows = (await env.DB.prepare(
+      `SELECT w.* FROM user_works w
+       LEFT JOIN work_stats s ON s.work_id=w.id
+       WHERE w.status='approved' AND s.work_id IS NULL LIMIT 100`)
+      .all().catch(() => ({ results: [] }))).results || [];
+    let done = 0;
+    for (const w of rows)
+      if (!(await backfillWork(env, w).catch(() => ({}))).already) done++;
+    return json({ ok: true, backfilled: done });
+  }
+  const me = await authUser(env, req);
+  if (!me) return json({ error: "未登录" }, 401);
+  await ensureStockForUser(env, me.id).catch(() => {});
+  await settleDue(env).catch(() => {});
+
+  if (p === "/api/notify/unread" && req.method === "GET") {
+    const out = {};
+    let total = 0;
+    for (const [tab, types] of Object.entries(TAB_TYPES)) {
+      const r = await env.DB.prepare(
+        `SELECT COUNT(*) n FROM notifications
+         WHERE user_id=? AND read_at IS NULL
+           AND type IN (${types.map(() => "?").join(",")})`)
+        .bind(me.id, ...types).first().catch(() => ({ n: 0 }));
+      out[tab] = r?.n || 0; total += out[tab];
+    }
+    return json({ ok: true, unread: { ...out, total } });
+  }
+  if (p === "/api/notify/read" && req.method === "POST") {
+    const b = await req.json().catch(() => ({}));
+    const types = TAB_TYPES[b.tab];
+    if (Array.isArray(b.ids) && b.ids.length)
+      await env.DB.prepare(
+        `UPDATE notifications SET read_at=? WHERE user_id=?
+         AND id IN (${b.ids.slice(0, 200).map(() => "?").join(",")})`)
+        .bind(Date.now(), me.id, ...b.ids.slice(0, 200)).run()
+        .catch(() => {});
+    else if (types)
+      await env.DB.prepare(
+        `UPDATE notifications SET read_at=? WHERE user_id=?
+         AND read_at IS NULL AND type IN (${types.map(() => "?").join(",")})`)
+        .bind(Date.now(), me.id, ...types).run().catch(() => {});
+    else
+      await env.DB.prepare(
+        "UPDATE notifications SET read_at=? WHERE user_id=? AND read_at IS NULL")
+        .bind(Date.now(), me.id).run().catch(() => {});
+    return json({ ok: true });
+  }
+  if (p === "/api/notify/list" && req.method === "GET") {
+    const tab = TAB_TYPES[url.searchParams.get("tab")]
+      ? url.searchParams.get("tab") : "likes";
+    const sub = url.searchParams.get("sub") || "received";
+    const limit = clamp(Number(url.searchParams.get("limit")) || 30, 1, 100);
+    const before = Number(url.searchParams.get("before")) || null;
+    if (tab === "comments" && sub === "sent") {
+      const rows = (await env.DB.prepare(
+        `SELECT sp.id,sp.kind,sp.item_key,sp.text,sp.created_at,
+         w.title work_title,w.cover_key,w.media_key,w.media_keys,
+         w.provider,w.media_type
+         FROM sync_posts sp LEFT JOIN user_works w ON w.id=sp.item_key
+         WHERE sp.user_id=? AND sp.kind='comment'
+         ${before ? "AND sp.created_at<?" : ""}
+         ORDER BY sp.created_at DESC LIMIT ?`)
+        .bind(...[me.id, ...(before ? [before] : []), limit]).all()
+        .catch(() => ({ results: [] }))).results || [];
+      return json({ ok: true, tab, sub, items: rows.map((r) => ({
+        id: r.id, type: "sent_comment", actorId: me.id,
+        actorName: me.name || "我", workId: r.item_key,
+        workTitle: r.work_title || "", workThumb: thumbOf(r),
+        workKind: kindOf(r), text: r.text, aggCount: 1,
+        read: true, createdAt: r.created_at, updatedAt: r.created_at })) });
+    }
+    let types = TAB_TYPES[tab];
+    if (tab === "comments")
+      types = sub === "danmaku" ? ["danmaku"]
+        : sub === "mentions" ? ["mention"] : ["comment", "mention"];
+    const rows = (await env.DB.prepare(
+      `SELECT * FROM notifications WHERE user_id=?
+       AND type IN (${types.map(() => "?").join(",")})
+       ${before ? "AND updated_at<?" : ""}
+       ORDER BY updated_at DESC LIMIT ?`)
+      .bind(...[me.id, ...types, ...(before ? [before] : []), limit])
+      .all().catch(() => ({ results: [] }))).results || [];
+    return json({ ok: true, tab, sub, items: rows.map(notifRow) });
+  }
+  if (p === "/api/notify/stats" && req.method === "GET") {
+    const authorId = nclean(url.searchParams.get("authorId"), 64);
+    let user = me;
+    if (authorId && authorId !== me.id && authorId !== me.username) {
+      user = await env.DB.prepare(
+        "SELECT id,name,username FROM users WHERE id=? OR username=? LIMIT 1")
+        .bind(authorId, authorId).first().catch(() => null);
+      if (!user) return json({ error: "用户不存在" }, 404);
+      await ensureStockForUser(env, user.id).catch(() => {});
+    }
+    return json({ ok: true, stats: await statsFor(env, user) });
+  }
+  if (p === "/api/notify/profile-visit" && req.method === "POST") {
+    const b = await req.json().catch(() => ({}));
+    const target = await env.DB.prepare(
+      "SELECT id FROM users WHERE id=? OR username=? LIMIT 1")
+      .bind(String(b.authorId || ""), String(b.authorId || ""))
+      .first().catch(() => null);
+    if (target && target.id !== me.id)
+      await recordEvent(env, target.id, null, "profile_visit", 1,
+        Date.now(), "个人主页");
+    return json({ ok: true });
+  }
+  const creatorWorks = async () => (await env.DB.prepare(
+    `SELECT w.id,w.title,w.topic,w.status,w.featured,w.pinned,
+     w.created_at,w.media_type,w.media_key,w.media_keys,w.cover_key,
+     w.provider,s.level,s.state,s.exposures,s.views,s.completes,
+     s.likes,s.comments,s.danmaku,s.collects,s.shares,
+     s.follows_gained,s.next_batch_at
+     FROM user_works w LEFT JOIN work_stats s ON s.work_id=w.id
+     WHERE w.user_id=? ORDER BY w.pinned DESC,w.created_at DESC
+     LIMIT 100`).bind(me.id).all().catch(() => ({ results: [] })))
+    .results || [];
+  const workOut = (w) => ({ id: w.id, title: w.title,
+    topic: w.topic, status: w.status, featured: !!w.featured,
+    pinned: !!w.pinned, kind: kindOf(w), thumb: thumbOf(w),
+    createdAt: w.created_at, level: w.level ?? null,
+    pool: w.level != null ? POOLS[clamp(w.level, 0, 5)].name : "",
+    state: w.state || "", views: w.views || 0,
+    exposures: w.exposures || 0,
+    completeRate: w.views ? (w.completes || 0) / w.views : 0,
+    likes: Math.min(COUNT_CAP, w.likes || 0),
+    comments: Math.min(COUNT_CAP, w.comments || 0),
+    danmaku: Math.min(COUNT_CAP, w.danmaku || 0),
+    collects: Math.min(COUNT_CAP, w.collects || 0),
+    shares: Math.min(COUNT_CAP, w.shares || 0),
+    followsGained: w.follows_gained || 0,
+    nextBatchAt: w.next_batch_at || null });
+  if (p === "/api/notify/creator/work" && req.method === "GET") {
+    const days = url.searchParams.get("days") === "30" ? 30 : 7;
+    const workId = nclean(url.searchParams.get("id"), 64);
+    const works = await creatorWorks();
+    const work = works.find((w) => w.id === workId);
+    if (!work) return json({ error: "作品不存在" }, 404);
+    const rows = (await env.DB.prepare(
+      `SELECT kind,amount,at,source FROM stats_events
+       WHERE user_id=? AND work_id=? AND at>=?`)
+      .bind(me.id, workId, Date.now() - 2 * days * 86400e3).all()
+      .catch(() => ({ results: [] }))).results || [];
+    return json({ ok: true, days, work: workOut(work),
+      ...aggregateEvents(rows, days) });
+  }
+  if (p === "/api/notify/creator" && req.method === "GET") {
+    const days = url.searchParams.get("days") === "30" ? 30 : 7;
+    const works = await creatorWorks();
+    const rows = (await env.DB.prepare(
+      `SELECT kind,amount,at,source,work_id FROM stats_events
+       WHERE user_id=? AND at>=?`)
+      .bind(me.id, Date.now() - 2 * days * 86400e3).all()
+      .catch(() => ({ results: [] }))).results || [];
+    const agg = aggregateEvents(rows, days);
+    const stats = await statsFor(env, me);
+    const totals = works.reduce((a, w) => ({
+      views: a.views + (w.views || 0),
+      exposures: a.exposures + (w.exposures || 0),
+      completes: a.completes + (w.completes || 0),
+      likes: a.likes + Math.min(COUNT_CAP, w.likes || 0),
+      comments: a.comments + Math.min(COUNT_CAP, w.comments || 0),
+      danmaku: a.danmaku + Math.min(COUNT_CAP, w.danmaku || 0),
+      collects: a.collects + Math.min(COUNT_CAP, w.collects || 0),
+      shares: a.shares + Math.min(COUNT_CAP, w.shares || 0),
+      followsGained: a.followsGained + (w.follows_gained || 0),
+    }), { views: 0, exposures: 0, completes: 0, likes: 0,
+      comments: 0, danmaku: 0, collects: 0, shares: 0,
+      followsGained: 0 });
+    const dominant = works.length
+      ? topicCategory(works[0]) : "日常";
+    const radar = peerBenchmark(dominant, days, {
+      views: agg.current.views, follows: agg.current.follows,
+      profileVisits: agg.current.profileVisits,
+      publishes: agg.current.publishes,
+      interactions: agg.current.interactions });
+    const fanSources = (await env.DB.prepare(
+      `SELECT sf.work_id,w.title,COUNT(*) n FROM seed_follows sf
+       LEFT JOIN user_works w ON w.id=sf.work_id
+       WHERE sf.user_id=? GROUP BY sf.work_id ORDER BY n DESC LIMIT 10`)
+      .bind(me.id).all().catch(() => ({ results: [] }))).results || [];
+    return json({ ok: true, days, category: dominant,
+      overview: { ...totals,
+        completeRate: totals.views
+          ? totals.completes / totals.views : 0,
+        followers: stats.followers,
+        netFollowers: agg.current.follows,
+        period: agg.current, change: agg.change },
+      trend: agg.trend, sources: agg.sources, hours: agg.hours,
+      radar,
+      fans: { total: stats.followers,
+        seedFollowers: stats.seedFollowers,
+        realFollowers: stats.realFollowers,
+        net: agg.current.follows,
+        trend: agg.trend.map((t) => ({ day: t.day, follows: t.follows })),
+        sources: fanSources.map((r) => ({ workId: r.work_id,
+          title: r.title || "主页关注", count: r.n })) },
+      works: works.map(workOut) });
+  }
+  return json({ error: "not found" }, 404);
+}
+
 // ===== src/hot.js =====
 // GET /api/hot/weibo|bilibili — own hot-list proxy, DailyHotApi-style
 // (imsyy/DailyHotApi, MIT: direct platform endpoints + normalized
@@ -851,6 +2178,7 @@ async function handleMusic(req, env, url, fetchImpl = fetch) {
 //   GET  /api/sync/counts?itemKeys=a,b,...   -> {counts:{key:{...}}} (guest ok)
 
 
+
 const POST_KINDS = new Set(["comment", "danmaku"]);
 const REACT_KINDS = new Set(["like", "collect", "heat", "share"]);
 const SYNC_MAX_TEXT = 500, MAX_BATCH = 50, PUSH_PER_MIN = 30;
@@ -909,7 +2237,33 @@ async function handleSync(req, env, url) {
               Number.isFinite(e.at) ? e.at : null, now));
       acked.push(e.id);
     }
+    // Idempotency: a retried push must not re-notify or recount.
+    // Snapshot which client ids already exist before inserting.
+    const existing = new Set();
+    try {
+      const ids = entries.map((e) => e?.id).filter((id) => syncIdOk(id));
+      if (ids.length) {
+        const rows = (await env.DB.prepare(
+          `SELECT client_id FROM sync_posts WHERE user_id=?
+           AND client_id IN (${ids.map(() => "?").join(",")})`)
+          .bind(me.id, ...ids).all()).results || [];
+        for (const r of rows) existing.add(r.client_id);
+      }
+    } catch {}
     if (stmts.length) await env.DB.batch(stmts);
+    // formal129: real comment/danmaku -> notification pipeline
+    // (owner + reply target + @mentions), same owner as seed heat.
+    try {
+      await ensureNotify(env);
+      for (const e of entries) {
+        const text = String(e?.text || "").trim();
+        if (!POST_KINDS.has(e?.kind) || !syncIdOk(e?.id) ||
+            !syncIdOk(e?.itemKey) || !text || existing.has(e.id)) continue;
+        await notifyRealEvent(env, { actor: me, type: e.kind,
+          workId: e.itemKey, text, commentId: `${me.id}:${e.id}`,
+          replyTo: syncIdOk(e.replyTo) ? e.replyTo : "" });
+      }
+    } catch {}
     return json({ ok: true, acked });
   }
 
@@ -921,10 +2275,11 @@ async function handleSync(req, env, url) {
     const kind = url.searchParams.get("kind");
     const limit = Math.min(200, Math.max(1, Number(url.searchParams.get("limit")) || 100));
     const before = Number(url.searchParams.get("before")) || null;
+    try { await ensureNotify(env); } catch {}
     const rows = (await env.DB.prepare(
       `SELECT sp.client_id id, sp.kind, sp.item_key itemKey, sp.text, sp.color,
               sp.reply_to replyTo, sp.created_at at, sp.user_id userId,
-              u.name authorName, u.username authorUsername
+              COALESCE(u.name, sp.author_name) authorName, u.username authorUsername, sp.author_region authorRegion
        FROM sync_posts sp LEFT JOIN users u ON u.id=sp.user_id
        WHERE sp.item_key=? ${POST_KINDS.has(kind) ? "AND sp.kind=?" : ""}
          ${before ? "AND sp.created_at<?" : ""}
@@ -933,9 +2288,9 @@ async function handleSync(req, env, url) {
                  ...(before ? [before] : []), limit]).all()).results;
     const items = rows.reverse().map((r) => ({ ...r,
       author: { id: r.userId, name: r.authorName || "奈索拉用户",
-                username: r.authorUsername || "" },
+                username: r.authorUsername || "", region: r.authorRegion || "" },
       mine: !!user && r.userId === user.id }));
-    for (const i of items) { delete i.userId; delete i.authorName; delete i.authorUsername; }
+    for (const i of items) { delete i.userId; delete i.authorName; delete i.authorUsername; delete i.authorRegion; }
     return json({ ok: true, items, counts: await countsFor(env, itemKey) });
   }
 
@@ -954,6 +2309,8 @@ async function handleSync(req, env, url) {
       await env.DB.prepare(
         "DELETE FROM sync_reactions WHERE user_id=? AND item_key=? AND kind=?")
         .bind(me.id, body.itemKey, body.kind).run();
+    try { await notifyRealEvent(env, { actor: me, type: body.kind,
+      workId: body.itemKey, on: !!body.on }); } catch {}
     return json({ ok: true, kind: body.kind, on: !!body.on,
                   counts: await countsFor(env, body.itemKey) });
   }
@@ -976,6 +2333,7 @@ async function handleSync(req, env, url) {
     const f = await env.DB.prepare(
       "SELECT COUNT(*) n FROM user_follows WHERE account_id=?")
       .bind(body.accountId).first();
+    try { await notifyFollow(env, me, body.accountId, !!body.on); } catch {}
     return json({ ok: true, accountId: body.accountId, on: !!body.on, followers: f.n });
   }
 
@@ -1227,6 +2585,7 @@ function maintenanceGate(req, env, url) {
 
 
 
+
 const PUBLISH_PROVIDER = "coritan";
 const MAX_BYTES = 2 * 1024 * 1024 * 1024; // original quality, no squeeze
 // formal127 (user 20:36 画质上限不超过8K): 8K以内原比例原画质不
@@ -1257,6 +2616,7 @@ async function ensureTable(env) {
   try { await env.DB.prepare("ALTER TABLE user_works ADD COLUMN media_keys TEXT").run(); } catch {}
   try { await env.DB.prepare("ALTER TABLE user_works ADD COLUMN music TEXT").run(); } catch {}
   try { await env.DB.prepare("ALTER TABLE user_works ADD COLUMN reject_reason TEXT").run(); } catch {}
+  try { await env.DB.prepare("ALTER TABLE user_works ADD COLUMN pinned INTEGER DEFAULT 0").run(); } catch {}
   ensured = true;
 }
 const clean = (v, n) => String(v || "").slice(0, n);
@@ -1287,13 +2647,43 @@ const workRow = (r) => {
     coverUrl: r.cover_key ? `/media/${r.provider}/${r.cover_key}`
       : (kind === "image" || kind === "gif" ? mediaUrls[0] || "" : ""),
     music: (() => { try { return JSON.parse(r.music || "null"); } catch { return null; } })(),
-    rejectReason: r.reject_reason || "",
+    rejectReason: r.reject_reason || "", pinned: !!r.pinned,
+    // formal129: event-driven counts from work_stats (seed heat
+    // batches + real events, one pipeline). null until the work
+    // enters traffic/backfill; client shows 0 for own new works,
+    // never the old hash pseudo-count.
+    counts: r.stats_likes == null ? null : {
+      views: r.stats_views || 0, exposures: r.stats_exposures || 0,
+      completeRate: r.stats_views
+        ? (r.stats_completes || 0) / r.stats_views : 0,
+      like: Math.min(2850, r.stats_likes || 0),
+      comment: Math.min(2850, r.stats_comments || 0),
+      danmaku: Math.min(2850, r.stats_danmaku || 0),
+      collect: Math.min(2850, r.stats_collects || 0),
+      share: Math.min(2850, r.stats_shares || 0),
+      followsGained: r.stats_follows || 0,
+      level: r.stats_level, state: r.stats_state || "" },
+    likeCount: r.stats_likes == null ? null
+      : Math.min(2850, r.stats_likes || 0),
+    commentCount: r.stats_comments == null ? null
+      : Math.min(2850, r.stats_comments || 0),
+    collectCount: r.stats_collects == null ? null
+      : Math.min(2850, r.stats_collects || 0),
+    shareCount: r.stats_shares == null ? null
+      : Math.min(2850, r.stats_shares || 0),
+    viewCount: r.stats_views == null ? null : (r.stats_views || 0),
     city: r.city || "", createdAt: r.created_at };
 };
 const WORK_COLS = `w.id,w.title,w.desc,w.topic,w.tags,w.media_key,
-  w.cover_key,w.provider,w.featured,w.status,w.visibility,
+  w.cover_key,w.provider,w.featured,w.status,w.visibility,w.pinned,
   w.created_at,w.media_keys,w.music,w.city,w.media_type,w.reject_reason,
+  s.likes stats_likes,s.comments stats_comments,s.danmaku stats_danmaku,
+  s.collects stats_collects,s.shares stats_shares,s.views stats_views,
+  s.exposures stats_exposures,s.completes stats_completes,
+  s.follows_gained stats_follows,s.level stats_level,s.state stats_state,
   u.name author,u.username author_id`;
+const WORK_JOIN = `FROM user_works w JOIN users u ON u.id=w.user_id
+  LEFT JOIN work_stats s ON s.work_id=w.id`;
 async function handlePublish(req, env, url, fetchImpl) {
   const p = url.pathname;
   if (!p.startsWith("/api/publish")) return null;
@@ -1301,9 +2691,9 @@ async function handlePublish(req, env, url, fetchImpl) {
   await ensureTable(env);
   // Public pool feed: approved works only, newest first.
   if (p === "/api/publish/works" && req.method === "GET") {
+    try { await ensureNotify(env); await settleDue(env); } catch {}
     const rows = await env.DB.prepare(
-      `SELECT ${WORK_COLS}
-       FROM user_works w JOIN users u ON u.id=w.user_id
+      `SELECT ${WORK_COLS} ${WORK_JOIN}
        WHERE w.status='approved' AND w.visibility='公开'
        ORDER BY w.created_at DESC LIMIT 100`).all();
     return json({ ok: true, works: (rows.results || []).map(workRow) });
@@ -1316,12 +2706,12 @@ async function handlePublish(req, env, url, fetchImpl) {
   if (p === "/api/publish/user-works" && req.method === "GET") {
     const authorId = clean(url.searchParams.get("authorId"), 64);
     if (!authorId) return json({ error: "authorId 必填" }, 400);
+    try { await ensureNotify(env); await settleDue(env); } catch {}
     const rows = await env.DB.prepare(
-      `SELECT ${WORK_COLS}
-       FROM user_works w JOIN users u ON u.id=w.user_id
+      `SELECT ${WORK_COLS} ${WORK_JOIN}
        WHERE w.status='approved' AND w.visibility='公开'
          AND (u.username=? OR u.id=?)
-       ORDER BY w.created_at DESC LIMIT 200`)
+       ORDER BY w.pinned DESC,w.created_at DESC LIMIT 200`)
       .bind(authorId, authorId).all();
     return json({ ok: true,
       works: (rows.results || []).map(workRow) });
@@ -1395,6 +2785,11 @@ async function handlePublish(req, env, url, fetchImpl) {
           st === "rejected" ? clean(b.reason, 200) : "",
           Date.now(), am[1]).run();
       if (!r?.meta?.changes) return json({ error: "不在审核队列" }, 409);
+      if (st === "approved") try {
+        const w = await env.DB.prepare(
+          "SELECT * FROM user_works WHERE id=?").bind(am[1]).first();
+        if (w) await initTraffic(env, w);
+      } catch {}
       return json({ ok: true, workId: am[1], status: st,
         featured: st === "approved" && !!b.featured });
     }
@@ -1408,16 +2803,36 @@ async function handlePublish(req, env, url, fetchImpl) {
   // Strictly separate from the public user-works endpoint above,
   // which only ever serves approved+公开 to other people.
   if (p === "/api/publish/my-works" && req.method === "GET") {
+    try { await ensureStockForUser(env, me.id);
+      await settleDue(env); } catch {}
     const rows = await env.DB.prepare(
-      `SELECT ${WORK_COLS}
-       FROM user_works w JOIN users u ON u.id=w.user_id
+      `SELECT ${WORK_COLS} ${WORK_JOIN}
        WHERE w.user_id=?
-       ORDER BY w.created_at DESC LIMIT 200`).bind(me.id).all();
+       ORDER BY w.pinned DESC,w.created_at DESC LIMIT 200`).bind(me.id).all();
     const works = (rows.results || []).map(workRow);
     const counts = { total: works.length, approved: 0, review: 0,
       rejected: 0, uploading: 0 };
     for (const w of works) if (w.status in counts) counts[w.status]++;
     return json({ ok: true, works, counts });
+  }
+  const pinM = p.match(/^\/api\/publish\/([\w-]+)\/pin$/);
+  if (pinM && req.method === "POST") {
+    const b = await req.json().catch(() => ({}));
+    const work = await env.DB.prepare(
+      "SELECT id,pinned FROM user_works WHERE id=? AND user_id=?")
+      .bind(pinM[1], me.id).first();
+    if (!work) return json({ error: "作品不存在" }, 404);
+    if (b.pinned && !work.pinned) {
+      const c = await env.DB.prepare(
+        "SELECT COUNT(*) n FROM user_works WHERE user_id=? AND pinned=1")
+        .bind(me.id).first();
+      if ((c?.n || 0) >= 3)
+        return json({ error: "最多置顶3条，先取消一条再置顶" }, 409);
+    }
+    await env.DB.prepare(
+      "UPDATE user_works SET pinned=?,updated_at=? WHERE id=?")
+      .bind(b.pinned ? 1 : 0, Date.now(), pinM[1]).run();
+    return json({ ok: true, workId: pinM[1], pinned: !!b.pinned });
   }
   if (p === "/api/publish/init" && req.method === "POST") {
     const b = await req.json().catch(() => ({}));
@@ -2134,6 +3549,7 @@ export default { async fetch(req, env) {
     (await handleTranslate(req, env, url)) ||
     (await handleProxy(req, url)) ||
     (await handleMusic(req, env, url)) ||
+    (await handleNotify(req, env, url)) ||
     (await handleSync(req, env, url)) ||
     (await handleDm(req, env, url)) ||
     (await handleVerify(req, env, url)) ||
