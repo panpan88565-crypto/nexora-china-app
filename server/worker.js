@@ -315,7 +315,7 @@ const json = (o, status = 200) => new Response(JSON.stringify(o), { status,
     "access-control-allow-methods": "GET,POST,OPTIONS" } });
 const pub = u => ({ id: u.id, email: u.email, name: u.name, username: u.username,
   publicId: u.public_id, avatar: u.avatar || "", bio: u.bio || "", points: u.points || 0,
-  inviteCode: u.invite_code || u.username });
+  inviteCode: u.invite_code || u.username, verified: !!u.verified_at });
 async function issue(env, uid) {
   const token = hex(crypto.getRandomValues(new Uint8Array(32)));
   const refreshToken = hex(crypto.getRandomValues(new Uint8Array(32)));
@@ -1370,128 +1370,252 @@ async function handleProxy(req, url, fetchImpl = fetch) {
   return null;
 }
 
-// ===== src/verify.js =====
-// Real-person verification (user 2026-12-23): 实拍 + 朗读随机字母/单词.
-// Sole owner. Server issues a short-lived random challenge; the client
-// films the user reading it aloud. What is stored: challenge hash,
-// result and timestamps in D1 — never a face template. The clip itself
-// is NOT stored by this module: until ASR/liveness is wired, submit
-// records the on-device transcript (if any) + clip hash/size and the
-// case goes to human review (admin, MEDIA_UPLOAD_SECRET like publish
-// admin). Approved -> users.verified_at. Design/privacy:
-// ~/workspace/nexora-account-save-verify-20261223.md
+// ===== src/verify-selfie.js =====
+// NEXORA 自拍认证候选模块（formal74 候选，未接线、未部署）。
+// 用户 2026-12-23 定版：只做自拍认证，由助手甄别是否 AI 生成人脸。
+// 唯一主人（接线时替换 verify.js 的朗读流程，不与之堆叠并存）：
+// 前置相机实拍 + 服务器随机动作序列防照片翻拍/预录视频 ->
+// 3-5 帧 JPEG 加密（AES-GCM，独立密钥 VERIFY_IMAGE_KEY）存美国 B2
+// 核心仓 -> 助手审核端查看 + AI 人脸甄别清单 -> 通过/拒绝 ->
+// 原图立即删除并复验，只留结论/理由码/时间。不建人脸模板，
+// 不收证件/KYC。不能 100% 识别 AI 人脸：存疑一律请重拍，不指控。
+//
+// 接线方式（部署窗口内单层替换，见 README 冲突点）：
+//   import { createSelfieVerify } from "./verify-selfie.js";
+//   import { json, authUser, sha256 } from "./account.js";
+//   import { s3Fetch } from "./storage.js";
+//   const handleSelfieVerify = createSelfieVerify({ json, authUser, sha256, s3Fetch });
+//   // index.js dispatch 中以 handleSelfieVerify 取代 handleVerify
+// 依赖注入是为了候选阶段可独立单测，不改正在部署的 formal73 文件。
 
-
-const WORDS = ["apple", "river", "happy", "sunny", "ocean", "panda",
-  "music", "green", "hello", "world", "star", "moon", "coffee", "garden"];
-const LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ"; // no I/O ambiguity
-function makeChallenge(rand = Math.random) {
-  const letters = Array.from({ length: 4 },
-    () => LETTERS[Math.floor(rand() * LETTERS.length)]).join("");
-  const word = WORDS[Math.floor(rand() * WORDS.length)];
-  return { letters, word, prompt: `${letters} ${word}` };
+const VERIFY_ACTIONS = [
+  { code: "face_front", label: "正对镜头" },
+  { code: "turn_left", label: "脸慢慢向左转" },
+  { code: "turn_right", label: "脸慢慢向右转" },
+  { code: "look_up", label: "抬头看镜头上方" },
+  { code: "look_down", label: "低头再抬起" },
+  { code: "blink_smile", label: "眨眼并微笑" },
+  { code: "hand_cheek", label: "一只手轻贴脸颊" },
+];
+function makeActionSequence(rand = Math.random) {
+  // 首帧固定正脸（甄别基准），后两帧随机动作（防翻拍/预录）。
+  const rest = VERIFY_ACTIONS.slice(1);
+  const picked = [];
+  for (let guard = 0; picked.length < 2 && guard < 50; guard++) {
+    const a = rest[Math.floor(rand() * rest.length)];
+    if (!picked.includes(a)) picked.push(a);
+  }
+  return [VERIFY_ACTIONS[0], ...picked];
 }
-const normalizeTranscript = (s) =>
-  String(s || "").toUpperCase().replace(/[^A-Z]/g, "");
-const transcriptMatches = (transcript, prompt) =>
-  normalizeTranscript(transcript) === normalizeTranscript(prompt);
 
-const TTL_MS = 5 * 60 * 1000;
-async function ensureVerifyTable(env) {
-  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS verify_challenges(
-    id TEXT PRIMARY KEY,user_id TEXT NOT NULL,prompt_hash TEXT NOT NULL,
-    status TEXT DEFAULT 'issued',transcript TEXT,clip_hash TEXT,
-    clip_bytes INTEGER,created_at INTEGER,expires_at INTEGER,
-    decided_at INTEGER)`).run();
-  try { await env.DB.prepare(
-    "ALTER TABLE users ADD COLUMN verified_at INTEGER").run(); } catch {}
+const TTL_MS = 5 * 60 * 1000;          // 挑战有效期
+const RETENTION_MS = 72 * 3600 * 1000; // 待审原图最长保留，逾期 purge
+const MAX_FRAMES = 5, MIN_FRAMES = 3;
+const MAX_FRAME_BYTES = 350 * 1024, MAX_TOTAL_BYTES = 1200 * 1024;
+const MAX_PER_DAY = 3;
+
+
+const isJpeg = (bytes) => bytes.length > 3 &&
+  bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+
+async function imageKey(env) {
+  // 独立密钥，与账号存档密钥分离：审核图密钥泄露不波及账号存档。
+  // 未配置时 fail-closed（503），绝不明文存图、绝不借用存档密钥。
+  if (!env?.VERIFY_IMAGE_KEY) return null;
+  try {
+    const raw = unb64(env.VERIFY_IMAGE_KEY);
+    if (raw.length !== 32) return null;
+    return crypto.subtle.importKey("raw", raw, "AES-GCM", false,
+      ["encrypt", "decrypt"]);
+  } catch { return null; }
 }
 
-async function handleVerify(req, env, url) {
-  const p = url.pathname;
-  if (!p.startsWith("/api/verify/")) return null;
-  if (p.startsWith("/api/verify/admin/")) {
-    if (!env.MEDIA_UPLOAD_SECRET)
-      return json({ error: "admin not wired" }, 503);
-    if (req.headers.get("x-media-upload-secret") !== env.MEDIA_UPLOAD_SECRET)
-      return json({ error: "unauthorized" }, 401);
-    await ensureVerifyTable(env);
-    if (p === "/api/verify/admin/queue" && req.method === "GET") {
-      const rows = (await env.DB.prepare(
-        `SELECT id,user_id,status,transcript,clip_bytes,created_at
-         FROM verify_challenges WHERE status='pending'
-         ORDER BY created_at ASC LIMIT 100`).all()).results || [];
-      return json({ ok: true, queue: rows });
+function createSelfieVerify({ json, authUser, sha256, s3Fetch }) {
+  async function ensureTable(env) {
+    await env.DB.prepare(`CREATE TABLE IF NOT EXISTS selfie_verify(
+      id TEXT PRIMARY KEY,user_id TEXT NOT NULL,actions_hash TEXT NOT NULL,
+      status TEXT DEFAULT 'issued',object_key TEXT,frame_count INTEGER,
+      total_bytes INTEGER,consent_at INTEGER,created_at INTEGER,
+      expires_at INTEGER,decided_at INTEGER,decision TEXT,
+      reason_code TEXT,checklist TEXT,image_deleted_at INTEGER)`).run();
+    try { await env.DB.prepare(
+      "ALTER TABLE users ADD COLUMN verified_at INTEGER").run(); } catch {}
+  }
+  const adminOk = (req, env) => env.MEDIA_UPLOAD_SECRET &&
+    req.headers.get("x-media-upload-secret") === env.MEDIA_UPLOAD_SECRET;
+
+  async function deleteImage(env, row) {
+    if (!row.object_key) return true;
+    const res = await s3Fetch(env, "b2", "DELETE", row.object_key, {});
+    if (!res?.ok && res?.status !== 404) return false;
+    // 复验：GET 应 404 才算删干净（B2 删除最终一致时留待重试）。
+    const check = await s3Fetch(env, "b2", "GET", row.object_key, {});
+    return !check?.ok;
+  }
+
+  return async function handleSelfieVerify(req, env, url) {
+    const p = url.pathname;
+    if (!p.startsWith("/api/verify/selfie/")) return null;
+    await ensureTable(env);
+
+    if (p.startsWith("/api/verify/selfie/admin/")) {
+      if (!env.MEDIA_UPLOAD_SECRET)
+        return json({ error: "admin not wired" }, 503);
+      if (!adminOk(req, env)) return json({ error: "unauthorized" }, 401);
+      if (p === "/api/verify/selfie/admin/queue" && req.method === "GET") {
+        const rows = (await env.DB.prepare(
+          `SELECT id,user_id,status,frame_count,total_bytes,created_at
+           FROM selfie_verify WHERE status='pending'
+           ORDER BY created_at ASC LIMIT 100`).all()).results || [];
+        return json({ ok: true, queue: rows });
+      }
+      if (p === "/api/verify/selfie/admin/image" && req.method === "GET") {
+        const id = url.searchParams.get("id") || "";
+        const row = await env.DB.prepare(
+          "SELECT * FROM selfie_verify WHERE id=? AND status='pending'")
+          .bind(id).first();
+        if (!row?.object_key) return json({ error: "not found" }, 404);
+        const key = await imageKey(env);
+        if (!key) return json({ error: "image key not wired" }, 503);
+        const res = await s3Fetch(env, "b2", "GET", row.object_key, {});
+        if (!res?.ok) return json({ error: "image missing" }, 410);
+        const { iv, data } = await res.json();
+        const plain = await crypto.subtle.decrypt(
+          { name: "AES-GCM", iv: unb64(iv) }, key, unb64(data));
+        const payload = JSON.parse(new TextDecoder().decode(plain));
+        // 只回帧与动作码，no-store 由 json 层/网关加；审核端看完即弃。
+        return json({ ok: true, id: row.id, actions: payload.actions,
+          frames: payload.frames, submittedAt: payload.at });
+      }
+      if (p === "/api/verify/selfie/admin/decide" && req.method === "POST") {
+        const body = await req.json().catch(() => ({}));
+        const row = await env.DB.prepare(
+          "SELECT * FROM selfie_verify WHERE id=? AND status IN ('pending','decided_delete_pending')")
+          .bind(String(body.id || "")).first();
+        if (!row) return json({ error: "not found or decided" }, 409);
+        const approve = !!body.approve;
+        const deleted = await deleteImage(env, row);
+        const now = Date.now();
+        // 先删图后落结论；删不干净则挂起重试，结论不生效、不发徽标。
+        await env.DB.prepare(`UPDATE selfie_verify SET status=?,
+          decision=?,reason_code=?,checklist=?,decided_at=?,
+          image_deleted_at=? WHERE id=?`).bind(
+          deleted ? (approve ? "approved" : "rejected")
+                  : "decided_delete_pending",
+          approve ? "approved" : "rejected",
+          String(body.reasonCode || (approve ? "real_person" : "uncertain_retry")).slice(0, 64),
+          JSON.stringify(body.checklist || {}).slice(0, 2000),
+          now, deleted ? now : null, row.id).run();
+        if (approve && deleted)
+          await env.DB.prepare("UPDATE users SET verified_at=? WHERE id=?")
+            .bind(now, row.user_id).run();
+        return json({ ok: true, status: deleted
+          ? (approve ? "approved" : "rejected") : "decided_delete_pending",
+          imageDeleted: deleted });
+      }
+      if (p === "/api/verify/selfie/admin/purge-expired" && req.method === "POST") {
+        const rows = (await env.DB.prepare(
+          `SELECT * FROM selfie_verify WHERE status='pending'
+           AND created_at < ? LIMIT 100`)
+          .bind(Date.now() - RETENTION_MS).all()).results || [];
+        let purged = 0;
+        for (const row of rows) {
+          if (await deleteImage(env, row)) {
+            await env.DB.prepare(`UPDATE selfie_verify SET status='expired',
+              image_deleted_at=? WHERE id=?`).bind(Date.now(), row.id).run();
+            purged++;
+          }
+        }
+        return json({ ok: true, purged, remaining: rows.length - purged });
+      }
+      return json({ error: "not found" }, 404);
     }
-    if (p === "/api/verify/admin/decide" && req.method === "POST") {
+
+    const me = await authUser(env, req);
+    if (!me) return json({ error: "未登录" }, 401);
+    if (p === "/api/verify/selfie/challenge" && req.method === "POST") {
       const body = await req.json().catch(() => ({}));
-      const status = body.approve ? "approved" : "rejected";
+      if (body.consent !== true)
+        return json({ error: "需先同意自拍认证隐私说明" }, 400);
+      const since = Date.now() - 24 * 3600 * 1000;
+      const n = await env.DB.prepare(
+        "SELECT COUNT(*) AS c FROM selfie_verify WHERE user_id=? AND created_at>?")
+        .bind(me.id, since).first();
+      if ((n?.c || 0) >= MAX_PER_DAY)
+        return json({ error: "今日认证次数已达上限，明天再试" }, 429);
+      const actions = makeActionSequence();
+      const id = "sv-" + [...crypto.getRandomValues(new Uint8Array(8))]
+        .map((x) => x.toString(16).padStart(2, "0")).join("");
+      const now = Date.now();
+      await env.DB.prepare(`INSERT INTO selfie_verify
+        (id,user_id,actions_hash,status,consent_at,created_at,expires_at)
+        VALUES(?,?,?,'issued',?,?,?)`).bind(id, me.id,
+        await sha256(actions.map((a) => a.code).join(",")),
+        now, now, now + TTL_MS).run();
+      return json({ ok: true, id, actions, expiresAt: now + TTL_MS,
+        instruction: "按顺序做动作，每步停稳自动拍照" });
+    }
+    if (p === "/api/verify/selfie/submit" && req.method === "POST") {
+      const body = await req.json().catch(() => ({}));
       const row = await env.DB.prepare(
-        "SELECT * FROM verify_challenges WHERE id=? AND status='pending'")
-        .bind(String(body.id || "")).first();
-      if (!row) return json({ error: "not found or decided" }, 409);
-      await env.DB.prepare(
-        "UPDATE verify_challenges SET status=?,decided_at=? WHERE id=?")
-        .bind(status, Date.now(), row.id).run();
-      if (body.approve)
-        await env.DB.prepare("UPDATE users SET verified_at=? WHERE id=?")
-          .bind(Date.now(), row.user_id).run();
-      return json({ ok: true, status });
+        "SELECT * FROM selfie_verify WHERE id=? AND user_id=?")
+        .bind(String(body.id || ""), me.id).first();
+      if (!row || row.status !== "issued")
+        return json({ error: "挑战无效，请重新获取" }, 409);
+      if (row.expires_at < Date.now())
+        return json({ error: "挑战已过期，请重新获取" }, 410);
+      const codes = (body.actions || []).map((a) => String(a?.code || a));
+      if ((await sha256(codes.join(","))) !== row.actions_hash)
+        return json({ error: "动作序列不匹配" }, 400);
+      const frames = Array.isArray(body.frames) ? body.frames : [];
+      if (frames.length < MIN_FRAMES || frames.length > MAX_FRAMES)
+        return json({ error: `需提交 ${MIN_FRAMES}-${MAX_FRAMES} 帧自拍` }, 400);
+      let total = 0;
+      for (const f of frames) {
+        let bytes;
+        try { bytes = unb64(String(f).replace(/^data:image\/jpeg;base64,/, "")); }
+        catch { return json({ error: "帧格式无效" }, 400); }
+        if (!isJpeg(bytes) || bytes.length > MAX_FRAME_BYTES)
+          return json({ error: "帧须为 JPEG 且单帧不超 350KB" }, 400);
+        total += bytes.length;
+      }
+      if (total > MAX_TOTAL_BYTES)
+        return json({ error: "自拍总大小超限" }, 413);
+      const key = await imageKey(env);
+      if (!key) return json({ error: "认证存储未接通，稍后再试" }, 503);
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const plain = new TextEncoder().encode(JSON.stringify(
+        { v: 1, at: Date.now(), actions: codes, frames }));
+      const cipher = await crypto.subtle.encrypt(
+        { name: "AES-GCM", iv }, key, plain);
+      const objectKey = `verify/v1/${await sha256("nexora-selfie:" + row.id)}.json.enc`;
+      const res = await s3Fetch(env, "b2", "PUT", objectKey, {
+        body: JSON.stringify({ v: 1, iv: b64(iv), data: b64(cipher) }),
+        headers: { "content-type": "application/json" } });
+      if (!res?.ok) return json({ error: "提交失败，稍后再试" }, 502);
+      await env.DB.prepare(`UPDATE selfie_verify SET status='pending',
+        object_key=?,frame_count=?,total_bytes=? WHERE id=?`)
+        .bind(objectKey, frames.length, total, row.id).run();
+      return json({ ok: true, status: "pending",
+        note: "已提交审核，审核后原图删除，只保留认证结论" });
+    }
+    if (p === "/api/verify/selfie/status" && req.method === "GET") {
+      const row = await env.DB.prepare(
+        `SELECT status,decision,reason_code,created_at,decided_at
+         FROM selfie_verify WHERE user_id=? ORDER BY created_at DESC LIMIT 1`)
+        .bind(me.id).first();
+      const u = await env.DB.prepare(
+        "SELECT verified_at FROM users WHERE id=?").bind(me.id).first()
+        .catch(() => null);
+      return json({ ok: true, verified: !!u?.verified_at, latest: row || null });
     }
     return json({ error: "not found" }, 404);
-  }
-  const me = await authUser(env, req);
-  if (!me) return json({ error: "未登录" }, 401);
-  await ensureVerifyTable(env);
-  if (p === "/api/verify/challenge" && req.method === "POST") {
-    const { prompt } = makeChallenge();
-    const id = "vc-" + [...crypto.getRandomValues(new Uint8Array(8))]
-      .map(x => x.toString(16).padStart(2, "0")).join("");
-    const now = Date.now();
-    await env.DB.prepare(`INSERT INTO verify_challenges
-      (id,user_id,prompt_hash,status,created_at,expires_at)
-      VALUES(?,?,?,'issued',?,?)`)
-      .bind(id, me.id, await sha256(prompt), now, now + TTL_MS).run();
-    return json({ ok: true, id, prompt, expiresAt: now + TTL_MS,
-      instruction: "对着镜头朗读下面的字母和单词" });
-  }
-  if (p === "/api/verify/submit" && req.method === "POST") {
-    const body = await req.json().catch(() => ({}));
-    const row = await env.DB.prepare(
-      "SELECT * FROM verify_challenges WHERE id=? AND user_id=?")
-      .bind(String(body.id || ""), me.id).first();
-    if (!row || row.status !== "issued")
-      return json({ error: "挑战无效，请重新获取" }, 409);
-    if (row.expires_at < Date.now())
-      return json({ error: "挑战已过期，请重新获取" }, 410);
-    // Prompt is only stored hashed; the client echoes what it showed
-    // and we verify the echo against the hash before comparing speech.
-    if ((await sha256(String(body.prompt || ""))) !== row.prompt_hash)
-      return json({ error: "挑战不匹配" }, 400);
-    const matched = transcriptMatches(body.transcript, body.prompt);
-    await env.DB.prepare(`UPDATE verify_challenges SET status='pending',
-      transcript=?,clip_hash=?,clip_bytes=? WHERE id=?`)
-      .bind(String(body.transcript || "").slice(0, 200),
-        String(body.clipHash || "").slice(0, 128) || null,
-        Number(body.clipBytes) || null, row.id).run();
-    return json({ ok: true, status: "pending", transcriptMatched: matched,
-      note: "已提交人工审核，视频本身未上传保存" });
-  }
-  if (p === "/api/verify/status" && req.method === "GET") {
-    const row = await env.DB.prepare(
-      `SELECT status,created_at,decided_at FROM verify_challenges
-       WHERE user_id=? ORDER BY created_at DESC LIMIT 1`)
-      .bind(me.id).first();
-    const u = await env.DB.prepare(
-      "SELECT verified_at FROM users WHERE id=?").bind(me.id).first()
-      .catch(() => null);
-    return json({ ok: true, verified: !!u?.verified_at,
-      latest: row || null });
-  }
-  return json({ error: "not found" }, 404);
+  };
 }
 
 // ===== src/index.js =====
+const handleVerify = createSelfieVerify({ json, authUser, sha256, s3Fetch });
+
 // Durable Object class must be exported from the Worker entry.
 
 // One dispatch layer: maintenance gate first (health/maintenance
