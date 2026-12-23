@@ -1171,6 +1171,7 @@ async function ensureTable(env) {
     media_key TEXT,cover_key TEXT,media_type TEXT,size INTEGER,
     status TEXT DEFAULT 'uploading',featured INTEGER DEFAULT 0,created_at INTEGER,updated_at INTEGER)`).run();
   try { await env.DB.prepare("ALTER TABLE user_works ADD COLUMN featured INTEGER DEFAULT 0").run(); } catch {}
+  try { await env.DB.prepare("ALTER TABLE user_works ADD COLUMN media_keys TEXT").run(); } catch {}
   ensured = true;
 }
 const clean = (v, n) => String(v || "").slice(0, n);
@@ -1183,7 +1184,7 @@ async function handlePublish(req, env, url, fetchImpl) {
   if (p === "/api/publish/works" && req.method === "GET") {
     const rows = await env.DB.prepare(
       `SELECT w.id,w.title,w.desc,w.topic,w.tags,w.media_key,w.cover_key,
-        w.provider,w.featured,w.created_at,u.name author,u.username author_id
+        w.provider,w.featured,w.created_at,w.media_keys,u.name author,u.username author_id
        FROM user_works w JOIN users u ON u.id=w.user_id
        WHERE w.status='approved' AND w.visibility='公开'
        ORDER BY w.created_at DESC LIMIT 100`).all();
@@ -1192,6 +1193,8 @@ async function handlePublish(req, env, url, fetchImpl) {
       tags: JSON.parse(r.tags || "[]"), author: r.author,
       authorId: r.author_id, provider: r.provider, featured: !!r.featured,
       videoUrl: `/media/${r.provider}/${r.media_key}`,
+      mediaUrls: JSON.parse(r.media_keys || "[]")
+        .map((k) => `/media/${r.provider}/${k}`),
       coverUrl: r.cover_key ? `/media/${r.provider}/${r.cover_key}` : "",
       createdAt: r.created_at })) });
   }
@@ -1244,6 +1247,13 @@ async function handlePublish(req, env, url, fetchImpl) {
   if (p === "/api/publish/init" && req.method === "POST") {
     const b = await req.json().catch(() => ({}));
     if (!clean(b.title, 80).trim()) return json({ error: "标题不能为空" }, 400);
+    // formal113: server enforces the same 真人认证 gate as the client.
+    try {
+      const vu = await env.DB.prepare(
+        "SELECT verified_at FROM users WHERE id=?").bind(me.id).first();
+      if (vu && !vu.verified_at)
+        return json({ error: "先完成真人认证再发作品" }, 403);
+    } catch {}
     const id = "w-" + [...crypto.getRandomValues(new Uint8Array(9))]
       .map((x) => x.toString(16).padStart(2, "0")).join("");
     const now = Date.now();
@@ -1266,7 +1276,15 @@ async function handlePublish(req, env, url, fetchImpl) {
     .bind(m[1], me.id).first();
   if (!work) return json({ error: "作品不存在" }, 404);
   if (m[2] === "complete" && req.method === "POST") {
-    if (!work.media_key) return json({ error: "还没上传文件" }, 400);
+    if (!work.media_key) {
+      // Text work: no media, desc is the work — straight to review.
+      if (!clean(work.desc, 2000).trim())
+        return json({ error: "还没上传文件" }, 400);
+      await env.DB.prepare(
+        "UPDATE user_works SET status='review',updated_at=? WHERE id=?")
+        .bind(Date.now(), work.id).run();
+      return json({ ok: true, workId: work.id, status: "review" });
+    }
     const head = await s3Fetch(env, work.provider, "HEAD", work.media_key,
       { fetchImpl });
     if (!head?.ok) return json({ error: "文件还没到仓里" }, 409);
@@ -1287,7 +1305,11 @@ async function handlePublish(req, env, url, fetchImpl) {
     const len = Number(req.headers.get("content-length") || 0);
     if (!req.body || len <= 0) return json({ error: "空文件" }, 400);
     if (len > MAX_BYTES) return json({ error: "文件太大了" }, 413);
-    const key = `${KINDS[kind]}/user-works/${work.id}-${kind}.${ext}`;
+    const index = Math.min(8, Math.max(0,
+      Number(url.searchParams.get("index") || 0) | 0));
+    const key = kind === "cover"
+      ? `${KINDS[kind]}/user-works/${work.id}-cover.${ext}`
+      : `${KINDS[kind]}/user-works/${work.id}-${index}.${ext}`;
     const res = await s3Fetch(env, work.provider, "PUT", key, {
       body: req.body, unsignedPayload: true,
       unsignedHeaders: { "content-length": String(len) },
@@ -1295,10 +1317,19 @@ async function handlePublish(req, env, url, fetchImpl) {
     if (!res) return json({ error: "视频仓未接通" }, 503);
     try { await res.body?.cancel(); } catch {}
     if (!res.ok) return json({ error: "上传到仓失败", status: res.status }, 502);
-    const col = kind === "cover" ? "cover_key" : "media_key";
-    await env.DB.prepare(
-      `UPDATE user_works SET ${col}=?,media_type=?,size=?,updated_at=? WHERE id=?`)
-      .bind(key, type, len, Date.now(), work.id).run();
+    if (kind === "cover") {
+      await env.DB.prepare(
+        "UPDATE user_works SET cover_key=?,updated_at=? WHERE id=?")
+        .bind(key, Date.now(), work.id).run();
+    } else {
+      const keys = JSON.parse(work.media_keys || "[]");
+      keys[index] = key;
+      await env.DB.prepare(
+        `UPDATE user_works SET media_key=?,media_keys=?,media_type=?,
+         size=?,updated_at=? WHERE id=?`)
+        .bind(keys[0] || key, JSON.stringify(keys.filter(Boolean)),
+          type, len, Date.now(), work.id).run();
+    }
     return json({ ok: true, workId: work.id, key,
       url: `/media/${work.provider}/${key}` }, 201);
   }
@@ -1579,6 +1610,23 @@ function createSelfieVerify({ json, authUser, sha256, s3Fetch }) {
       const body = await req.json().catch(() => ({}));
       if (body.consent !== true)
         return json({ error: "需先同意自拍认证隐私说明" }, 400);
+      // formal110: one live review per account. Duplicate submits
+      // stacked three pending rows for the founder while the sheet
+      // showed no verdict; verified/pending accounts get the state
+      // back instead of another challenge.
+      const vu = await env.DB.prepare(
+        "SELECT verified_at FROM users WHERE id=?").bind(me.id).first()
+        .catch(() => null);
+      if (vu?.verified_at)
+        return json({ error: "真人认证已通过，无需重复自拍",
+          status: "approved", verified: true }, 409);
+      const live = await env.DB.prepare(
+        `SELECT id,status,created_at FROM selfie_verify WHERE user_id=?
+         AND status IN ('pending','decided_delete_pending')
+         ORDER BY created_at DESC LIMIT 1`).bind(me.id).first();
+      if (live)
+        return json({ error: "已有自拍正在审核，预计5分钟内完成",
+          status: live.status, id: live.id }, 409);
       // formal107: drop this user's dead challenges (never
       // submitted, past TTL — no image attached) so old burned
       // rows cannot accumulate, then count landed submits only.
