@@ -1413,6 +1413,11 @@ const RETENTION_MS = 72 * 3600 * 1000; // 待审原图最长保留，逾期 purg
 const MAX_FRAMES = 5, MIN_FRAMES = 3;
 const MAX_FRAME_BYTES = 350 * 1024, MAX_TOTAL_BYTES = 1200 * 1024;
 const MAX_PER_DAY = 3;
+// formal107 (user 17:13 莫名达上限): only a submit that actually
+// lands counts. Issuing a challenge used to burn one of the 3 —
+// every camera/network/store failure and retry ate the quota
+// before a single frame was ever submitted.
+const COUNTED = "'pending','approved','rejected','decided_delete_pending'";
 
 
 const isJpeg = (bytes) => bytes.length > 3 &&
@@ -1536,6 +1541,34 @@ function createSelfieVerify({ json, authUser, sha256, s3Fetch }) {
           ? (approve ? "approved" : "rejected") : "decided_delete_pending",
           imageDeleted: deleted });
       }
+      if (p === "/api/verify/selfie/admin/reset-attempts" && req.method === "POST") {
+        // formal107: clear one account's never-submitted challenges
+        // (issued/expired — the rows the old counting burned quota
+        // on). Pending/approved/rejected rows and any stored image
+        // are never touched. Identify by userId or email.
+        const body = await req.json().catch(() => ({}));
+        let uid = String(body.userId || "");
+        if (!uid && body.email) {
+          const u = await env.DB.prepare("SELECT id FROM users WHERE email=?")
+            .bind(String(body.email).trim().toLowerCase()).first();
+          uid = u?.id || "";
+        }
+        if (!uid) return json({ error: "user not found" }, 404);
+        const before = (await env.DB.prepare(
+          `SELECT status,COUNT(*) AS c FROM selfie_verify
+           WHERE user_id=? GROUP BY status`).bind(uid).all()).results || [];
+        await env.DB.prepare(
+          `DELETE FROM selfie_verify WHERE user_id=?
+           AND status IN ('issued','expired')`).bind(uid).run();
+        const since = Date.now() - 24 * 3600 * 1000;
+        const n = await env.DB.prepare(
+          `SELECT COUNT(*) AS c FROM selfie_verify WHERE user_id=?
+           AND created_at>? AND status IN (${COUNTED})`)
+          .bind(uid, since).first();
+        return json({ ok: true, userId: uid, before,
+          attemptsUsed: n?.c || 0,
+          attemptsRemaining: Math.max(0, MAX_PER_DAY - (n?.c || 0)) });
+      }
       if (p === "/api/verify/selfie/admin/purge-expired" && req.method === "POST") {
         const rows = (await env.DB.prepare(
           `SELECT * FROM selfie_verify WHERE status='pending'
@@ -1560,12 +1593,21 @@ function createSelfieVerify({ json, authUser, sha256, s3Fetch }) {
       const body = await req.json().catch(() => ({}));
       if (body.consent !== true)
         return json({ error: "需先同意自拍认证隐私说明" }, 400);
+      // formal107: drop this user's dead challenges (never
+      // submitted, past TTL — no image attached) so old burned
+      // rows cannot accumulate, then count landed submits only.
+      await env.DB.prepare(
+        `DELETE FROM selfie_verify WHERE user_id=?
+         AND status='issued' AND expires_at<?`)
+        .bind(me.id, Date.now()).run();
       const since = Date.now() - 24 * 3600 * 1000;
       const n = await env.DB.prepare(
-        "SELECT COUNT(*) AS c FROM selfie_verify WHERE user_id=? AND created_at>?")
+        `SELECT COUNT(*) AS c FROM selfie_verify WHERE user_id=?
+         AND created_at>? AND status IN (${COUNTED})`)
         .bind(me.id, since).first();
       if ((n?.c || 0) >= MAX_PER_DAY)
-        return json({ error: "今日认证次数已达上限，明天再试" }, 429);
+        return json({ error: "今日已成功提交3次认证，明天再试（失败和未提交不计次数）",
+          attemptsUsed: n.c, attemptsRemaining: 0 }, 429);
       const actions = makeActionSequence();
       const id = "sv-" + [...crypto.getRandomValues(new Uint8Array(8))]
         .map((x) => x.toString(16).padStart(2, "0")).join("");
@@ -1576,6 +1618,8 @@ function createSelfieVerify({ json, authUser, sha256, s3Fetch }) {
         await sha256(actions.map((a) => a.code).join(",")),
         now, now, now + TTL_MS).run();
       return json({ ok: true, id, actions, expiresAt: now + TTL_MS,
+        attemptsUsed: n?.c || 0,
+        attemptsRemaining: MAX_PER_DAY - (n?.c || 0),
         instruction: "按顺序做动作，每步停稳自动拍照" });
     }
     if (p === "/api/verify/selfie/submit" && req.method === "POST") {
