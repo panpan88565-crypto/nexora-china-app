@@ -289,7 +289,11 @@ async function handleMedia(req, env, url, fetchImpl) {
     for (const h of ["content-type", "content-length", "content-range",
                      "accept-ranges", "etag", "last-modified"])
       if (res.headers.get(h)) out.set(h, res.headers.get(h));
-    out.set("cache-control", "public, max-age=31536000, immutable");
+    // formal133: immutable only for real media bytes; upstream
+    // errors must not be pinned in caches for a year.
+    out.set("cache-control", (res.status === 200 || res.status === 206)
+      ? "public, max-age=31536000, immutable" : "no-store");
+    out.set("x-content-type-options", "nosniff");
     out.set("access-control-allow-origin", "*");
     if (isHead) {
       const total = (res.headers.get("content-range") || "")
@@ -346,9 +350,13 @@ async function issue(env, uid) {
 async function auth(env, req) {
   const t = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
   if (!t) return null;
-  return env.DB.prepare(`SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id
-    WHERE s.token_hash=? AND s.expires_at>? AND s.revoked_at IS NULL`)
+  const row = await env.DB.prepare(
+    `SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id
+     WHERE s.token_hash=? AND s.expires_at>? AND s.revoked_at IS NULL`)
     .bind(await sha256(t), Date.now()).first();
+  // formal133: ban kills already-issued sessions too (JS check —
+  // older schemas may not carry the banned column at all).
+  return row?.banned ? null : row;
 }
 const cleanArchive = a => {
   if (!a || typeof a !== "object") return null;
@@ -360,9 +368,24 @@ const cleanArchive = a => {
 // never overwrite the server copy — that overwrite is what wiped likes
 // and watch history on reinstall.
 const ARCHIVE_SETS = ["liked","follows","collected","watchLater","heated","disliked","shared"];
+const asArr = (v) => Array.isArray(v) ? v : [];
+const asObj = (v) => v && typeof v === "object" && !Array.isArray(v) ? v : {};
+// formal133 data domains: counts live in notify/work_stats only.
+// Strip count keys from archives on merge so a stale/forged
+// archive (followers:0) can never reach the count domain.
+const ARCHIVE_COUNT_KEYS = ["followers", "likedTotal", "following",
+  "mutual", "counts", "views", "fans", "unread"];
+const stripCounts = (o) => {
+  const out = { ...asObj(o) };
+  for (const k of ARCHIVE_COUNT_KEYS) delete out[k];
+  if (out.settings && typeof out.settings === "object") {
+    out.settings = { ...out.settings };
+    for (const k of ARCHIVE_COUNT_KEYS) delete out.settings[k];
+  }
+  return out;
+};
 function mergeArchive(oldA, incoming) {
-  const old = oldA && typeof oldA === "object" ? oldA : {};
-  const inc = incoming && typeof incoming === "object" ? incoming : {};
+  const old = stripCounts(oldA), inc = stripCounts(incoming);
   const out = { ...old, ...inc };
   // Tombstones: removed[set][id]=at beats an older add, a newer re-add
   // beats the tombstone. Legacy archives (no timestamps) keep union
@@ -371,21 +394,21 @@ function mergeArchive(oldA, incoming) {
   for (const k of ARCHIVE_SETS) {
     const at = {}, rem = {};
     for (const src of [old, inc]) {
-      for (const id of src[k] || []) at[id] = Math.max(at[id] || 0, src.setAt?.[k]?.[id] || src[k+"At"]?.[id] || 1);
-      for (const [id, t] of Object.entries(src.removed?.[k] || {})) rem[id] = Math.max(rem[id] || 0, t || 0);
-      for (const [id, t] of Object.entries(src.setAt?.[k] || {})) at[id] = Math.max(at[id] || 0, t || 0);
+      for (const id of asArr(src[k])) at[id] = Math.max(at[id] || 0, src.setAt?.[k]?.[id] || src[k+"At"]?.[id] || 1);
+      for (const [id, t] of Object.entries(asObj(asObj(src.removed)[k]))) rem[id] = Math.max(rem[id] || 0, t || 0);
+      for (const [id, t] of Object.entries(asObj(asObj(src.setAt)[k]))) at[id] = Math.max(at[id] || 0, t || 0);
     }
     out[k] = Object.keys(at).filter(id => at[id] >= (rem[id] || 0));
     out.setAt[k] = Object.fromEntries(out[k].map(id => [id, at[id]]));
     out.removed[k] = rem;
   }
   for (const k of ["likedAt", "collectedAt"]) {
-    out[k] = { ...(old[k] || {}) };
-    for (const [id, at] of Object.entries(inc[k] || {}))
+    out[k] = { ...asObj(old[k]) };
+    for (const [id, at] of Object.entries(asObj(inc[k])))
       out[k][id] = Math.max(out[k][id] || 0, at || 0);
   }
   const byId = new Map();
-  for (const e of [...(old.watchHistory || []), ...(inc.watchHistory || [])]) {
+  for (const e of [...asArr(old.watchHistory), ...asArr(inc.watchHistory)]) {
     if (!e?.id) continue;
     const prev = byId.get(e.id);
     byId.set(e.id, prev
@@ -395,23 +418,25 @@ function mergeArchive(oldA, incoming) {
   }
   out.watchHistory = [...byId.values()]
     .sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, 300);
-  out.settings = { ...(old.settings || {}), ...(inc.settings || {}) };
+  out.settings = { ...asObj(old.settings), ...asObj(inc.settings) };
   // Wallet: an empty fresh-install wallet must never zero the server
   // copy. Points/aiChats take max, ledger unions, signDay latest.
-  const ow = old.wallet || {}, iw = inc.wallet || {};
+  const ow = asObj(old.wallet), iw = asObj(inc.wallet);
   const ledger = new Map();
-  for (const e of [...(ow.ledger || []), ...(iw.ledger || [])])
+  for (const e of [...asArr(ow.ledger), ...asArr(iw.ledger)])
     if (e) ledger.set(JSON.stringify(e), e);
-  out.wallet = { points: Math.max(ow.points || 0, iw.points || 0),
-    aiChats: Math.max(ow.aiChats || 0, iw.aiChats || 0),
+  const newer = (iw.updatedAt || 0) > (ow.updatedAt || 0) ? iw
+    : (ow.updatedAt || 0) > (iw.updatedAt || 0) ? ow : null;
+  out.wallet = { points: newer ? (newer.points || 0)
+      : Math.max(ow.points || 0, iw.points || 0),
+    aiChats: newer ? (newer.aiChats || 0)
+      : Math.max(ow.aiChats || 0, iw.aiChats || 0),
+    updatedAt: Math.max(ow.updatedAt || 0, iw.updatedAt || 0),
     ledger: [...ledger.values()].slice(-200),
     signDay: [ow.signDay || "", iw.signDay || ""].sort().at(-1) };
   out.at = Date.now();
   return out;
 }
-const archiveCounts = a => a ? Object.fromEntries(
-  [...ARCHIVE_SETS, "watchHistory"].map(k => [k, (a[k] || []).length])) : null;
-
 // D1 is the account authority; B2 (US) is the encrypted archive
 // mirror/restore source (formal45). Mirror failure never fails
 // login — D1 already holds the archive.
@@ -441,7 +466,11 @@ async function syncProfile(env, user, archive) {
 }
 async function loadArchive(env, user) {
   const row = await env.DB.prepare("SELECT archive_json FROM account_archives WHERE user_id=?").bind(user.id).first();
-  if (row) return JSON.parse(row.archive_json);
+  // formal133 health: a corrupt archive row must not 500 login;
+  // fall through to the B2 mirror restore instead.
+  if (row) { try { const parsed = JSON.parse(row.archive_json);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed))
+      return parsed; } catch {} }
   const restored = await restoreUserArchive(env, user.id, undefined, user.email);
   if (restored) await saveArchive(env, user, restored);
   return restored;
@@ -467,7 +496,8 @@ async function ownWorks(env, uid) {
       `SELECT SUM(kind='comment') comments, SUM(kind='danmaku') danmaku
        FROM sync_posts WHERE user_id=?`).bind(uid).first().catch(() => null);
     return { works: rows, comments: c?.comments || 0, danmaku: c?.danmaku || 0 };
-  } catch { return { works: [], comments: 0, danmaku: 0 }; }
+  } catch { return { works: [], comments: 0, danmaku: 0,
+    worksDegraded: true }; }
 }
 async function handleAccount(req, env, url) {
   if (req.method === "OPTIONS") return json({ ok: true });
@@ -505,7 +535,7 @@ async function handleAccount(req, env, url) {
       await saveArchive(env, u, archive);
     }
     const fresh = await env.DB.prepare("SELECT * FROM users WHERE id=?").bind(u.id).first();
-    return json({ ok: true, created, ...(await issue(env, u.id)), user: pub(fresh || u), archive, counts: archiveCounts(archive), ...(await ownWorks(env, u.id)) });
+    return json({ ok: true, created, ...(await issue(env, u.id)), user: pub(fresh || u), archive, ...(await ownWorks(env, u.id)) });
   }
   if (p === "/api/me") {
     const me = await auth(env, req);
@@ -516,14 +546,14 @@ async function handleAccount(req, env, url) {
     if (!me) return json({ error: "未登录" }, 401);
     if (req.method === "GET") {
       const archive = await loadArchive(env, me);
-      return json({ ok: true, archive, counts: archiveCounts(archive),
+      return json({ ok: true, archive,
         user: pub(me), ...(await ownWorks(env, me.id)) });
     }
     const incoming = cleanArchive(body.archive);
     if (!incoming) return json({ error: "存档无效或过大" }, 400);
     const archive = mergeArchive(await loadArchive(env, me), incoming);
     const mirrored = await saveArchive(env, me, archive);
-    return json({ ok: true, archive, at: archive.at, mirrored, counts: archiveCounts(archive) });
+    return json({ ok: true, archive, at: archive.at, mirrored });
   }
   if (p === "/api/refresh" && req.method === "POST") {
     const rt = String(body.refreshToken || "");
@@ -532,8 +562,11 @@ async function handleAccount(req, env, url) {
       WHERE r.token_hash=? AND r.expires_at>? AND r.revoked_at IS NULL`)
       .bind(await sha256(rt), Date.now()).first();
     if (!row || row.banned) return json({ error: "未登录" }, 401);
-    await env.DB.prepare("UPDATE refresh_tokens SET revoked_at=?,last_used_at=? WHERE token_hash=?")
+    const claim = await env.DB.prepare(
+      `UPDATE refresh_tokens SET revoked_at=?,last_used_at=?
+       WHERE token_hash=? AND revoked_at IS NULL`)
       .bind(Date.now(), Date.now(), await sha256(rt)).run();
+    if (!claim?.meta?.changes) return json({ error: "未登录" }, 401);
     return json({ ok: true, ...(await issue(env, row.id)), user: pub(row) });
   }
   if (p === "/api/account/logout" && req.method === "POST") {
@@ -929,6 +962,9 @@ async function ensureNotify(env) {
       ON notifications(agg_key) WHERE agg_key IS NOT NULL`,
     `CREATE INDEX IF NOT EXISTS idx_notif_user
       ON notifications(user_id,updated_at DESC)`,
+    `CREATE INDEX IF NOT EXISTS idx_notif_unread
+      ON notifications(user_id,type,updated_at DESC)
+      WHERE read_at IS NULL`,
     `CREATE TABLE IF NOT EXISTS work_stats(
       work_id TEXT PRIMARY KEY,user_id TEXT NOT NULL,
       level INTEGER DEFAULT 0,round INTEGER DEFAULT 0,
@@ -1055,16 +1091,84 @@ function peerBenchmark(category, days, mine) {
   }
   return out;
 }
+// Creator daily data (user 2026-12-23 23:55, superseding the
+// Beijing-10:00 rule minutes earlier): America/New_York natural
+// days, published at 09:00 ET — before 09:00 the window ends the
+// day before yesterday, from 09:00 it ends yesterday. Server
+// computes DST via Intl (EST 09:00 = Beijing 22:00, EDT 09:00 =
+// Beijing 21:00), never a fixed UTC offset, never client tz.
+// Realtime surfaces （作品实时数据/通知/底部浏览量） skip this window.
+const ET_FMT = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/New_York", hourCycle: "h23",
+  year: "numeric", month: "2-digit", day: "2-digit",
+  hour: "2-digit", minute: "2-digit", second: "2-digit" });
+function etParts(at) {
+  const o = {};
+  for (const part of ET_FMT.formatToParts(new Date(at)))
+    if (part.type !== "literal") o[part.type] = Number(part.value);
+  return o; // {year,month,day,hour,minute,second} in New York
+}
+const DAY_MS = 86400e3;
+const etDayIdx = (at) => {
+  const p = etParts(at);
+  return Math.floor(Date.UTC(p.year, p.month - 1, p.day) / DAY_MS);
+};
+// Offset (wall - epoch) at an instant, from Intl — DST-correct.
+function etOffsetMs(at) {
+  const p = etParts(at);
+  const wall = Date.UTC(p.year, p.month - 1, p.day,
+    p.hour, p.minute, p.second);
+  return wall - Math.floor(at / 1000) * 1000;
+}
+// Epoch ms of a New York wall-clock time on civil day `idx`.
+function etWallToEpoch(idx, hour = 0) {
+  const wall = idx * DAY_MS + hour * 3600e3;
+  let t = wall - etOffsetMs(wall);
+  t = wall - etOffsetMs(t); // second pass settles DST edges
+  return t;
+}
+function dailyWindow(now = Date.now(), days = 7) {
+  const p = etParts(now);
+  const todayIdx = Math.floor(
+    Date.UTC(p.year, p.month - 1, p.day) / DAY_MS);
+  const lastIdx = todayIdx - (p.hour >= 9 ? 1 : 2);
+  const dayName = (idx) => new Date(idx * DAY_MS).toISOString().slice(0, 10);
+  const nextUpdateAt = etWallToEpoch(todayIdx + (p.hour >= 9 ? 1 : 0), 9);
+  // 09:00 ET in Beijing wall time: 22:00 EST / 21:00 EDT (DST-auto).
+  const beijingHour = new Date(nextUpdateAt + 8 * 3600e3).getUTCHours();
+  return { timezone: "America/New_York", updateHour: 9,
+    note: "每日美东时间9:00更新昨日数据",
+    noteBeijing: `每日北京时间${beijingHour}:00更新昨日数据`,
+    beijingHour,
+    fromDay: dayName(lastIdx - days + 1), toDay: dayName(lastIdx),
+    prevFromDay: dayName(lastIdx - 2 * days + 1),
+    prevToDay: dayName(lastIdx - days),
+    fromAt: etWallToEpoch(lastIdx - days + 1),
+    toAt: etWallToEpoch(lastIdx + 1),
+    prevFromAt: etWallToEpoch(lastIdx - 2 * days + 1),
+    prevToAt: etWallToEpoch(lastIdx - days + 1),
+    lastIdx, nextUpdateAt };
+}
 // Pure aggregations over stats_events rows (creator center).
-function aggregateEvents(rows, days, now = Date.now()) {
-  const dayMs = 86400e3, cst = 28800000;
-  const today = Math.floor((now + cst) / dayMs);
+// Default: complete Shanghai days via dailyWindow (current =
+// last `days` complete days, previous = the `days` before that).
+// {daily:false} keeps the rolling window for the own-work
+// first-7-days archive, which is realtime/archive, not 日汇总.
+function aggregateEvents(rows, days, now = Date.now(),
+    { daily = true } = {}) {
+  const dayMs = 86400e3;
+  const win = daily ? dailyWindow(now, days) : null;
+  const today = win ? win.lastIdx : etDayIdx(now);
   const sum = (list, kinds) => list
     .filter((e) => kinds.includes(e.kind))
     .reduce((a, e) => a + (e.amount || 0), 0);
-  const cur = rows.filter((e) => e.at >= now - days * dayMs);
-  const prev = rows.filter((e) =>
-    e.at >= now - 2 * days * dayMs && e.at < now - days * dayMs);
+  const cur = win
+    ? rows.filter((e) => e.at >= win.fromAt && e.at < win.toAt)
+    : rows.filter((e) => e.at >= now - days * dayMs);
+  const prev = win
+    ? rows.filter((e) => e.at >= win.prevFromAt && e.at < win.prevToAt)
+    : rows.filter((e) =>
+        e.at >= now - 2 * days * dayMs && e.at < now - days * dayMs);
   const metrics = (list) => {
     const views = sum(list, ["view"]);
     const exposures = sum(list, ["exposure"]);
@@ -1085,8 +1189,7 @@ function aggregateEvents(rows, days, now = Date.now()) {
   };
   const trend = [];
   for (let d = today - days + 1; d <= today; d++) {
-    const list = rows.filter((e) =>
-      Math.floor((e.at + cst) / dayMs) === d);
+    const list = rows.filter((e) => etDayIdx(e.at) === d);
     trend.push({ day: new Date(d * dayMs).toISOString().slice(0, 10),
       ...metrics(list) });
   }
@@ -1101,13 +1204,19 @@ function aggregateEvents(rows, days, now = Date.now()) {
   const hours = Array.from({ length: 24 }, (_, hour) =>
     ({ hour, views: 0 }));
   for (const e of cur) if (e.kind === "view")
-    hours[new Date(e.at + cst).getUTCHours()].views += e.amount || 0;
+    hours[etParts(e.at).hour].views += e.amount || 0;
   const curM = metrics(cur), prevM = metrics(prev);
   const change = {};
   for (const k of Object.keys(curM))
     change[k] = pctChange(curM[k], prevM[k]);
   return { current: curM, previous: prevM, change, trend,
-    sources, hours };
+    sources, hours,
+    ...(win ? { dataWindow: { timezone: win.timezone,
+      updateHour: win.updateHour, note: win.note,
+      noteBeijing: win.noteBeijing, beijingHour: win.beijingHour,
+      fromDay: win.fromDay, toDay: win.toDay,
+      prevFromDay: win.prevFromDay, prevToDay: win.prevToDay,
+      nextUpdateAt: win.nextUpdateAt } } : {}) };
 }
 async function workOf(env, workId) {
   if (!workId) return null;
@@ -1120,9 +1229,13 @@ async function workOf(env, workId) {
 }
 const thumbOf = (w) => {
   if (!w) return "";
-  const keys = (() => { try { return JSON.parse(w.media_keys || "[]"); }
-    catch { return []; } })();
-  const key = w.cover_key || keys[0] || w.media_key || "";
+  const keys = (() => { try {
+      const parsed = Array.isArray(w.media_keys) ? w.media_keys
+        : JSON.parse(w.media_keys || "[]");
+      return Array.isArray(parsed) ? parsed : [];
+    } catch { return []; } })();
+  const key = w.cover_key ||
+    keys.find((k) => typeof k === "string" && k) || w.media_key || "";
   return key ? `/media/${w.provider || "coritan"}/${key}` : "";
 };
 const kindOf = (w) => !w?.media_key ? "text"
@@ -1143,29 +1256,38 @@ async function notify(env, { userId, type, actor, work,
     comment_id: commentId, text: nclean(text, 300),
     agg_key: aggKey, agg_count: Math.max(1, aggCount),
     created_at: now, updated_at: now };
+  const bumpAgg = async () => {
+    await env.DB.prepare(
+      `UPDATE notifications SET agg_count=agg_count+?,actor_id=?,
+       actor_name=?,actor_region=?,is_seed=?,read_at=NULL,
+       updated_at=? WHERE agg_key=?`)
+      .bind(row.agg_count, row.actor_id, row.actor_name,
+        row.actor_region, row.is_seed, now, aggKey).run();
+    const old = await env.DB.prepare(
+      "SELECT id FROM notifications WHERE agg_key=?").bind(aggKey).first();
+    return old?.id || row.id;
+  };
   if (aggKey) {
     const old = await env.DB.prepare(
-      "SELECT id FROM notifications WHERE agg_key=?").bind(aggKey).first()
-      .catch(() => null);
-    if (old) {
-      await env.DB.prepare(
-        `UPDATE notifications SET agg_count=agg_count+?,actor_id=?,
-         actor_name=?,actor_region=?,is_seed=?,read_at=NULL,
-         updated_at=? WHERE agg_key=?`)
-        .bind(row.agg_count, row.actor_id, row.actor_name,
-          row.actor_region, row.is_seed, now, aggKey).run();
-      return old.id;
-    }
+      "SELECT id FROM notifications WHERE agg_key=?").bind(aggKey).first();
+    if (old) return bumpAgg();
   }
-  await env.DB.prepare(
-    `INSERT OR IGNORE INTO notifications(id,user_id,type,actor_id,
-     actor_name,actor_region,is_seed,work_id,work_title,work_thumb,
-     work_kind,comment_id,text,agg_key,agg_count,created_at,updated_at)
-     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-    .bind(row.id, row.user_id, row.type, row.actor_id, row.actor_name,
-      row.actor_region, row.is_seed, row.work_id, row.work_title,
-      row.work_thumb, row.work_kind, row.comment_id, row.text,
-      row.agg_key, row.agg_count, row.created_at, row.updated_at).run();
+  try {
+    const ins = await env.DB.prepare(
+      `INSERT OR IGNORE INTO notifications(id,user_id,type,actor_id,
+       actor_name,actor_region,is_seed,work_id,work_title,work_thumb,
+       work_kind,comment_id,text,agg_key,agg_count,created_at,updated_at)
+       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      .bind(row.id, row.user_id, row.type, row.actor_id, row.actor_name,
+        row.actor_region, row.is_seed, row.work_id, row.work_title,
+        row.work_thumb, row.work_kind, row.comment_id, row.text,
+        row.agg_key, row.agg_count, row.created_at, row.updated_at).run();
+    if (aggKey && ins?.meta && ins.meta.changes === 0)
+      return bumpAgg(); // concurrent insert won the agg_key
+  } catch (e) {
+    if (aggKey) return bumpAgg(); // concurrent insert won the agg_key
+    throw e;
+  }
   return row.id;
 }
 
@@ -1189,19 +1311,35 @@ async function bumpStats(env, work, delta, at) {
     follows: (s.follows_gained || 0) + (delta.follows || 0),
     heat: capInc(s.heat, delta.heat),
   };
+  // formal133: atomic SQL increments — read-modify-write lost
+  // updates when a batch and a real event bumped concurrently.
+  const cap = COUNT_CAP;
   await env.DB.prepare(
-    `UPDATE work_stats SET exposures=?,views=?,completes=?,likes=?,
-     comments=?,danmaku=?,collects=?,shares=?,follows_gained=?,
-     heat=?,real_boost=real_boost+?,updated_at=? WHERE work_id=?`)
-    .bind(next.exposures, next.views, next.completes, next.likes,
-      next.comments, next.danmaku, next.collects, next.shares,
-      next.follows, next.heat, delta.realBoost || 0, at, work.id).run();
-  const ev = [["like", delta.likes],
-    ["comment", delta.comments], ["danmaku", delta.danmaku],
-    ["collect", delta.collects], ["share", delta.shares],
-    ["follow", delta.follows]];
+    `UPDATE work_stats SET exposures=exposures+?,views=views+?,
+     completes=completes+?,
+     likes=MIN(${cap},MAX(0,likes+?)),
+     comments=MIN(${cap},MAX(0,comments+?)),
+     danmaku=MIN(${cap},MAX(0,danmaku+?)),
+     collects=MIN(${cap},MAX(0,collects+?)),
+     shares=MIN(${cap},MAX(0,shares+?)),
+     follows_gained=follows_gained+?,
+     heat=MIN(${cap},MAX(0,heat+?)),
+     real_boost=real_boost+?,updated_at=? WHERE work_id=?`)
+    .bind(delta.exposures || 0, delta.views || 0, delta.completes || 0,
+      delta.likes || 0, delta.comments || 0, delta.danmaku || 0,
+      delta.collects || 0, delta.shares || 0, delta.follows || 0,
+      delta.heat || 0, delta.realBoost || 0, at, work.id).run();
+  // Events record the EFFECTIVE capped delta (incl. negative
+  // unlike), so creator trend and counters cannot drift apart.
+  const eff = (cur, inc) => capInc(cur, inc) - (cur || 0);
+  const ev = [["like", eff(s.likes, delta.likes)],
+    ["comment", eff(s.comments, delta.comments)],
+    ["danmaku", eff(s.danmaku, delta.danmaku)],
+    ["collect", eff(s.collects, delta.collects)],
+    ["share", eff(s.shares, delta.shares)],
+    ["follow", delta.follows || 0]];
   for (const [kind, amount] of ev)
-    if (amount > 0) await recordEvent(env, work.user_id, work.id,
+    if (amount) await recordEvent(env, work.user_id, work.id,
       kind, amount, at, delta.source || "首页推荐");
   if (delta.exposures > 0) await recordEvent(env, work.user_id,
     work.id, "exposure", delta.exposures, at);
@@ -1295,7 +1433,7 @@ async function initTraffic(env, work, now = Date.now()) {
        WHERE w.user_id=? AND w.id<>?`).bind(work.user_id, work.id).first();
     const fans = await env.DB.prepare(
       `SELECT (SELECT COUNT(*) FROM seed_follows WHERE user_id=?) +
-       (SELECT COUNT(*) FROM user_follows WHERE followee_id=?) n`)
+       (SELECT COUNT(*) FROM user_follows WHERE account_id=?) n`)
       .bind(work.user_id, work.user_id).first().catch(() => null);
     weight = authorWeight({ works: hist?.works || 0,
       avgLikes: hist?.avg_likes || 0, followers: fans?.n || 0,
@@ -1360,7 +1498,7 @@ async function applyBatch(env, work, s, now) {
          item_key,text,reply_to,client_at,created_at,author_name,
          author_region) VALUES(?,?,?,?,?,?,?,?,?,?,?)`)
         .bind(cid, actor.id, cid, kind, work.id, text, null, at, at,
-          actor.name, actor.region).run().catch(() => null);
+          actor.name, actor.region).run();
       if (!ins?.meta?.changes) continue;
       made++;
       await notify(env, { userId: owner, type: kind,
@@ -1369,8 +1507,12 @@ async function applyBatch(env, work, s, now) {
     }
     return made;
   };
-  const commentsMade = await postSeed("comment", plan.comments, s.comments || 0);
-  const danmakuMade = await postSeed("danmaku", plan.danmaku, s.danmaku || 0);
+  const commentsMade = await postSeed("comment",
+    Math.max(0, Math.min(plan.comments, COUNT_CAP - (s.comments || 0))),
+    s.comments || 0);
+  const danmakuMade = await postSeed("danmaku",
+    Math.max(0, Math.min(plan.danmaku, COUNT_CAP - (s.danmaku || 0))),
+    s.danmaku || 0);
   // Collect / share: aggregated rows like likes, same dedupe.
   const collectMade = (await distinctActions("collect",
     Math.min(plan.collects, COUNT_CAP - (s.collects || 0)),
@@ -1393,7 +1535,7 @@ async function applyBatch(env, work, s, now) {
     const ins = await env.DB.prepare(
       `INSERT OR IGNORE INTO seed_follows(seed_id,user_id,work_id,created_at)
        VALUES(?,?,?,?)`).bind(actor.id, owner, work.id, now)
-      .run().catch(() => null);
+      .run();
     if (ins?.meta?.changes) { followsMade++; lastFollower = actor; }
   }
   if (followsMade && lastFollower) await notify(env, { userId: owner,
@@ -1491,7 +1633,20 @@ async function settleDue(env, now = Date.now(), limit = 20) {
     let cur = s;
     for (let k = 0; k < 3 && cur.state === "pushing" &&
         cur.next_batch_at <= now; k++) {
-      const out = await applyBatch(env, work, cur, now).catch(() => null);
+      let out = null;
+      try { out = await applyBatch(env, work, cur, now); }
+      catch (e) {
+        // formal133: a failed batch is rescheduled in 1 minute as
+        // the next batch (dedupe rows make the retry safe) instead
+        // of being silently consumed by the claim.
+        console.error("settleDue batch failed", work.id,
+          String(e?.message || e).slice(0, 200));
+        await env.DB.prepare(
+          `UPDATE work_stats SET next_batch_at=?,updated_at=?
+           WHERE work_id=? AND state='pushing'`)
+          .bind(now + 60e3, now, work.id).run().catch(() => {});
+        break;
+      }
       if (!out) break;
       applied++;
       cur = await env.DB.prepare(
@@ -1505,6 +1660,25 @@ async function settleDue(env, now = Date.now(), limit = 20) {
     }
   }
   return applied;
+}
+
+// formal133: traffic settlement/stock alignment is BACKGROUND
+// work. Read paths (unread/list/stats/creator/my-works) return
+// already-settled values immediately and schedule maintenance via
+// ctx.waitUntil, throttled to once a minute per isolate — the old
+// await ensureStock+settleDue on every notify read made badges
+// take seconds and time out into blank.
+let maintAt = 0, maintFlight = null;
+function scheduleTrafficMaintenance(env, ctx, userId = null) {
+  const now = Date.now();
+  if (maintFlight || now - maintAt < 60e3) return false;
+  maintAt = now;
+  maintFlight = (async () => {
+    if (userId) await ensureStockForUser(env, userId).catch(() => {});
+    await settleDue(env).catch(() => {});
+  })().finally(() => { maintFlight = null; });
+  if (ctx?.waitUntil) ctx.waitUntil(maintFlight);
+  return true;
 }
 
 // ---- Stock backfill (resumable, formal131) --------------------
@@ -1538,17 +1712,23 @@ async function backfillWork(env, work, now = Date.now(),
   if (now && typeof now === "object") { opts = now; now = Date.now(); }
   await ensureNotify(env);
   const owner = work.user_id;
+  // formal133: backfill never revives private/unapproved works.
+  if ((work.status && work.status !== "approved") ||
+      (work.visibility && work.visibility !== "公开"))
+    return { already: true, skipped: "not-approved-public",
+      notifications: 0, seedFollowers: 0, initialFollowers: 0 };
+  // Pre-queries must not fail-soft into "empty": deleting artifacts
+  // on a transient DB error destroyed notifications permanently.
   const existing = await env.DB.prepare(
-    "SELECT * FROM work_stats WHERE work_id=?").bind(work.id)
-    .first().catch(() => null);
+    "SELECT * FROM work_stats WHERE work_id=?").bind(work.id).first();
   const notifRow = existing ? await env.DB.prepare(
     "SELECT COUNT(*) n FROM notifications WHERE work_id=?")
-    .bind(work.id).first().catch(() => ({ n: 0 })) : { n: 0 };
+    .bind(work.id).first() : { n: 0 };
   const seedFanRow = await env.DB.prepare(
     `SELECT COUNT(*) n,
      SUM(CASE WHEN initial=1 THEN 1 ELSE 0 END) initial_n
      FROM seed_follows WHERE user_id=?`)
-    .bind(owner).first().catch(() => ({ n: 0, initial_n: 0 }));
+    .bind(owner).first();
   const complete = !!existing &&
     (existing.backfilled >= 2 ||
       (existing.backfilled >= 1 && (notifRow?.n || 0) > 0));
@@ -1566,9 +1746,11 @@ async function backfillWork(env, work, now = Date.now(),
   const real = await env.DB.prepare(
     `SELECT
      (SELECT COUNT(*) FROM sync_reactions WHERE item_key=? AND kind='like') likes,
-     (SELECT COUNT(*) FROM sync_posts WHERE item_key=? AND kind='comment') comments,
-     (SELECT COUNT(*) FROM sync_posts WHERE item_key=? AND kind='danmaku') danmaku`)
-    .bind(work.id, work.id, work.id).first().catch(() => ({}));
+     (SELECT COUNT(*) FROM sync_posts WHERE item_key=? AND kind='comment'
+        AND user_id NOT LIKE 'seed-%') comments,
+     (SELECT COUNT(*) FROM sync_posts WHERE item_key=? AND kind='danmaku'
+        AND user_id NOT LIKE 'seed-%') danmaku`)
+    .bind(work.id, work.id, work.id).first();
   const likes = Math.max(legacy.like, real?.likes || 0);
   const comments = Math.max(legacy.comment, real?.comments || 0);
   const danmaku = Math.max(Math.round(legacy.comment * 0.7), real?.danmaku || 0);
@@ -1587,6 +1769,9 @@ async function backfillWork(env, work, now = Date.now(),
   // notifications stay; stats_events for the work are rebuilt
   // from the backfill spread (creator trend), counters in
   // work_stats never roll back.
+  if (existing) await env.DB.prepare(
+    "UPDATE work_stats SET backfilled=3 WHERE work_id=?")
+    .bind(work.id).run(); // marker BEFORE any delete (repair-safe)
   await env.DB.prepare(
     `DELETE FROM notifications WHERE work_id=? AND
      (instr(COALESCE(agg_key,''),':bf') > 0
@@ -1744,27 +1929,46 @@ async function backfillWork(env, work, now = Date.now(),
   // follows_gained = total seed fans now (initial base + natural
   // growth); never reset to the base after growth.
   const totalSeedFans = fanRows.length;
+  const attributed = (await env.DB.prepare(
+    "SELECT COUNT(*) n FROM seed_follows WHERE user_id=? AND work_id=?")
+    .bind(owner, work.id).first())?.n || 0;
   await env.DB.prepare(
     "UPDATE work_stats SET follows_gained=? WHERE work_id=?")
-    .bind(totalSeedFans, work.id).run();
+    .bind(Math.max(attributed, fanTarget != null &&
+      initialRows.length && !attributed ? 0 : attributed), work.id).run();
   const fanIds = initialRows.map((r) => r.seed_id)
     .sort((a, b) => nhash(`fan:${work.id}:${a}`) -
       nhash(`fan:${work.id}:${b}`));
   for (let i = 0; i < fanIds.length; i++) {
     const jitter = ((nhash(`fant:${fanIds[i]}`) % 81) - 40) / 100;
     const when = at((i + 1 + jitter * 0.5) / (fanIds.length + 1));
+    // First attribution wins: later works never steal initial fans.
     await env.DB.prepare(
       `UPDATE seed_follows SET created_at=?,work_id=?
-       WHERE seed_id=? AND user_id=?`)
-      .bind(when, work.id, fanIds[i], owner).run();
+       WHERE seed_id=? AND user_id=?
+         AND (work_id IS NULL OR work_id='' OR work_id=?)`)
+      .bind(when, work.id, fanIds[i], owner, work.id).run();
     const idx = Number(String(fanIds[i]).replace("seed-", "")) || 0;
     const actor = seedPersona(idx);
-    await notify(env, { userId: owner, type: "follow",
-      actor: { ...actor, isSeed: true }, work, aggCount: 1,
-      aggKey: `${owner}:follow:${work.id}:bf-fan-${fanIds[i]}`,
-      at: when });
-    await ev("follow", 1, when);
+    // Owner-level aggKey + existence check: multi-work / force
+    // re-runs never duplicate the 51 fan notifications.
+    const fanAggKey = `${owner}:follow:bf-fan-${fanIds[i]}`;
+    const fanNotif = await env.DB.prepare(
+      "SELECT id FROM notifications WHERE agg_key=?")
+      .bind(fanAggKey).first();
+    if (!fanNotif) {
+      await notify(env, { userId: owner, type: "follow",
+        actor: { ...actor, isSeed: true }, work, aggCount: 1,
+        aggKey: fanAggKey, at: when });
+      await ev("follow", 1, when);
+    }
   }
+  const attributedNow = (await env.DB.prepare(
+    "SELECT COUNT(*) n FROM seed_follows WHERE user_id=? AND work_id=?")
+    .bind(owner, work.id).first())?.n || 0;
+  await env.DB.prepare(
+    "UPDATE work_stats SET follows_gained=? WHERE work_id=?")
+    .bind(attributedNow, work.id).run();
   // Natural-growth fans: their batch notifications survive the
   // rebuild; re-emit only their trend events at follow time.
   for (const r of fanRows.filter((x) => !x.initial))
@@ -1937,12 +2141,19 @@ async function statsFor(env, user) {
     seedFollowers: r?.seed_fans || 0, realFollowers: r?.real_fans || 0,
     following: r?.following || 0, mutual: r?.mutual || 0 };
 }
-const TAB_TYPES = {
+// formal133 write-routing audit: ONE type->bucket map. Unread
+// aggregation, list filtering and mark-read all read this table,
+// and src/notify.js mirrors it verbatim (formal133 asserts the
+// two copies are deep-equal, so a type can never land in one
+// bucket for the badge and another for the list). Reply is a
+// comment row with 回复： text; heat is written as share.
+const NOTIFY_TAB_TYPES = {
+  fans: ["follow"],
   likes: ["like", "collect", "share", "favourite"],
   comments: ["comment", "danmaku", "mention"],
-  fans: ["follow"],
   rooms: ["room", "group"],
 };
+const TAB_TYPES = NOTIFY_TAB_TYPES;
 const notifRow = (r) => ({ id: r.id, type: r.type,
   actorId: r.actor_id, actorName: r.actor_name,
   actorRegion: r.actor_region || "", isSeed: !!r.is_seed,
@@ -1952,7 +2163,7 @@ const notifRow = (r) => ({ id: r.id, type: r.type,
   aggCount: r.agg_count || 1, read: !!r.read_at,
   createdAt: r.created_at, updatedAt: r.updated_at });
 
-async function handleNotify(req, env, url) {
+async function handleNotify(req, env, url, ctx) {
   const p = url.pathname;
   if (!p.startsWith("/api/notify/") || req.method === "OPTIONS") return null;
   await ensureNotify(env);
@@ -1979,7 +2190,7 @@ async function handleNotify(req, env, url) {
       const rows = (await env.DB.prepare(
         `SELECT w.* FROM user_works w
          LEFT JOIN work_stats s ON s.work_id=w.id
-         WHERE w.status='approved' AND (
+         WHERE w.status='approved' AND w.visibility='公开' AND (
            s.work_id IS NULL OR s.backfilled=3
            OR (s.backfilled=1 AND NOT EXISTS
              (SELECT 1 FROM notifications n WHERE n.work_id=w.id))
@@ -2007,47 +2218,48 @@ async function handleNotify(req, env, url) {
   }
   const me = await authUser(env, req);
   if (!me) return json({ error: "未登录" }, 401);
-  await ensureStockForUser(env, me.id).catch(() => {});
-  await settleDue(env).catch(() => {});
+  scheduleTrafficMaintenance(env, ctx, me.id); // read path never waits
 
   if (p === "/api/notify/unread" && req.method === "GET") {
-    const out = {};
-    let total = 0;
+    // One aggregate over the unread index; tab mapping is the same
+    // TAB_TYPES the list endpoint filters by, so badge N always
+    // has list rows behind it (agg rows carry aggCount people).
+    const rows = (await env.DB.prepare(
+      `SELECT type,COUNT(*) n FROM notifications
+       WHERE user_id=? AND read_at IS NULL GROUP BY type`)
+      .bind(me.id).all()).results || [];
+    const byType = Object.fromEntries(rows.map((r) => [r.type, r.n]));
+    const out = {}; let total = 0;
     for (const [tab, types] of Object.entries(TAB_TYPES)) {
-      const r = await env.DB.prepare(
-        `SELECT COUNT(*) n FROM notifications
-         WHERE user_id=? AND read_at IS NULL
-           AND type IN (${types.map(() => "?").join(",")})`)
-        .bind(me.id, ...types).first().catch(() => ({ n: 0 }));
-      out[tab] = r?.n || 0; total += out[tab];
+      out[tab] = types.reduce((a, t) => a + (byType[t] || 0), 0);
+      total += out[tab];
     }
     return json({ ok: true, unread: { ...out, total } });
   }
   if (p === "/api/notify/read" && req.method === "POST") {
     const b = await req.json().catch(() => ({}));
-    const types = TAB_TYPES[b.tab];
+    const types = Object.hasOwn(TAB_TYPES, b.tab) ? TAB_TYPES[b.tab] : null;
     if (Array.isArray(b.ids) && b.ids.length)
       await env.DB.prepare(
         `UPDATE notifications SET read_at=? WHERE user_id=?
          AND id IN (${b.ids.slice(0, 200).map(() => "?").join(",")})`)
-        .bind(Date.now(), me.id, ...b.ids.slice(0, 200)).run()
-        .catch(() => {});
+        .bind(Date.now(), me.id, ...b.ids.slice(0, 200)).run();
     else if (types)
       await env.DB.prepare(
         `UPDATE notifications SET read_at=? WHERE user_id=?
          AND read_at IS NULL AND type IN (${types.map(() => "?").join(",")})`)
-        .bind(Date.now(), me.id, ...types).run().catch(() => {});
+        .bind(Date.now(), me.id, ...types).run();
     else
       await env.DB.prepare(
         "UPDATE notifications SET read_at=? WHERE user_id=? AND read_at IS NULL")
-        .bind(Date.now(), me.id).run().catch(() => {});
+        .bind(Date.now(), me.id).run();
     return json({ ok: true });
   }
   if (p === "/api/notify/list" && req.method === "GET") {
-    const tab = TAB_TYPES[url.searchParams.get("tab")]
+    const tab = Object.hasOwn(TAB_TYPES, url.searchParams.get("tab"))
       ? url.searchParams.get("tab") : "likes";
     const sub = url.searchParams.get("sub") || "received";
-    const limit = clamp(Number(url.searchParams.get("limit")) || 30, 1, 100);
+    const limit = clamp(Math.floor(Number(url.searchParams.get("limit"))) || 30, 1, 50);
     const before = Number(url.searchParams.get("before")) || null;
     if (tab === "comments" && sub === "sent") {
       const rows = (await env.DB.prepare(
@@ -2072,7 +2284,10 @@ async function handleNotify(req, env, url) {
       types = sub === "danmaku" ? ["danmaku"]
         : sub === "mentions" ? ["mention"] : ["comment", "mention"];
     const rows = (await env.DB.prepare(
-      `SELECT * FROM notifications WHERE user_id=?
+      `SELECT id,type,actor_id,actor_name,actor_region,is_seed,
+       work_id,work_title,work_thumb,work_kind,comment_id,text,
+       agg_key,agg_count,read_at,created_at,updated_at
+       FROM notifications WHERE user_id=?
        AND type IN (${types.map(() => "?").join(",")})
        ${before ? "AND updated_at<?" : ""}
        ORDER BY updated_at DESC LIMIT ?`)
@@ -2088,9 +2303,13 @@ async function handleNotify(req, env, url) {
         "SELECT id,name,username FROM users WHERE id=? OR username=? LIMIT 1")
         .bind(authorId, authorId).first().catch(() => null);
       if (!user) return json({ error: "用户不存在" }, 404);
-      await ensureStockForUser(env, user.id).catch(() => {});
+      scheduleTrafficMaintenance(env, ctx, user.id);
     }
-    return json({ ok: true, stats: await statsFor(env, user) });
+    const stats = await statsFor(env, user);
+    if (user.id !== me.id) {
+      delete stats.seedFollowers; delete stats.realFollowers;
+    }
+    return json({ ok: true, stats });
   }
   if (p === "/api/notify/profile-visit" && req.method === "POST") {
     const b = await req.json().catch(() => ({}));
@@ -2098,9 +2317,18 @@ async function handleNotify(req, env, url) {
       "SELECT id FROM users WHERE id=? OR username=? LIMIT 1")
       .bind(String(b.authorId || ""), String(b.authorId || ""))
       .first().catch(() => null);
-    if (target && target.id !== me.id)
-      await recordEvent(env, target.id, null, "profile_visit", 1,
-        Date.now(), "个人主页");
+    if (target && target.id !== me.id) {
+      // One counted visit per visitor per ET day (anti-refresh刷）.
+      const dayStart = etWallToEpoch(etDayIdx(Date.now()));
+      const seen = await env.DB.prepare(
+        `SELECT COUNT(*) n FROM stats_events WHERE user_id=?
+         AND kind='profile_visit' AND source=? AND at>=?`)
+        .bind(target.id, `visit:${me.id}`, dayStart).first()
+        .catch(() => ({ n: 0 }));
+      if (!seen?.n)
+        await recordEvent(env, target.id, null, "profile_visit", 1,
+          Date.now(), `visit:${me.id}`);
+    }
     return json({ ok: true });
   }
   const creatorWorks = async () => (await env.DB.prepare(
@@ -2144,12 +2372,12 @@ async function handleNotify(req, env, url) {
       .bind(me.id, workId).all()
       .catch(() => ({ results: [] }))).results || [];
     const nowMs = Date.now();
-    const rows = allRows.filter((e) =>
-      e.at >= nowMs - 2 * days * 86400e3);
+    const rows = allRows; // dailyWindow inside aggregateEvents cuts
     const phase = workPhase(work.created_at, allRows, nowMs);
     const first7Rows = allRows.filter((e) =>
       e.at >= phase.publishAt && e.at < phase.freezeAt);
-    const first7 = aggregateEvents(first7Rows, 7, phase.freezeAt);
+    const first7 = aggregateEvents(first7Rows, 7, phase.freezeAt,
+      { daily: false });
     const profileVisits = allRows
       .filter((e) => e.kind === "profile_visit")
       .reduce((a, e) => a + (e.amount || 0), 0);
@@ -2166,10 +2394,11 @@ async function handleNotify(req, env, url) {
   if (p === "/api/notify/creator" && req.method === "GET") {
     const days = url.searchParams.get("days") === "30" ? 30 : 7;
     const works = await creatorWorks();
+    const win = dailyWindow(Date.now(), days);
     const rows = (await env.DB.prepare(
       `SELECT kind,amount,at,source,work_id FROM stats_events
-       WHERE user_id=? AND at>=?`)
-      .bind(me.id, Date.now() - 2 * days * 86400e3).all()
+       WHERE user_id=? AND at>=? AND at<?`)
+      .bind(me.id, win.prevFromAt, win.toAt).all()
       .catch(() => ({ results: [] }))).results || [];
     const agg = aggregateEvents(rows, days);
     const stats = await statsFor(env, me);
@@ -2199,6 +2428,7 @@ async function handleNotify(req, env, url) {
        WHERE sf.user_id=? GROUP BY sf.work_id ORDER BY n DESC LIMIT 10`)
       .bind(me.id).all().catch(() => ({ results: [] }))).results || [];
     return json({ ok: true, days, category: dominant,
+      dataWindow: agg.dataWindow,
       overview: { ...totals,
         completeRate: totals.views
           ? totals.completes / totals.views : 0,
@@ -2254,6 +2484,7 @@ function validateAnalysis(rec) {
   if (!rec.summary?.oneLine || !rec.summary?.full) return "summary required";
   if (!Array.isArray(rec.timeline)) return "timeline required";
   for (const s of rec.timeline) {
+    if (!s || typeof s !== "object") return "timeline segment invalid";
     if (!Number.isFinite(s.t0) || !Number.isFinite(s.t1) || s.t1 < s.t0)
       return "timeline segment times invalid";
     if (!s.visual && !s.spoken && !s.onscreen)
@@ -2319,6 +2550,18 @@ async function enqueueAnalysis(env, workId, opts = {}) {
   return true;
 }
 
+// formal133: analysis of a private/unapproved user work is owner-
+// only; seed/library ids (no user_works row) stay readable.
+async function analysisVisible(env, id, user) {
+  try {
+    const w = await env.DB.prepare(
+      "SELECT user_id,status,visibility FROM user_works WHERE id=?")
+      .bind(id).first();
+    if (!w) return true;
+    if (user && w.user_id === user.id) return true;
+    return w.status === "approved" && w.visibility === "公开";
+  } catch { return true; }
+}
 async function handleAiAnalysis(req, env, url) {
   if (!url.pathname.startsWith("/api/ai/")) return null;
   if (!env?.DB) return json({ error: "db unavailable" }, 503);
@@ -2332,6 +2575,10 @@ async function handleAiAnalysis(req, env, url) {
   if (req.method === "GET" && url.pathname === "/api/ai/analysis") {
     const id = url.searchParams.get("id") || "";
     if (!aiWorkIdOk(id)) return json({ error: "id invalid" }, 400);
+    const viewer = req.headers.get("authorization")
+      ? await authUser(env, req) : null;
+    if (!(await analysisVisible(env, id, viewer)))
+      return json({ error: "作品不存在" }, 404);
     const row = await env.DB.prepare(
       "SELECT version,status,record_json,updated_at FROM ai_analysis WHERE work_id=?")
       .bind(id).first();
@@ -2339,7 +2586,10 @@ async function handleAiAnalysis(req, env, url) {
       try {
         return json({ ok: true, status: "ready", version: row.version,
           record: JSON.parse(row.record_json) });
-      } catch { /* fall through to pending */ }
+      } catch {
+        await enqueueAnalysis(env, id, { trigger: "ask" }).catch(() => {});
+        return json({ ok: true, status: "pending", queueStatus: "queued" });
+      }
     }
     const q = await env.DB.prepare(
       "SELECT status,priority FROM ai_analysis_queue WHERE work_id=?")
@@ -2351,8 +2601,12 @@ async function handleAiAnalysis(req, env, url) {
   // First ask / publish-approve enqueue; idempotent.
   if (req.method === "POST" &&
       url.pathname === "/api/ai/analysis/trigger") {
+    const me = await authUser(env, req);
+    if (!me) return json({ error: "未登录" }, 401);
     const b = await req.json().catch(() => ({}));
     if (!aiWorkIdOk(b.id)) return json({ error: "id invalid" }, 400);
+    if (!(await analysisVisible(env, b.id, me)))
+      return json({ error: "作品不存在" }, 404);
     const row = await env.DB.prepare(
       "SELECT status FROM ai_analysis WHERE work_id=? AND status='ready'")
       .bind(b.id).first();
@@ -2365,7 +2619,7 @@ async function handleAiAnalysis(req, env, url) {
   if (req.method === "GET" && url.pathname === "/api/ai/admin/queue") {
     if (!admin()) return json({ error: "forbidden" }, 403);
     const limit = Math.min(100,
-      Math.max(1, Number(url.searchParams.get("limit")) || 20));
+      Math.max(1, Math.floor(Number(url.searchParams.get("limit"))) || 20));
     const rows = await env.DB.prepare(
       `SELECT work_id,priority,trigger_src,attempts,created_at
        FROM ai_analysis_queue WHERE status='queued'
@@ -2636,8 +2890,9 @@ async function handleMusic(req, env, url, fetchImpl = fetch) {
   if (url.pathname === "/api/music/originals") {
     if (req.method !== "GET") return null;
     const limit = Math.min(500, Math.max(1,
-      Number(url.searchParams.get("limit")) || 200));
-    const offset = Math.max(0, Number(url.searchParams.get("offset")) || 0);
+      Math.floor(Number(url.searchParams.get("limit"))) || 200));
+    const offset = Math.min(10000, Math.max(0,
+      Math.floor(Number(url.searchParams.get("offset"))) || 0));
     let rows = [];
     try {
       const q = await env.DB.prepare(
@@ -2651,7 +2906,9 @@ async function handleMusic(req, env, url, fetchImpl = fetch) {
          ORDER BY w.created_at DESC LIMIT ? OFFSET ?`)
         .bind(limit, offset).all();
       rows = q.results || [];
-    } catch { rows = []; }
+    } catch {
+      return json({ ok: false, error: "乐库暂时拉不到" }, 502);
+    }
     const tracks = [];
     for (const r of rows) {
       const isVideo = String(r.media_type || "").startsWith("video/") &&
@@ -2661,7 +2918,7 @@ async function handleMusic(req, env, url, fetchImpl = fetch) {
         try { previewUrl = String(
           JSON.parse(r.music || "null")?.previewUrl || ""); } catch {}
       }
-      if (!previewUrl) continue;
+      if (!/^(\/media\/|https:\/\/)/.test(previewUrl)) continue;
       const author = String(r.author || "奈索拉用户").slice(0, 40);
       tracks.push({ id: `orig-user-${r.id}`,
         title: `${author}的作品原声`, artist: author,
@@ -2714,6 +2971,19 @@ const SYNC_MAX_TEXT = 500, MAX_BATCH = 50, PUSH_PER_MIN = 30;
 const syncIdOk = (s) => typeof s === "string" && s.length >= 1 && s.length <= 128 &&
   !/[\s\x00-\x1f]/.test(s);
 
+// formal133: private/unapproved user works are invisible to sync
+// (comments/danmaku/reactions/counts) except to their owner.
+// Seed/library keys have no user_works row and stay public.
+async function workVisible(env, itemKey, user) {
+  try {
+    const w = await env.DB.prepare(
+      "SELECT user_id,status,visibility FROM user_works WHERE id=?")
+      .bind(itemKey).first();
+    if (!w) return true;
+    if (user && w.user_id === user.id) return true;
+    return w.status === "approved" && w.visibility === "公开";
+  } catch { return true; }
+}
 async function countsFor(env, itemKey) {
   const r = await env.DB.prepare(
     `SELECT
@@ -2752,11 +3022,18 @@ async function handleSync(req, env, url) {
       "SELECT COUNT(*) n FROM sync_posts WHERE user_id=? AND created_at>?")
       .bind(me.id, now - 60000).first();
     if (recent.n >= PUSH_PER_MIN) return json({ error: "rate limited" }, 429);
-    const acked = [], stmts = [];
+    const acked = [], stmts = [], fresh = [];
+    const seenIds = new Set(), gateCache = new Map();
     for (const e of entries) {
       const text = String(e?.text || "").trim();
       if (!POST_KINDS.has(e?.kind) || !syncIdOk(e?.id) || !syncIdOk(e?.itemKey) ||
           !text || text.length > SYNC_MAX_TEXT) continue; // unacked: client keeps it queued
+      if (seenIds.has(e.id)) { acked.push(e.id); continue; }
+      seenIds.add(e.id);
+      if (!gateCache.has(e.itemKey))
+        gateCache.set(e.itemKey, await workVisible(env, e.itemKey, me));
+      if (!gateCache.get(e.itemKey)) { acked.push(e.id); continue; }
+      fresh.push(e);
       stmts.push(env.DB.prepare(
         `INSERT INTO sync_posts(id,user_id,client_id,kind,item_key,text,color,reply_to,client_at,created_at)
          VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id,client_id) DO NOTHING`)
@@ -2766,33 +3043,23 @@ async function handleSync(req, env, url) {
               Number.isFinite(e.at) ? e.at : null, now));
       acked.push(e.id);
     }
-    // Idempotency: a retried push must not re-notify or recount.
-    // Snapshot which client ids already exist before inserting.
-    const existing = new Set();
-    try {
-      const ids = entries.map((e) => e?.id).filter((id) => syncIdOk(id));
-      if (ids.length) {
-        const rows = (await env.DB.prepare(
-          `SELECT client_id FROM sync_posts WHERE user_id=?
-           AND client_id IN (${ids.map(() => "?").join(",")})`)
-          .bind(me.id, ...ids).all()).results || [];
-        for (const r of rows) existing.add(r.client_id);
-      }
-    } catch {}
-    if (stmts.length) await env.DB.batch(stmts);
-    // formal129: real comment/danmaku -> notification pipeline
-    // (owner + reply target + @mentions), same owner as seed heat.
-    try {
+    // Idempotency (formal133): insert one by one and notify ONLY
+    // rows actually inserted (meta.changes) — snapshot-then-batch
+    // double-notified on retries/concurrency and swallowed errors.
+    const inserted = [];
+    for (let i = 0; i < stmts.length; i++) {
+      const r = await stmts[i].run();
+      if (r?.meta?.changes) inserted.push(fresh[i]);
+    }
+    if (inserted.length) {
       await ensureNotify(env);
-      for (const e of entries) {
-        const text = String(e?.text || "").trim();
-        if (!POST_KINDS.has(e?.kind) || !syncIdOk(e?.id) ||
-            !syncIdOk(e?.itemKey) || !text || existing.has(e.id)) continue;
+      for (const e of inserted) {
+        const text = String(e.text || "").trim();
         await notifyRealEvent(env, { actor: me, type: e.kind,
           workId: e.itemKey, text, commentId: `${me.id}:${e.id}`,
           replyTo: syncIdOk(e.replyTo) ? e.replyTo : "" });
       }
-    } catch {}
+    }
     return json({ ok: true, acked });
   }
 
@@ -2801,8 +3068,11 @@ async function handleSync(req, env, url) {
     if (!syncIdOk(itemKey)) return json({ error: "itemKey required" }, 400);
     const { user, error } = await maybeAuth(env, req);
     if (error) return error;
+    if (!(await workVisible(env, itemKey, user)))
+      return json({ error: "作品不存在" }, 404);
     const kind = url.searchParams.get("kind");
-    const limit = Math.min(200, Math.max(1, Number(url.searchParams.get("limit")) || 100));
+    const limit = Math.min(200, Math.max(1,
+      Math.floor(Number(url.searchParams.get("limit"))) || 100));
     const before = Number(url.searchParams.get("before")) || null;
     try { await ensureNotify(env); } catch {}
     const rows = (await env.DB.prepare(
@@ -2829,17 +3099,21 @@ async function handleSync(req, env, url) {
     const body = await req.json().catch(() => ({}));
     if (!REACT_KINDS.has(body.kind) || !syncIdOk(body.itemKey))
       return json({ error: "kind/itemKey invalid" }, 400);
-    if (body.on)
-      await env.DB.prepare(
-        `INSERT INTO sync_reactions(user_id,item_key,kind,created_at) VALUES(?,?,?,?)
-         ON CONFLICT(user_id,item_key,kind) DO NOTHING`)
-        .bind(me.id, body.itemKey, body.kind, Date.now()).run();
-    else
-      await env.DB.prepare(
-        "DELETE FROM sync_reactions WHERE user_id=? AND item_key=? AND kind=?")
-        .bind(me.id, body.itemKey, body.kind).run();
-    try { await notifyRealEvent(env, { actor: me, type: body.kind,
-      workId: body.itemKey, on: !!body.on }); } catch {}
+    if (!(await workVisible(env, body.itemKey, me)))
+      return json({ error: "作品不存在" }, 404);
+    // formal133: notify/count ONLY on a real state change — replayed
+    // on:true used to bump likes/heat/notifications every call.
+    const r = body.on
+      ? await env.DB.prepare(
+          `INSERT INTO sync_reactions(user_id,item_key,kind,created_at) VALUES(?,?,?,?)
+           ON CONFLICT(user_id,item_key,kind) DO NOTHING`)
+          .bind(me.id, body.itemKey, body.kind, Date.now()).run()
+      : await env.DB.prepare(
+          "DELETE FROM sync_reactions WHERE user_id=? AND item_key=? AND kind=?")
+          .bind(me.id, body.itemKey, body.kind).run();
+    if (r?.meta?.changes)
+      await notifyRealEvent(env, { actor: me, type: body.kind,
+        workId: body.itemKey, on: !!body.on });
     return json({ ok: true, kind: body.kind, on: !!body.on,
                   counts: await countsFor(env, body.itemKey) });
   }
@@ -2848,21 +3122,22 @@ async function handleSync(req, env, url) {
     const me = await authUser(env, req);
     if (!me) return json({ error: "未登录" }, 401);
     const body = await req.json().catch(() => ({}));
-    if (!syncIdOk(body.accountId) || body.accountId === me.id)
+    if (!syncIdOk(body.accountId) || body.accountId === me.id ||
+        body.accountId === me.username)
       return json({ error: "accountId invalid" }, 400);
-    if (body.on)
-      await env.DB.prepare(
-        `INSERT INTO user_follows(user_id,account_id,created_at) VALUES(?,?,?)
-         ON CONFLICT(user_id,account_id) DO NOTHING`)
-        .bind(me.id, body.accountId, Date.now()).run();
-    else
-      await env.DB.prepare(
-        "DELETE FROM user_follows WHERE user_id=? AND account_id=?")
-        .bind(me.id, body.accountId).run();
+    const r = body.on
+      ? await env.DB.prepare(
+          `INSERT INTO user_follows(user_id,account_id,created_at) VALUES(?,?,?)
+           ON CONFLICT(user_id,account_id) DO NOTHING`)
+          .bind(me.id, body.accountId, Date.now()).run()
+      : await env.DB.prepare(
+          "DELETE FROM user_follows WHERE user_id=? AND account_id=?")
+          .bind(me.id, body.accountId).run();
     const f = await env.DB.prepare(
       "SELECT COUNT(*) n FROM user_follows WHERE account_id=?")
       .bind(body.accountId).first();
-    try { await notifyFollow(env, me, body.accountId, !!body.on); } catch {}
+    if (r?.meta?.changes)
+      await notifyFollow(env, me, body.accountId, !!body.on);
     return json({ ok: true, accountId: body.accountId, on: !!body.on, followers: f.n });
   }
 
@@ -2885,8 +3160,11 @@ async function handleSync(req, env, url) {
     const keys = (url.searchParams.get("itemKeys") || "").split(",")
       .filter(syncIdOk).slice(0, 50);
     if (!keys.length) return json({ error: "itemKeys required" }, 400);
+    const { user, error } = await maybeAuth(env, req);
+    if (error) return error;
     const counts = {};
-    for (const k of keys) counts[k] = await countsFor(env, k);
+    for (const k of keys)
+      if (await workVisible(env, k, user)) counts[k] = await countsFor(env, k);
     return json({ ok: true, counts });
   }
 
@@ -3039,7 +3317,7 @@ function parseSwitch(v) {
   const s = String(v).trim();
   if (s.startsWith("{")) {
     try { const o = JSON.parse(s); return { ...o, active: !!o.active }; }
-    catch { return null; }
+    catch { return { active: true, parseError: true }; } // fail-closed
   }
   return { active: /^(1|true|on|yes|active)$/i.test(s) };
 }
@@ -3070,14 +3348,14 @@ async function handleHealthMaintenance(req, env, url) {
   if (url.pathname === "/api/health") {
     if (req.method !== "GET") return null;
     const c = await env.DB.prepare(
-      "SELECT (SELECT COUNT(*) FROM users) u").first();
+      "SELECT (SELECT COUNT(*) FROM users) u").first().catch(() => null);
     let posts = 0;
     try {
       const p = await env.DB.prepare(
         "SELECT COUNT(*) n FROM posts").first();
       posts = p?.n || 0;
     } catch { /* legacy posts table absent in candidate schema */ }
-    return json({ ok: true, app: "nexora-account", users: c.u, posts,
+    return json({ ok: true, app: "nexora-account", users: c?.u ?? null, posts,
       maintenance: {
         cn: { active: maintenanceState(env, "cn").active },
         global: { active: maintenanceState(env, "global").active } } });
@@ -3092,13 +3370,19 @@ function maintenanceGate(req, env, url) {
       url.pathname === "/api/maintenance") return null;
   if (!url.pathname.startsWith("/api/") &&
       !url.pathname.startsWith("/media/")) return null;
-  // Authorized media-upload channel stays open during maintenance.
+  // Authorized upload/admin channels stay open during maintenance
+  // (path-scoped, formal133 — secret no longer bypasses every API).
   if (env?.MEDIA_UPLOAD_SECRET &&
       req.headers.get("x-media-upload-secret") ===
-        env.MEDIA_UPLOAD_SECRET) return null;
-  const edition = url.searchParams.get("edition") ||
-    req.headers.get("x-nexora-edition") || "global";
-  const st = maintenanceState(env, edition);
+        env.MEDIA_UPLOAD_SECRET &&
+      (url.pathname.startsWith("/media/") ||
+       url.pathname.includes("/admin/"))) return null;
+  // formal133: edition is client-reported, so the gate cannot trust
+  // it — if either edition is under maintenance, business APIs gate.
+  // (Edition-specific display still uses maintenanceState above.)
+  const cn = maintenanceState(env, "cn");
+  const global = maintenanceState(env, "global");
+  const st = cn.active ? cn : global;
   if (!st.active) return null;
   return json({ error: "GLOBAL_MAINTENANCE", code: "GLOBAL_MAINTENANCE",
     maintenance: st }, 503);
@@ -3122,8 +3406,10 @@ const MAX_BYTES = 2 * 1024 * 1024 * 1024; // original quality, no squeeze
 // 压缩；任一边超 7680x4320 直接拒绝，绝不降画质代替拦截。Worker
 // 解不了媒体帧，尺寸由客户端实测上报、服务端在此复核拦截。
 const MAX_W = 7680, MAX_H = 4320;
-const exceeds8K = (w, h) =>
-  Number(w) > MAX_W || Number(h) > MAX_H;
+const exceeds8K = (w, h) => {
+  const a = Number(w) || 0, b = Number(h) || 0;
+  return Math.max(a, b) > MAX_W || Math.min(a, b) > MAX_H;
+};
 const KINDS = { video: "media-v1", image: "media-v1", gif: "media-v1", cover: "covers-v1" };
 // formal123: gallery files are not only mp4/jpg — mkv/3gp/avi and
 // heic/heif/gif/avif originals upload as-is (no transcode squeeze).
@@ -3159,15 +3445,25 @@ const workKind = (r) => !r.media_key ? "text"
 // kinds with kind/mediaUrls/coverUrl/music complete; image/gif
 // cover falls back to the first media itself so profile grids
 // never render a blank cell for a coverless picture work.
+// formal133 health: media_keys/tags/music are TEXT in D1; one
+// legacy/corrupt row must never 500 the whole list (same class as
+// the formal131 tags crash). One safe parser for every TEXT-JSON
+// column in this file.
+const safeJsonArr = (v) => {
+  if (Array.isArray(v)) return v;
+  try { const p = JSON.parse(v || "[]"); return Array.isArray(p) ? p : []; }
+  catch { return []; }
+};
 const workRow = (r) => {
   const kind = workKind(r);
-  const mediaUrls = JSON.parse(r.media_keys || "[]")
+  const mediaUrls = safeJsonArr(r.media_keys)
+    .filter((k) => typeof k === "string" && k)
     .map((k) => `/media/${r.provider}/${k}`);
   if (!mediaUrls.length && r.media_key)
     mediaUrls.push(`/media/${r.provider}/${r.media_key}`);
   return {
     id: r.id, title: r.title, desc: r.desc, topic: r.topic,
-    tags: JSON.parse(r.tags || "[]"), author: r.author,
+    tags: safeJsonArr(r.tags), author: r.author,
     authorId: r.author_id, provider: r.provider,
     featured: !!r.featured, status: r.status || "approved",
     visibility: r.visibility || "公开",
@@ -3216,14 +3512,14 @@ const WORK_COLS = `w.id,w.title,w.desc,w.topic,w.tags,w.media_key,
   u.name author,u.username author_id`;
 const WORK_JOIN = `FROM user_works w JOIN users u ON u.id=w.user_id
   LEFT JOIN work_stats s ON s.work_id=w.id`;
-async function handlePublish(req, env, url, fetchImpl) {
+async function handlePublish(req, env, url, fetchImpl, ctx) {
   const p = url.pathname;
   if (!p.startsWith("/api/publish")) return null;
   if (req.method === "OPTIONS") return json({ ok: true });
   await ensureTable(env);
   // Public pool feed: approved works only, newest first.
   if (p === "/api/publish/works" && req.method === "GET") {
-    try { await ensureNotify(env); await settleDue(env); } catch {}
+    scheduleTrafficMaintenance(env, ctx);
     const rows = await env.DB.prepare(
       `SELECT ${WORK_COLS} ${WORK_JOIN}
        WHERE w.status='approved' AND w.visibility='公开'
@@ -3238,7 +3534,7 @@ async function handlePublish(req, env, url, fetchImpl) {
   if (p === "/api/publish/user-works" && req.method === "GET") {
     const authorId = clean(url.searchParams.get("authorId"), 64);
     if (!authorId) return json({ error: "authorId 必填" }, 400);
-    try { await ensureNotify(env); await settleDue(env); } catch {}
+    scheduleTrafficMaintenance(env, ctx);
     const rows = await env.DB.prepare(
       `SELECT ${WORK_COLS} ${WORK_JOIN}
        WHERE w.status='approved' AND w.visibility='公开'
@@ -3269,19 +3565,7 @@ async function handlePublish(req, env, url, fetchImpl) {
          JOIN users u ON u.id=w.user_id WHERE w.status=?
          ORDER BY w.created_at ASC LIMIT 100`).bind(st).all();
       return json({ ok: true, status: st, works: (rows.results || [])
-        .map((r) => ({ id: r.id, title: r.title, desc: r.desc,
-          topic: r.topic, declaration: r.declaration,
-          visibility: r.visibility, featured: !!r.featured,
-          author: r.author, authorId: r.author_id, kind: workKind(r),
-          mediaType: r.media_type || "", desc: r.desc,
-          videoUrl: workKind(r) === "video" && r.media_key
-            ? `/media/${r.provider}/${r.media_key}` : "",
-          mediaUrl: r.media_key ? `/media/${r.provider}/${r.media_key}` : "",
-          mediaUrls: JSON.parse(r.media_keys || "[]")
-            .map((k) => `/media/${r.provider}/${k}`),
-          coverUrl: r.cover_key ? `/media/${r.provider}/${r.cover_key}` : "",
-          music: (() => { try { return JSON.parse(r.music || "null"); } catch { return null; } })(),
-          createdAt: r.created_at })) });
+        .map((r) => ({ ...workRow(r), declaration: r.declaration || "" })) });
     }
     // formal127: orphan cleanup — publish attempts that died before
     // complete stay status='uploading' forever with no way out.
@@ -3317,6 +3601,7 @@ async function handlePublish(req, env, url, fetchImpl) {
           st === "rejected" ? clean(b.reason, 200) : "",
           Date.now(), am[1]).run();
       if (!r?.meta?.changes) return json({ error: "不在审核队列" }, 409);
+      let degraded = null;
       if (st === "approved") try {
         const w = await env.DB.prepare(
           "SELECT * FROM user_works WHERE id=?").bind(am[1]).first();
@@ -3324,8 +3609,9 @@ async function handlePublish(req, env, url, fetchImpl) {
         // Formal130: approved work enters AI analysis queue at once.
         await enqueueAnalysis(env, am[1],
           { trigger: "publish", featured: !!b.featured });
-      } catch {}
+      } catch (e) { degraded = String(e?.message || e).slice(0, 200); }
       return json({ ok: true, workId: am[1], status: st,
+        ...(degraded ? { degraded } : {}),
         featured: st === "approved" && !!b.featured });
     }
     return json({ error: "not found" }, 404);
@@ -3338,8 +3624,7 @@ async function handlePublish(req, env, url, fetchImpl) {
   // Strictly separate from the public user-works endpoint above,
   // which only ever serves approved+公开 to other people.
   if (p === "/api/publish/my-works" && req.method === "GET") {
-    try { await ensureStockForUser(env, me.id);
-      await settleDue(env); } catch {}
+    scheduleTrafficMaintenance(env, ctx, me.id);
     const rows = await env.DB.prepare(
       `SELECT ${WORK_COLS} ${WORK_JOIN}
        WHERE w.user_id=?
@@ -3365,8 +3650,8 @@ async function handlePublish(req, env, url, fetchImpl) {
         return json({ error: "最多置顶3条，先取消一条再置顶" }, 409);
     }
     await env.DB.prepare(
-      "UPDATE user_works SET pinned=?,updated_at=? WHERE id=?")
-      .bind(b.pinned ? 1 : 0, Date.now(), pinM[1]).run();
+      "UPDATE user_works SET pinned=?,updated_at=? WHERE id=? AND user_id=?")
+      .bind(b.pinned ? 1 : 0, Date.now(), pinM[1], me.id).run();
     return json({ ok: true, workId: pinM[1], pinned: !!b.pinned });
   }
   // formal132: own-work 公开/私密 switch (bottom bar). Owner only,
@@ -3390,6 +3675,16 @@ async function handlePublish(req, env, url, fetchImpl) {
     const out = await setWorkVisibility(env, work, visibility);
     return json({ ok: true, ...out });
   }
+  // formal133 health: owner abandons a failed upload so no
+  // uploading orphan row accumulates per retry. Uploading only —
+  // review/approved/rejected can never be deleted through here.
+  const abM = p.match(/^\/api\/publish\/([\w-]+)\/abandon$/);
+  if (abM && req.method === "POST") {
+    const r = await env.DB.prepare(
+      "DELETE FROM user_works WHERE id=? AND user_id=? AND status='uploading'")
+      .bind(abM[1], me.id).run();
+    return json({ ok: true, deleted: r?.meta?.changes || 0 });
+  }
   if (p === "/api/publish/init" && req.method === "POST") {
     const b = await req.json().catch(() => ({}));
     if (!clean(b.title, 80).trim()) return json({ error: "标题不能为空" }, 400);
@@ -3405,7 +3700,9 @@ async function handlePublish(req, env, url, fetchImpl) {
         "SELECT verified_at FROM users WHERE id=?").bind(me.id).first();
       if (vu && !vu.verified_at)
         return json({ error: "先完成真人认证再发作品" }, 403);
-    } catch {}
+    } catch {
+      return json({ error: "认证状态没查到，稍后再发" }, 503);
+    }
     const id = "w-" + [...crypto.getRandomValues(new Uint8Array(9))]
       .map((x) => x.toString(16).padStart(2, "0")).join("");
     const now = Date.now();
@@ -3418,7 +3715,9 @@ async function handlePublish(req, env, url, fetchImpl) {
       bpm: Math.min(240, Math.max(0, Number(bm.bpm) || 0)),
       notes: (Array.isArray(bm.notes) ? bm.notes : []).slice(0, 16)
         .map((n) => Math.min(4000, Math.max(0, Number(n) || 0))),
-      previewUrl: clean(bm.previewUrl, 500), workTitle: clean(bm.workTitle, 80),
+      previewUrl: /^(\/media\/|https:\/\/)/.test(clean(bm.previewUrl, 500))
+        ? clean(bm.previewUrl, 500) : "",
+      workTitle: clean(bm.workTitle, 80),
       settings: { original: bm.settings?.original !== false,
         enabled: bm.settings?.enabled !== false,
         volume: Math.min(100, Math.max(0,
@@ -3428,10 +3727,10 @@ async function handlePublish(req, env, url, fetchImpl) {
       status,created_at,updated_at,music) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
       .bind(id, me.id, clean(b.title, 80), clean(b.desc, 5000),
         clean(b.topic || b.partition || "日常", 40),
-        JSON.stringify((b.tags || []).slice(0, 20).map((t) => clean(t, 40))),
+        JSON.stringify((Array.isArray(b.tags) ? b.tags : []).slice(0, 20).map((t) => clean(t, 40))),
         clean(b.partition, 40), clean(b.copyright, 10), clean(b.source, 200),
         clean(b.declaration, 80), clean(b.city, 40),
-        clean(b.visibility || "公开", 10), PUBLISH_PROVIDER,
+        b.visibility === "仅自己" ? "仅自己" : "公开", PUBLISH_PROVIDER,
         "uploading", now, now, music).run();
     return json({ ok: true, workId: id, provider: PUBLISH_PROVIDER });
   }
@@ -3441,13 +3740,21 @@ async function handlePublish(req, env, url, fetchImpl) {
     "SELECT * FROM user_works WHERE id=? AND user_id=?")
     .bind(m[1], me.id).first();
   if (!work) return json({ error: "作品不存在" }, 404);
+  // formal133: approved/review works cannot swap media or re-enter
+  // review (审核绕过）; complete is idempotent once in review.
+  if (m[2] === "media" && work.status && work.status !== "uploading")
+    return json({ error: "作品已进入审核，不能再改文件" }, 409);
   if (m[2] === "complete" && req.method === "POST") {
+    if (work.status === "review" || work.status === "approved")
+      return json({ ok: true, workId: work.id, status: work.status });
+    if (work.status && work.status !== "uploading")
+      return json({ error: "作品状态不对，不能投稿" }, 409);
     if (!work.media_key) {
       // Text work: no media, desc is the work — straight to review.
       if (!clean(work.desc, 5000).trim())
         return json({ error: "还没上传文件" }, 400);
       await env.DB.prepare(
-        "UPDATE user_works SET status='review',updated_at=? WHERE id=?")
+        "UPDATE user_works SET status='review',updated_at=? WHERE id=? AND status='uploading'")
         .bind(Date.now(), work.id).run();
       return json({ ok: true, workId: work.id, status: "review" });
     }
@@ -3490,14 +3797,14 @@ async function handlePublish(req, env, url, fetchImpl) {
     if (!res.ok) return json({ error: "上传到仓失败", status: res.status }, 502);
     if (kind === "cover") {
       await env.DB.prepare(
-        "UPDATE user_works SET cover_key=?,updated_at=? WHERE id=?")
+        "UPDATE user_works SET cover_key=?,updated_at=? WHERE id=? AND status='uploading'")
         .bind(key, Date.now(), work.id).run();
     } else {
-      const keys = JSON.parse(work.media_keys || "[]");
+      const keys = safeJsonArr(work.media_keys);
       keys[index] = key;
       await env.DB.prepare(
         `UPDATE user_works SET media_key=?,media_keys=?,media_type=?,
-         size=?,updated_at=? WHERE id=?`)
+         size=?,updated_at=? WHERE id=? AND status='uploading'`)
         .bind(keys[0] || key, JSON.stringify(keys.filter(Boolean)),
           index === 0 ? type : (work.media_type || type),
           len, Date.now(), work.id).run();
@@ -3877,18 +4184,27 @@ function createSelfieVerify({ json, authUser, sha256, s3Fetch }) {
           .bind(id).first();
         if (!row?.object_key && !row?.payload_enc)
           return json({ error: "not found" }, 404);
-        const key = await imageKey(env);
+        const sinceSubmit = Date.now() - 24 * 3600 * 1000;
+      const used = await env.DB.prepare(
+        `SELECT COUNT(*) AS c FROM selfie_verify WHERE user_id=?
+         AND created_at>? AND status IN (${COUNTED})`)
+        .bind(me.id, sinceSubmit).first();
+      if ((used?.c || 0) >= MAX_PER_DAY)
+        return json({ error: "今日已成功提交3次认证，明天再试" }, 429);
+      const key = await imageKey(env);
         if (!key) return json({ error: "image key not wired" }, 503);
-        let iv, data;
-        if (row.payload_enc) ({ iv, data } = JSON.parse(row.payload_enc));
-        else {
-          const res = await s3Fetch(env, "b2", "GET", row.object_key, {});
-          if (!res?.ok) return json({ error: "image missing" }, 410);
-          ({ iv, data } = await res.json());
-        }
-        const plain = await crypto.subtle.decrypt(
-          { name: "AES-GCM", iv: unb64(iv) }, key, unb64(data));
-        const payload = JSON.parse(new TextDecoder().decode(plain));
+        let iv, data, payload;
+        try {
+          if (row.payload_enc) ({ iv, data } = JSON.parse(row.payload_enc));
+          else {
+            const res = await s3Fetch(env, "b2", "GET", row.object_key, {});
+            if (!res?.ok) return json({ error: "image missing" }, 410);
+            ({ iv, data } = await res.json());
+          }
+          const plain = await crypto.subtle.decrypt(
+            { name: "AES-GCM", iv: unb64(iv) }, key, unb64(data));
+          payload = JSON.parse(new TextDecoder().decode(plain));
+        } catch { return json({ error: "image unreadable" }, 410); }
         // 只回帧与动作码，no-store 由 json 层/网关加；审核端看完即弃。
         return json({ ok: true, id: row.id, actions: payload.actions,
           frames: payload.frames, submittedAt: payload.at });
@@ -4003,6 +4319,11 @@ function createSelfieVerify({ json, authUser, sha256, s3Fetch }) {
       if ((n?.c || 0) >= MAX_PER_DAY)
         return json({ error: "今日已成功提交3次认证，明天再试（失败和未提交不计次数）",
           attemptsUsed: n.c, attemptsRemaining: 0 }, 429);
+      // formal133: at most one live issued challenge per account —
+      // hoarding challenges bypassed the daily cap.
+      await env.DB.prepare(
+        `UPDATE selfie_verify SET status='expired'
+         WHERE user_id=? AND status='issued'`).bind(me.id).run();
       const actions = makeActionSequence();
       const id = "sv-" + [...crypto.getRandomValues(new Uint8Array(8))]
         .map((x) => x.toString(16).padStart(2, "0")).join("");
@@ -4026,7 +4347,9 @@ function createSelfieVerify({ json, authUser, sha256, s3Fetch }) {
         return json({ error: "挑战无效，请重新获取" }, 409);
       if (row.expires_at < Date.now())
         return json({ error: "挑战已过期，请重新获取" }, 410);
-      const codes = (body.actions || []).map((a) => String(a?.code || a));
+      if (!Array.isArray(body.actions))
+        return json({ error: "动作序列不匹配" }, 400);
+      const codes = body.actions.map((a) => String(a?.code || a));
       if ((await sha256(codes.join(","))) !== row.actions_hash)
         return json({ error: "动作序列不匹配" }, 400);
       const frames = Array.isArray(body.frames) ? body.frames : [];
@@ -4063,10 +4386,14 @@ function createSelfieVerify({ json, authUser, sha256, s3Fetch }) {
       if (!res?.ok) res = await s3Fetch(env, "b2", "PUT", objectKey, {
         body: payload, headers: { "content-type": "application/json" } });
       const stored = !!res?.ok;
-      await env.DB.prepare(`UPDATE selfie_verify SET status='pending',
-        object_key=?,payload_enc=?,frame_count=?,total_bytes=? WHERE id=?`)
+      const claim = await env.DB.prepare(
+        `UPDATE selfie_verify SET status='pending',
+         object_key=?,payload_enc=?,frame_count=?,total_bytes=?
+         WHERE id=? AND status='issued'`)
         .bind(stored ? objectKey : null, stored ? null : payload,
           frames.length, total, row.id).run();
+      if (!claim?.meta?.changes)
+        return json({ error: "挑战无效，请重新获取" }, 409);
       return json({ ok: true, status: "pending",
         note: "已提交审核，审核后原图删除，只保留认证结论" });
     }
@@ -4093,19 +4420,20 @@ const handleVerify = createSelfieVerify({ json, authUser, sha256, s3Fetch });
 // always pass), then each handler owns its routes and returns null
 // for anything else. handleAccount last also answers OPTIONS (CORS
 // preflight) for every route above.
-export default { async fetch(req, env) {
+export default { async fetch(req, env, ctx) {
   const url = new URL(req.url);
+  try {
   return maintenanceGate(req, env, url) ||
     (await handleHealthMaintenance(req, env, url)) ||
     (await handleMedia(req, env, url)) ||
-    (await handlePublish(req, env, url)) ||
+    (await handlePublish(req, env, url, undefined, ctx)) ||
     (await handleLocation(req, env, url)) ||
     (await handlePlaza(req, env, url)) ||
     (await handleHot(req, url)) ||
     (await handleTranslate(req, env, url)) ||
     (await handleProxy(req, url)) ||
     (await handleMusic(req, env, url)) ||
-    (await handleNotify(req, env, url)) ||
+    (await handleNotify(req, env, url, ctx)) ||
     (await handleAiAnalysis(req, env, url)) ||
     (await handleSync(req, env, url)) ||
     (await handleDm(req, env, url)) ||
@@ -4113,6 +4441,13 @@ export default { async fetch(req, env) {
     (await handleAccount(req, env, url)) ||
     new Response(JSON.stringify({ error: "not found" }), { status: 404,
       headers: { "content-type": "application/json" } });
+  } catch (e) {
+    // formal133: one JSON 500 + CORS instead of a bare Worker error
+    // the client can only read as a network failure.
+    console.error("nexora worker error", url.pathname,
+      String(e?.stack || e).slice(0, 500));
+    return json({ error: "服务器开小差了，稍后再试" }, 500);
+  }
 } };
 
 export { PlazaRoom };
