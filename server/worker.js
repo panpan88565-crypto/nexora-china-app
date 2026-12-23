@@ -157,7 +157,12 @@ async function s3Fetch(env, name, method, key,
 // ---- user archive mirror (B2, US) ----------------------------------
 // AES-GCM under env.USER_ARCHIVE_KEY (base64, 32 bytes, Worker secret
 // only). Object key carries a hash of the user id, never email/name.
-const b64 = buf => btoa(String.fromCharCode(...new Uint8Array(buf)));
+const b64 = buf => { // chunked: spread on a big archive overflows the stack
+  const bytes = new Uint8Array(buf); let out = "";
+  for (let i = 0; i < bytes.length; i += 32768)
+    out += String.fromCharCode(...bytes.subarray(i, i + 32768));
+  return btoa(out);
+};
 const unb64 = s => Uint8Array.from(atob(s), ch => ch.charCodeAt(0));
 async function archiveKey(env) {
   if (!env?.USER_ARCHIVE_KEY) return null;
@@ -170,8 +175,13 @@ async function archiveKey(env) {
 }
 const userObjectKey = async uid =>
   `users/v1/${await sha256hex("nexora-user:" + uid)}.json.storageEnc`;
+// Second key by email hash: if D1 loses the users row, re-registering
+// mints a NEW uid and the uid-keyed object is unreachable. The email
+// key lets login restore the same archive into the new uid.
+const emailObjectKey = async email =>
+  `users/v1/by-email/${await sha256hex("nexora-email:" + String(email).trim().toLowerCase())}.json.storageEnc`;
 
-async function mirrorUserArchive(env, uid, archive, fetchImpl) {
+async function mirrorUserArchive(env, uid, archive, fetchImpl, email) {
   const key = await archiveKey(env);
   if (!key || !archive) return false;
   try {
@@ -181,24 +191,36 @@ async function mirrorUserArchive(env, uid, archive, fetchImpl) {
     const cipher = await crypto.subtle.encrypt(
       { name: "AES-GCM", iv }, key, plain);
     const body = JSON.stringify({ v: 1, iv: b64(iv), data: b64(cipher) });
-    const res = await s3Fetch(env, "b2", "PUT", await userObjectKey(uid),
-      { body, headers: { "content-type": "application/json" }, fetchImpl });
-    return !!res?.ok;
+    const keys = [await userObjectKey(uid)];
+    if (email) keys.push(await emailObjectKey(email));
+    let ok = false;
+    for (const k of keys) {
+      const res = await s3Fetch(env, "b2", "PUT", k,
+        { body, headers: { "content-type": "application/json" }, fetchImpl });
+      ok = !!res?.ok || ok;
+    }
+    return ok;
   } catch { return false; }
 }
 
-async function restoreUserArchive(env, uid, fetchImpl) {
+async function restoreUserArchive(env, uid, fetchImpl, email) {
   const key = await archiveKey(env);
   if (!key) return null;
   try {
-    const res = await s3Fetch(env, "b2", "GET", await userObjectKey(uid),
-      { fetchImpl });
-    if (!res?.ok) return null;
-    const { iv, data } = await res.json();
-    const plain = await crypto.subtle.decrypt(
-      { name: "AES-GCM", iv: unb64(iv) }, key, unb64(data));
-    const parsed = JSON.parse(new TextDecoder().decode(plain));
-    return parsed.uid === uid ? parsed.archive : null;
+    const keys = [await userObjectKey(uid)];
+    if (email) keys.push(await emailObjectKey(email));
+    for (const k of keys) {
+      const res = await s3Fetch(env, "b2", "GET", k, { fetchImpl });
+      if (!res?.ok) continue;
+      const { iv, data } = await res.json();
+      const plain = await crypto.subtle.decrypt(
+        { name: "AES-GCM", iv: unb64(iv) }, key, unb64(data));
+      const parsed = JSON.parse(new TextDecoder().decode(plain));
+      // uid key must match uid; email key is the D1-loss path and may
+      // carry the previous uid for the same verified login email.
+      if (parsed.uid === uid || k.includes("by-email")) return parsed.archive;
+    }
+    return null;
   } catch { return null; }
 }
 
@@ -315,19 +337,32 @@ async function auth(env, req) {
 const cleanArchive = a => {
   if (!a || typeof a !== "object") return null;
   const s = JSON.stringify(a);
-  return s.length > 512 * 1024 ? null : JSON.parse(s);
+  return s.length > 2621440 ? null : JSON.parse(s); // avatar+cover dataUrls exceed 512KB; that cap silently dropped whole archives
 };
 // Archive merge: sole owner. Sets union, timestamps max, watch history
 // merges by item (newest 300 kept). A fresh install's empty archive can
 // never overwrite the server copy — that overwrite is what wiped likes
 // and watch history on reinstall.
+const ARCHIVE_SETS = ["liked","follows","collected","watchLater","heated","disliked","shared"];
 function mergeArchive(oldA, incoming) {
   const old = oldA && typeof oldA === "object" ? oldA : {};
   const inc = incoming && typeof incoming === "object" ? incoming : {};
   const out = { ...old, ...inc };
-  for (const k of ["liked", "follows", "collected", "watchLater",
-                   "heated", "disliked"])
-    out[k] = [...new Set([...(old[k] || []), ...(inc[k] || [])])];
+  // Tombstones: removed[set][id]=at beats an older add, a newer re-add
+  // beats the tombstone. Legacy archives (no timestamps) keep union
+  // behaviour: present items count as added at 1, never wiped.
+  out.removed = {}; out.setAt = {};
+  for (const k of ARCHIVE_SETS) {
+    const at = {}, rem = {};
+    for (const src of [old, inc]) {
+      for (const id of src[k] || []) at[id] = Math.max(at[id] || 0, src.setAt?.[k]?.[id] || src[k+"At"]?.[id] || 1);
+      for (const [id, t] of Object.entries(src.removed?.[k] || {})) rem[id] = Math.max(rem[id] || 0, t || 0);
+      for (const [id, t] of Object.entries(src.setAt?.[k] || {})) at[id] = Math.max(at[id] || 0, t || 0);
+    }
+    out[k] = Object.keys(at).filter(id => at[id] >= (rem[id] || 0));
+    out.setAt[k] = Object.fromEntries(out[k].map(id => [id, at[id]]));
+    out.removed[k] = rem;
+  }
   for (const k of ["likedAt", "collectedAt"]) {
     out[k] = { ...(old[k] || {}) };
     for (const [id, at] of Object.entries(inc[k] || {}))
@@ -345,25 +380,69 @@ function mergeArchive(oldA, incoming) {
   out.watchHistory = [...byId.values()]
     .sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, 300);
   out.settings = { ...(old.settings || {}), ...(inc.settings || {}) };
+  // Wallet: an empty fresh-install wallet must never zero the server
+  // copy. Points/aiChats take max, ledger unions, signDay latest.
+  const ow = old.wallet || {}, iw = inc.wallet || {};
+  const ledger = new Map();
+  for (const e of [...(ow.ledger || []), ...(iw.ledger || [])])
+    if (e) ledger.set(JSON.stringify(e), e);
+  out.wallet = { points: Math.max(ow.points || 0, iw.points || 0),
+    aiChats: Math.max(ow.aiChats || 0, iw.aiChats || 0),
+    ledger: [...ledger.values()].slice(-200),
+    signDay: [ow.signDay || "", iw.signDay || ""].sort().at(-1) };
   out.at = Date.now();
   return out;
 }
+const archiveCounts = a => a ? Object.fromEntries(
+  [...ARCHIVE_SETS, "watchHistory"].map(k => [k, (a[k] || []).length])) : null;
 
 // D1 is the account authority; B2 (US) is the encrypted archive
 // mirror/restore source (formal45). Mirror failure never fails
 // login — D1 already holds the archive.
-async function saveArchive(env, uid, archive) {
+async function saveArchive(env, user, archive) {
   await env.DB.prepare(`INSERT INTO account_archives(user_id,archive_json,updated_at) VALUES(?,?,?)
     ON CONFLICT(user_id) DO UPDATE SET archive_json=excluded.archive_json,updated_at=excluded.updated_at`)
-    .bind(uid, JSON.stringify(archive), Date.now()).run();
-  return mirrorUserArchive(env, uid, archive);
+    .bind(user.id, JSON.stringify(archive), Date.now()).run();
+  await syncProfile(env, user, archive);
+  return mirrorUserArchive(env, user.id, archive, undefined, user.email);
 }
-async function loadArchive(env, uid) {
-  const row = await env.DB.prepare("SELECT archive_json FROM account_archives WHERE user_id=?").bind(uid).first();
+// Profile fields edited in-app live in archive.settings; mirror the
+// public ones into users so D1 is authoritative for name/奈索拉号/bio
+// and comment authorship. Username only if valid and not taken.
+async function syncProfile(env, user, archive) {
+  const st = archive?.settings || {};
+  const name = String(st.name || "").slice(0, 24);
+  const bio = String(st.bio || "").slice(0, 80);
+  let username = user.username;
+  if (/^[A-Za-z0-9_]{4,20}$/.test(st.nexoraId || "") && st.nexoraId !== user.username) {
+    const taken = await env.DB.prepare("SELECT id FROM users WHERE username=? AND id<>?")
+      .bind(st.nexoraId, user.id).first().catch(() => null);
+    if (!taken) username = st.nexoraId;
+  }
+  if (name || bio || username !== user.username)
+    await env.DB.prepare("UPDATE users SET name=?,bio=?,username=? WHERE id=?")
+      .bind(name || user.name, bio || user.bio || "", username, user.id).run().catch(() => {});
+}
+async function loadArchive(env, user) {
+  const row = await env.DB.prepare("SELECT archive_json FROM account_archives WHERE user_id=?").bind(user.id).first();
   if (row) return JSON.parse(row.archive_json);
-  const restored = await restoreUserArchive(env, uid);
-  if (restored) await saveArchive(env, uid, restored);
+  const restored = await restoreUserArchive(env, user.id, undefined, user.email);
+  if (restored) await saveArchive(env, user, restored);
   return restored;
+}
+// Own works + real comment counts: reinstall must show them again.
+// Tables may not exist on an unmigrated D1: fail-soft to empty.
+async function ownWorks(env, uid) {
+  try {
+    const rows = (await env.DB.prepare(
+      `SELECT id,title,desc,topic,tags,status,media_key,cover_key,media_type,created_at
+       FROM user_works WHERE user_id=? ORDER BY created_at DESC LIMIT 200`)
+      .bind(uid).all()).results || [];
+    const c = await env.DB.prepare(
+      `SELECT SUM(kind='comment') comments, SUM(kind='danmaku') danmaku
+       FROM sync_posts WHERE user_id=?`).bind(uid).first().catch(() => null);
+    return { works: rows, comments: c?.comments || 0, danmaku: c?.danmaku || 0 };
+  } catch { return { works: [], comments: 0, danmaku: 0 }; }
 }
 async function handleAccount(req, env, url) {
   if (req.method === "OPTIONS") return json({ ok: true });
@@ -394,13 +473,14 @@ async function handleAccount(req, env, url) {
     } else if ((await hashPw(pw, u.pw_salt)) !== u.pw_hash)
       return json({ error: "邮箱或密码不对" }, 401);
     if (u.banned) return json({ error: "账号已被限制" }, 403);
-    let archive = await loadArchive(env, u.id);
+    let archive = await loadArchive(env, u);
     const incoming = cleanArchive(body.archive);
     if (incoming) {
       archive = mergeArchive(archive, incoming);
-      await saveArchive(env, u.id, archive);
+      await saveArchive(env, u, archive);
     }
-    return json({ ok: true, created, ...(await issue(env, u.id)), user: pub(u), archive });
+    const fresh = await env.DB.prepare("SELECT * FROM users WHERE id=?").bind(u.id).first();
+    return json({ ok: true, created, ...(await issue(env, u.id)), user: pub(fresh || u), archive, counts: archiveCounts(archive), ...(await ownWorks(env, u.id)) });
   }
   if (p === "/api/me") {
     const me = await auth(env, req);
@@ -409,13 +489,27 @@ async function handleAccount(req, env, url) {
   if (p === "/api/account/archive") {
     const me = await auth(env, req);
     if (!me) return json({ error: "未登录" }, 401);
-    if (req.method === "GET")
-      return json({ ok: true, archive: await loadArchive(env, me.id) });
+    if (req.method === "GET") {
+      const archive = await loadArchive(env, me);
+      return json({ ok: true, archive, counts: archiveCounts(archive),
+        user: pub(me), ...(await ownWorks(env, me.id)) });
+    }
     const incoming = cleanArchive(body.archive);
     if (!incoming) return json({ error: "存档无效或过大" }, 400);
-    const archive = mergeArchive(await loadArchive(env, me.id), incoming);
-    await saveArchive(env, me.id, archive);
-    return json({ ok: true, archive, at: archive.at });
+    const archive = mergeArchive(await loadArchive(env, me), incoming);
+    const mirrored = await saveArchive(env, me, archive);
+    return json({ ok: true, archive, at: archive.at, mirrored, counts: archiveCounts(archive) });
+  }
+  if (p === "/api/refresh" && req.method === "POST") {
+    const rt = String(body.refreshToken || "");
+    if (!rt) return json({ error: "未登录" }, 401);
+    const row = await env.DB.prepare(`SELECT u.* FROM refresh_tokens r JOIN users u ON u.id=r.user_id
+      WHERE r.token_hash=? AND r.expires_at>? AND r.revoked_at IS NULL`)
+      .bind(await sha256(rt), Date.now()).first();
+    if (!row || row.banned) return json({ error: "未登录" }, 401);
+    await env.DB.prepare("UPDATE refresh_tokens SET revoked_at=?,last_used_at=? WHERE token_hash=?")
+      .bind(Date.now(), Date.now(), await sha256(rt)).run();
+    return json({ ok: true, ...(await issue(env, row.id)), user: pub(row) });
   }
   if (p === "/api/account/logout" && req.method === "POST") {
     const t = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
@@ -1276,6 +1370,127 @@ async function handleProxy(req, url, fetchImpl = fetch) {
   return null;
 }
 
+// ===== src/verify.js =====
+// Real-person verification (user 2026-12-23): 实拍 + 朗读随机字母/单词.
+// Sole owner. Server issues a short-lived random challenge; the client
+// films the user reading it aloud. What is stored: challenge hash,
+// result and timestamps in D1 — never a face template. The clip itself
+// is NOT stored by this module: until ASR/liveness is wired, submit
+// records the on-device transcript (if any) + clip hash/size and the
+// case goes to human review (admin, MEDIA_UPLOAD_SECRET like publish
+// admin). Approved -> users.verified_at. Design/privacy:
+// ~/workspace/nexora-account-save-verify-20261223.md
+
+
+const WORDS = ["apple", "river", "happy", "sunny", "ocean", "panda",
+  "music", "green", "hello", "world", "star", "moon", "coffee", "garden"];
+const LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ"; // no I/O ambiguity
+function makeChallenge(rand = Math.random) {
+  const letters = Array.from({ length: 4 },
+    () => LETTERS[Math.floor(rand() * LETTERS.length)]).join("");
+  const word = WORDS[Math.floor(rand() * WORDS.length)];
+  return { letters, word, prompt: `${letters} ${word}` };
+}
+const normalizeTranscript = (s) =>
+  String(s || "").toUpperCase().replace(/[^A-Z]/g, "");
+const transcriptMatches = (transcript, prompt) =>
+  normalizeTranscript(transcript) === normalizeTranscript(prompt);
+
+const TTL_MS = 5 * 60 * 1000;
+async function ensureVerifyTable(env) {
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS verify_challenges(
+    id TEXT PRIMARY KEY,user_id TEXT NOT NULL,prompt_hash TEXT NOT NULL,
+    status TEXT DEFAULT 'issued',transcript TEXT,clip_hash TEXT,
+    clip_bytes INTEGER,created_at INTEGER,expires_at INTEGER,
+    decided_at INTEGER)`).run();
+  try { await env.DB.prepare(
+    "ALTER TABLE users ADD COLUMN verified_at INTEGER").run(); } catch {}
+}
+
+async function handleVerify(req, env, url) {
+  const p = url.pathname;
+  if (!p.startsWith("/api/verify/")) return null;
+  if (p.startsWith("/api/verify/admin/")) {
+    if (!env.MEDIA_UPLOAD_SECRET)
+      return json({ error: "admin not wired" }, 503);
+    if (req.headers.get("x-media-upload-secret") !== env.MEDIA_UPLOAD_SECRET)
+      return json({ error: "unauthorized" }, 401);
+    await ensureVerifyTable(env);
+    if (p === "/api/verify/admin/queue" && req.method === "GET") {
+      const rows = (await env.DB.prepare(
+        `SELECT id,user_id,status,transcript,clip_bytes,created_at
+         FROM verify_challenges WHERE status='pending'
+         ORDER BY created_at ASC LIMIT 100`).all()).results || [];
+      return json({ ok: true, queue: rows });
+    }
+    if (p === "/api/verify/admin/decide" && req.method === "POST") {
+      const body = await req.json().catch(() => ({}));
+      const status = body.approve ? "approved" : "rejected";
+      const row = await env.DB.prepare(
+        "SELECT * FROM verify_challenges WHERE id=? AND status='pending'")
+        .bind(String(body.id || "")).first();
+      if (!row) return json({ error: "not found or decided" }, 409);
+      await env.DB.prepare(
+        "UPDATE verify_challenges SET status=?,decided_at=? WHERE id=?")
+        .bind(status, Date.now(), row.id).run();
+      if (body.approve)
+        await env.DB.prepare("UPDATE users SET verified_at=? WHERE id=?")
+          .bind(Date.now(), row.user_id).run();
+      return json({ ok: true, status });
+    }
+    return json({ error: "not found" }, 404);
+  }
+  const me = await authUser(env, req);
+  if (!me) return json({ error: "未登录" }, 401);
+  await ensureVerifyTable(env);
+  if (p === "/api/verify/challenge" && req.method === "POST") {
+    const { prompt } = makeChallenge();
+    const id = "vc-" + [...crypto.getRandomValues(new Uint8Array(8))]
+      .map(x => x.toString(16).padStart(2, "0")).join("");
+    const now = Date.now();
+    await env.DB.prepare(`INSERT INTO verify_challenges
+      (id,user_id,prompt_hash,status,created_at,expires_at)
+      VALUES(?,?,?,'issued',?,?)`)
+      .bind(id, me.id, await sha256(prompt), now, now + TTL_MS).run();
+    return json({ ok: true, id, prompt, expiresAt: now + TTL_MS,
+      instruction: "对着镜头朗读下面的字母和单词" });
+  }
+  if (p === "/api/verify/submit" && req.method === "POST") {
+    const body = await req.json().catch(() => ({}));
+    const row = await env.DB.prepare(
+      "SELECT * FROM verify_challenges WHERE id=? AND user_id=?")
+      .bind(String(body.id || ""), me.id).first();
+    if (!row || row.status !== "issued")
+      return json({ error: "挑战无效，请重新获取" }, 409);
+    if (row.expires_at < Date.now())
+      return json({ error: "挑战已过期，请重新获取" }, 410);
+    // Prompt is only stored hashed; the client echoes what it showed
+    // and we verify the echo against the hash before comparing speech.
+    if ((await sha256(String(body.prompt || ""))) !== row.prompt_hash)
+      return json({ error: "挑战不匹配" }, 400);
+    const matched = transcriptMatches(body.transcript, body.prompt);
+    await env.DB.prepare(`UPDATE verify_challenges SET status='pending',
+      transcript=?,clip_hash=?,clip_bytes=? WHERE id=?`)
+      .bind(String(body.transcript || "").slice(0, 200),
+        String(body.clipHash || "").slice(0, 128) || null,
+        Number(body.clipBytes) || null, row.id).run();
+    return json({ ok: true, status: "pending", transcriptMatched: matched,
+      note: "已提交人工审核，视频本身未上传保存" });
+  }
+  if (p === "/api/verify/status" && req.method === "GET") {
+    const row = await env.DB.prepare(
+      `SELECT status,created_at,decided_at FROM verify_challenges
+       WHERE user_id=? ORDER BY created_at DESC LIMIT 1`)
+      .bind(me.id).first();
+    const u = await env.DB.prepare(
+      "SELECT verified_at FROM users WHERE id=?").bind(me.id).first()
+      .catch(() => null);
+    return json({ ok: true, verified: !!u?.verified_at,
+      latest: row || null });
+  }
+  return json({ error: "not found" }, 404);
+}
+
 // ===== src/index.js =====
 // Durable Object class must be exported from the Worker entry.
 
@@ -1296,6 +1511,7 @@ export default { async fetch(req, env) {
     (await handleMusic(req, env, url)) ||
     (await handleSync(req, env, url)) ||
     (await handleDm(req, env, url)) ||
+    (await handleVerify(req, env, url)) ||
     (await handleAccount(req, env, url)) ||
     new Response(JSON.stringify({ error: "not found" }), { status: 404,
       headers: { "content-type": "application/json" } });
