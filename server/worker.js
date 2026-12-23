@@ -759,7 +759,54 @@ function normalizeTracks(rows) {
   return out;
 }
 
+// formal127 (user 20:34/20:35 乐库实时搬): dynamic originals —
+// every APPROVED, non-featured, public user work with audio enters
+// the music library the moment it is approved, no repack needed:
+// video works stream their own audio; image/gif/text works enter
+// via the original track they were published with (music.previewUrl).
+// Featured/rejected/review/uploading never enter, so 转精选/删除/
+// 门控 automatically removes a track on the next fetch. Paged:
+// ?limit (default 200, max 500) & ?offset, newest first.
 async function handleMusic(req, env, url, fetchImpl = fetch) {
+  if (url.pathname === "/api/music/originals") {
+    if (req.method !== "GET") return null;
+    const limit = Math.min(500, Math.max(1,
+      Number(url.searchParams.get("limit")) || 200));
+    const offset = Math.max(0, Number(url.searchParams.get("offset")) || 0);
+    let rows = [];
+    try {
+      const q = await env.DB.prepare(
+        `SELECT w.id,w.title,w.topic,w.media_key,w.media_type,w.provider,
+          w.music,w.created_at,u.name author
+         FROM user_works w JOIN users u ON u.id=w.user_id
+         WHERE w.status='approved' AND w.visibility='公开'
+           AND COALESCE(w.featured,0)=0
+           AND ((w.media_type LIKE 'video/%' AND w.media_key IS NOT NULL)
+             OR (w.music IS NOT NULL AND w.music LIKE '%previewUrl%'))
+         ORDER BY w.created_at DESC LIMIT ? OFFSET ?`)
+        .bind(limit, offset).all();
+      rows = q.results || [];
+    } catch { rows = []; }
+    const tracks = [];
+    for (const r of rows) {
+      const isVideo = String(r.media_type || "").startsWith("video/") &&
+        r.media_key;
+      let previewUrl = isVideo ? `/media/${r.provider}/${r.media_key}` : "";
+      if (!previewUrl) {
+        try { previewUrl = String(
+          JSON.parse(r.music || "null")?.previewUrl || ""); } catch {}
+      }
+      if (!previewUrl) continue;
+      const author = String(r.author || "奈索拉用户").slice(0, 40);
+      tracks.push({ id: `orig-user-${r.id}`,
+        title: `${author}的作品原声`, artist: author,
+        workTitle: String(r.title || "").slice(0, 80),
+        topic: String(r.topic || "").slice(0, 40),
+        previewUrl, seconds: 0, source: "original",
+        createdAt: r.created_at });
+    }
+    return json({ ok: true, tracks, limit, offset });
+  }
   if (url.pathname !== "/api/music/tiktok/trending") return null;
   if (req.method !== "GET") return null;
   if (!env?.TIKTOK_MUSIC_TOKEN || !env?.TIKTOK_MUSIC_ENDPOINT)
@@ -1173,6 +1220,12 @@ function maintenanceGate(req, env, url) {
 
 const PUBLISH_PROVIDER = "coritan";
 const MAX_BYTES = 2 * 1024 * 1024 * 1024; // original quality, no squeeze
+// formal127 (user 20:36 画质上限不超过8K): 8K以内原比例原画质不
+// 压缩；任一边超 7680x4320 直接拒绝，绝不降画质代替拦截。Worker
+// 解不了媒体帧，尺寸由客户端实测上报、服务端在此复核拦截。
+const MAX_W = 7680, MAX_H = 4320;
+const exceeds8K = (w, h) =>
+  Number(w) > MAX_W || Number(h) > MAX_H;
 const KINDS = { video: "media-v1", image: "media-v1", gif: "media-v1", cover: "covers-v1" };
 // formal123: gallery files are not only mp4/jpg — mkv/3gp/avi and
 // heic/heif/gif/avif originals upload as-is (no transcode squeeze).
@@ -1264,6 +1317,29 @@ async function handlePublish(req, env, url, fetchImpl) {
           music: (() => { try { return JSON.parse(r.music || "null"); } catch { return null; } })(),
           createdAt: r.created_at })) });
     }
+    // formal127: orphan cleanup — publish attempts that died before
+    // complete stay status='uploading' forever with no way out.
+    // Delete ONLY uploading rows: exact ids when given, else older
+    // than 24h (body.olderThanHours, floor 1). approved/review/
+    // rejected are never touched by this endpoint.
+    if (p === "/api/publish/admin/cleanup" &&
+        (req.method === "POST" || req.method === "DELETE")) {
+      const b = await req.json().catch(() => ({}));
+      const ids = (Array.isArray(b.ids) ? b.ids : [])
+        .map((x) => String(x).slice(0, 64)).filter(Boolean).slice(0, 100);
+      let r;
+      if (ids.length) {
+        r = await env.DB.prepare(
+          `DELETE FROM user_works WHERE status='uploading'
+           AND id IN (${ids.map(() => "?").join(",")})`).bind(...ids).run();
+      } else {
+        const hours = Math.max(1, Number(b.olderThanHours) || 24);
+        r = await env.DB.prepare(
+          `DELETE FROM user_works WHERE status='uploading'
+           AND created_at < ?`).bind(Date.now() - hours * 3600e3).run();
+      }
+      return json({ ok: true, deleted: r?.meta?.changes || 0 });
+    }
     const am = p.match(/^\/api\/publish\/admin\/([\w-]+)\/(approve|reject)$/);
     if (am && req.method === "POST") {
       const b = await req.json().catch(() => ({}));
@@ -1284,6 +1360,12 @@ async function handlePublish(req, env, url, fetchImpl) {
   if (p === "/api/publish/init" && req.method === "POST") {
     const b = await req.json().catch(() => ({}));
     if (!clean(b.title, 80).trim()) return json({ error: "标题不能为空" }, 400);
+    // formal127 8K cap: client-measured dims per file (mediaDims)
+    // or single width/height; over 7680x4320 is refused outright.
+    const dims = Array.isArray(b.mediaDims) ? b.mediaDims.slice(0, 9)
+      : (b.width || b.height ? [{ width: b.width, height: b.height }] : []);
+    if (dims.some((d) => exceeds8K(d?.width, d?.height)))
+      return json({ error: "画质超过8K上限（7680×4320），请换8K以内的原片；平台不压缩你的作品" }, 413);
     // formal113: server enforces the same 真人认证 gate as the client.
     try {
       const vu = await env.DB.prepare(
