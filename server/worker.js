@@ -242,7 +242,7 @@ const uploadAuthorized = (req, env) => {
 async function handleMedia(req, env, url, fetchImpl) {
   const m = url.pathname.match(/^\/media\/([a-z]+)\/(.+)$/);
   if (!m || PROVIDERS[m[1]]?.role !== "video") return null; // b2/user data: no route
-  if (!["GET", "HEAD", "PUT"].includes(req.method))
+  if (!["GET", "HEAD", "PUT", "DELETE"].includes(req.method))
     return new Response("method not allowed", { status: 405 });
   let key;
   try { key = decodeURIComponent(m[2]); }
@@ -251,6 +251,21 @@ async function handleMedia(req, env, url, fetchImpl) {
       key.includes("\\") || key.endsWith("/"))
     return new Response("not found", { status: 404 });
   try {
+    if (req.method === "DELETE") {
+      // formal134: warehouse probe cleanup — same upload-secret
+      // guard and media-prefix whitelist as PUT, never public.
+      if (!env?.MEDIA_UPLOAD_SECRET)
+        return new Response("upload not wired", { status: 503 });
+      if (!uploadAuthorized(req, env))
+        return new Response("unauthorized", { status: 401 });
+      const res = await s3Fetch(env, m[1], "DELETE", key, { fetchImpl });
+      if (!res) return new Response("storage not wired", { status: 503 });
+      try { await res.body?.cancel(); } catch {}
+      return new Response(JSON.stringify(
+        { ok: res.ok || res.status === 404, provider: m[1], key }),
+        { status: res.ok || res.status === 404 ? 200 : 502,
+          headers: { "content-type": "application/json" } });
+    }
     if (req.method === "PUT") {
       if (!env?.MEDIA_UPLOAD_SECRET)
         return new Response("upload not wired", { status: 503 });
@@ -3392,14 +3407,20 @@ function maintenanceGate(req, env, url) {
 // Publish: sole owner of user-work upload + metadata (formal60).
 // The client never holds MEDIA_UPLOAD_SECRET: it uploads with its
 // session token to this handler, which streams the body into the
-// current video warehouse (Coritan SG) via storage.js s3Fetch and
-// records metadata in D1. Works enter status=review; only
+// current video warehouse (Coritan SG) via
+// storage.js s3Fetch and records metadata in D1. formal134 fast
+// review: machine-clean low-risk works auto-approve at complete
+// and enter the pool at once; middle-band hits wait in the human
+// queue; block hits are rejected with the reason. Only
 // status=approved rows are served to the recommendation pool.
 
 
 
 
 
+// formal134 (user 2026-12-24 clarified): new user uploads land in
+// Coritan Singapore; Cloudflare R2 takes no new video (maintenance
+// and distribution only).
 const PUBLISH_PROVIDER = "coritan";
 const MAX_BYTES = 2 * 1024 * 1024 * 1024; // original quality, no squeeze
 // formal127 (user 20:36 画质上限不超过8K): 8K以内原比例原画质不
@@ -3436,6 +3457,57 @@ async function ensureTable(env) {
   ensured = true;
 }
 const clean = (v, n) => String(v || "").slice(0, n);
+// formal134 fast review (user 00:39 审核时间变短): server is the
+// verdict owner at complete. Graded lexicon mirrors the client
+// precheck grades (src/moderation.js) — block = reject with
+// reason, review/minor/declare = human queue, clean + verified
+// account + sane format = auto-approve immediately. Safety line
+// unchanged: auto-pass is only for fully clean works; AI analysis
+// enqueue never blocks publishing.
+const FAST_LEXICON = {
+  block: ["加微信赚钱", "刷单返利", "刷单", "返利平台", "博彩", "赌博网站",
+    "网赌", "代开发票", "出售账号", "买卖账号", "引流加群", "裸聊",
+    "色情直播", "毒品", "贩毒", "吸毒", "制毒", "枪支买卖", "枪支弹药",
+    "爆炸物制作", "自制炸药", "办假证", "假学历", "代考", "替考",
+    "黑客接单", "盗号", "洗钱", "跑分", "套现", "高利贷", "裸贷",
+    "传销", "资金盘", "杀猪盘", "约炮", "嫖娼", "卖淫", "招嫖",
+    "偷拍裙底", "儿童色情"],
+  review: ["高空挑战", "跳楼", "自残", "自杀方法", "飙车", "酒驾",
+    "生吃", "整蛊路人", "危险挑战", "窒息挑战", "吞食挑战"],
+  minor: ["小学生", "初中生", "未成年", "儿童不宜"],
+  declare: ["点击购买", "限时秒杀", "加微信", "私聊下单", "全网最低价",
+    "扫码购买", "厂家直销", "清仓处理", "限时优惠"],
+};
+const MANUAL_DECLARATIONS = ["危险行为，请勿模仿", "疑似引人不适，请谨慎观看",
+  "未成年人出镜已获监护人同意"];
+function fastReviewVerdict(work, user) {
+  const text = `${work.title || ""} ${work.desc || ""} ` +
+    `${safeJsonArr(work.tags).join(" ")}`;
+  const hit = (g) => FAST_LEXICON[g].find((w) => text.includes(w));
+  const block = hit("block");
+  if (block) return { status: "rejected",
+    reason: `含疑似违规词「${block}」，请修改后再投稿`,
+    note: "未通过机器审核：改掉违规内容后可重新投稿。" };
+  const mid = hit("review") || hit("minor") || hit("declare");
+  if (mid) return { status: "review",
+    reason: `含「${mid}」，人工复核`,
+    note: "已进入人工复核：这类内容要多看一眼，通过后立刻进推荐。" };
+  if (MANUAL_DECLARATIONS.includes(work.declaration || ""))
+    return { status: "review", reason: "自主声明需人工复核",
+      note: "已进入人工复核：带这类声明的作品要多看一眼，通过后立刻进推荐。" };
+  if (work.copyright === "转载" && !clean(work.source, 200).trim())
+    return { status: "review", reason: "转载未填来源",
+      note: "已进入人工复核：转载作品补上来源会更快通过。" };
+  if (!user?.verified_at)
+    return { status: "review", reason: "账号未完成真人认证",
+      note: "已进入人工复核：完成真人认证后，后续作品机器快审秒过。" };
+  if (user?.banned)
+    return { status: "review", reason: "账号状态异常",
+      note: "已进入人工复核：账号状态需要确认。" };
+  return { status: "approved", reason: "",
+    note: "机器快审已通过，已进推荐，流量会慢慢涨。" };
+}
+
 // formal125 (user 20:36 动图/视频/图片/文字四大内容): one kind
 // classifier for every surface — feed, admin, client rendering.
 const workKind = (r) => !r.media_key ? "text"
@@ -3745,30 +3817,46 @@ async function handlePublish(req, env, url, fetchImpl, ctx) {
   if (m[2] === "media" && work.status && work.status !== "uploading")
     return json({ error: "作品已进入审核，不能再改文件" }, 409);
   if (m[2] === "complete" && req.method === "POST") {
-    if (work.status === "review" || work.status === "approved")
+    if (work.status === "review" || work.status === "approved" ||
+        work.status === "rejected")
       return json({ ok: true, workId: work.id, status: work.status });
     if (work.status && work.status !== "uploading")
       return json({ error: "作品状态不对，不能投稿" }, 409);
-    if (!work.media_key) {
-      // Text work: no media, desc is the work — straight to review.
-      if (!clean(work.desc, 5000).trim())
-        return json({ error: "还没上传文件" }, 400);
-      await env.DB.prepare(
-        "UPDATE user_works SET status='review',updated_at=? WHERE id=? AND status='uploading'")
-        .bind(Date.now(), work.id).run();
-      return json({ ok: true, workId: work.id, status: "review" });
+    if (!work.media_key && !clean(work.desc, 5000).trim())
+      return json({ error: "还没上传文件" }, 400);
+    // formal134 fast review: verdict now, not after a human wakes.
+    // Clean -> approved + traffic + AI queue (async, never blocks);
+    // middle band -> review queue; block -> rejected with reason.
+    const vu = await env.DB.prepare(
+      "SELECT verified_at,banned FROM users WHERE id=?")
+      .bind(me.id).first().catch(() => null);
+    const verdict = fastReviewVerdict(work, vu || {});
+    const upd = await env.DB.prepare(
+      `UPDATE user_works SET status=?,reject_reason=?,updated_at=?
+       WHERE id=? AND status='uploading'`)
+      .bind(verdict.status,
+        verdict.status === "approved" ? "" : verdict.reason,
+        Date.now(), work.id).run();
+    if (upd?.meta && upd.meta.changes === 0) {
+      // Lost a race with another complete: report the stored state.
+      const now = await env.DB.prepare(
+        "SELECT status FROM user_works WHERE id=?").bind(work.id).first();
+      return json({ ok: true, workId: work.id,
+        status: now?.status || verdict.status });
     }
-    // formal123 (user 20:32 仍传不了): do not re-probe the warehouse
-    // at complete at all. media_key/media_keys are written ONLY by
-    // the media PUT handler after the warehouse answered res.ok, so
-    // a recorded key is itself proof the file landed. The old HEAD
-    // probe 403'd on Coritan (formal122) and any probe can false-
-    // negative a landed upload into a dead-end 409. Single truth:
-    // recorded key -> review; no key + no desc -> 400 above.
-    await env.DB.prepare(
-      "UPDATE user_works SET status='review',updated_at=? WHERE id=?")
-      .bind(Date.now(), work.id).run();
-    return json({ ok: true, workId: work.id, status: "review" });
+    if (verdict.status === "approved") {
+      const approved = { ...work, status: "approved" };
+      const kick = (async () => {
+        try { await initTraffic(env, approved); } catch {}
+        try { await enqueueAnalysis(env, work.id,
+          { trigger: "publish", featured: false }); } catch {}
+      })();
+      if (ctx?.waitUntil) ctx.waitUntil(kick); else await kick;
+    }
+    return json({ ok: true, workId: work.id, status: verdict.status,
+      reviewNote: verdict.note,
+      ...(verdict.status === "rejected"
+        ? { rejectReason: verdict.reason } : {}) });
   }
   if (m[2] === "media" && req.method === "PUT") {
     const kind = url.searchParams.get("kind") || "video";
