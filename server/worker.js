@@ -1456,6 +1456,10 @@ function createSelfieVerify({ json, authUser, sha256, s3Fetch }) {
   return async function handleSelfieVerify(req, env, url) {
     const p = url.pathname;
     if (!p.startsWith("/api/verify/selfie/")) return null;
+    // CORS preflight (formal83): POST+Authorization from the app
+    // origin preflights first; answering 401 here made fetch throw
+    // on every door ("网络连不上认证服务") on VPN and mainland alike.
+    if (req.method === "OPTIONS") return json({ ok: true });
     await ensureTable(env);
 
     if (p.startsWith("/api/verify/selfie/admin/")) {
