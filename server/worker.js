@@ -312,7 +312,10 @@ async function hashPw(pw, salt) {
 const json = (o, status = 200) => new Response(JSON.stringify(o), { status,
   headers: { "content-type": "application/json", "access-control-allow-origin": "*",
     "access-control-allow-headers": "content-type,authorization",
-    "access-control-allow-methods": "GET,POST,OPTIONS" } });
+    // formal116: publish media is a PUT; without PUT here the
+    // WebView preflight kills every upload as "Failed to fetch"
+    // (init POST passed, media PUT never left the phone).
+    "access-control-allow-methods": "GET,POST,PUT,OPTIONS" } });
 const pub = u => ({ id: u.id, email: u.email, name: u.name, username: u.username,
   publicId: u.public_id, avatar: u.avatar || "", bio: u.bio || "", points: u.points || 0,
   inviteCode: u.invite_code || u.username, verified: !!u.verified_at });
@@ -1172,6 +1175,7 @@ async function ensureTable(env) {
     status TEXT DEFAULT 'uploading',featured INTEGER DEFAULT 0,created_at INTEGER,updated_at INTEGER)`).run();
   try { await env.DB.prepare("ALTER TABLE user_works ADD COLUMN featured INTEGER DEFAULT 0").run(); } catch {}
   try { await env.DB.prepare("ALTER TABLE user_works ADD COLUMN media_keys TEXT").run(); } catch {}
+  try { await env.DB.prepare("ALTER TABLE user_works ADD COLUMN music TEXT").run(); } catch {}
   ensured = true;
 }
 const clean = (v, n) => String(v || "").slice(0, n);
@@ -1184,7 +1188,7 @@ async function handlePublish(req, env, url, fetchImpl) {
   if (p === "/api/publish/works" && req.method === "GET") {
     const rows = await env.DB.prepare(
       `SELECT w.id,w.title,w.desc,w.topic,w.tags,w.media_key,w.cover_key,
-        w.provider,w.featured,w.created_at,w.media_keys,u.name author,u.username author_id
+        w.provider,w.featured,w.created_at,w.media_keys,w.music,w.city,u.name author,u.username author_id
        FROM user_works w JOIN users u ON u.id=w.user_id
        WHERE w.status='approved' AND w.visibility='公开'
        ORDER BY w.created_at DESC LIMIT 100`).all();
@@ -1196,7 +1200,8 @@ async function handlePublish(req, env, url, fetchImpl) {
       mediaUrls: JSON.parse(r.media_keys || "[]")
         .map((k) => `/media/${r.provider}/${k}`),
       coverUrl: r.cover_key ? `/media/${r.provider}/${r.cover_key}` : "",
-      createdAt: r.created_at })) });
+      music: (() => { try { return JSON.parse(r.music || "null"); } catch { return null; } })(),
+      city: r.city || "", createdAt: r.created_at })) });
   }
   // Admin review (formal65): sole owner stays here. Guarded by the
   // existing upload secret header (constant-time, fail-closed when
@@ -1225,6 +1230,7 @@ async function handlePublish(req, env, url, fetchImpl) {
           author: r.author, authorId: r.author_id,
           videoUrl: r.media_key ? `/media/${r.provider}/${r.media_key}` : "",
           coverUrl: r.cover_key ? `/media/${r.provider}/${r.cover_key}` : "",
+          music: (() => { try { return JSON.parse(r.music || "null"); } catch { return null; } })(),
           createdAt: r.created_at })) });
     }
     const am = p.match(/^\/api\/publish\/admin\/([\w-]+)\/(approve|reject)$/);
@@ -1257,16 +1263,30 @@ async function handlePublish(req, env, url, fetchImpl) {
     const id = "w-" + [...crypto.getRandomValues(new Uint8Array(9))]
       .map((x) => x.toString(16).padStart(2, "0")).join("");
     const now = Date.now();
+    // formal114: 选音乐 selection rides with the work (sanitized).
+    const bm = b.music && typeof b.music === "object" ? b.music : null;
+    const music = bm && clean(bm.title, 80) ? JSON.stringify({
+      id: clean(bm.id, 80), title: clean(bm.title, 80),
+      artist: clean(bm.artist, 80), source: clean(bm.source, 20),
+      mood: clean(bm.mood, 20),
+      bpm: Math.min(240, Math.max(0, Number(bm.bpm) || 0)),
+      notes: (Array.isArray(bm.notes) ? bm.notes : []).slice(0, 16)
+        .map((n) => Math.min(4000, Math.max(0, Number(n) || 0))),
+      previewUrl: clean(bm.previewUrl, 500),
+      settings: { original: bm.settings?.original !== false,
+        enabled: bm.settings?.enabled !== false,
+        volume: Math.min(100, Math.max(0,
+          Number(bm.settings?.volume ?? 70) || 0)) } }) : null;
     await env.DB.prepare(`INSERT INTO user_works(id,user_id,title,desc,topic,
       tags,partition,copyright,source,declaration,city,visibility,provider,
-      status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      status,created_at,updated_at,music) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
       .bind(id, me.id, clean(b.title, 80), clean(b.desc, 2000),
         clean(b.topic || b.partition || "日常", 40),
         JSON.stringify((b.tags || []).slice(0, 20).map((t) => clean(t, 40))),
         clean(b.partition, 40), clean(b.copyright, 10), clean(b.source, 200),
         clean(b.declaration, 80), clean(b.city, 40),
         clean(b.visibility || "公开", 10), PUBLISH_PROVIDER,
-        "uploading", now, now).run();
+        "uploading", now, now, music).run();
     return json({ ok: true, workId: id, provider: PUBLISH_PROVIDER });
   }
   const m = p.match(/^\/api\/publish\/([\w-]+)\/(media|complete)$/);
@@ -1334,6 +1354,181 @@ async function handlePublish(req, env, url, fetchImpl) {
       url: `/media/${work.provider}/${key}` }, 201);
   }
   return json({ error: "not found" }, 404);
+}
+
+// ===== src/location.js =====
+// Location: sole server owner. formal115 reverse 区县/城市;
+// formal117 (user 18:54「实时推附近地点跟抖音一模一样」) nearby
+// POI push for the publish location picker: named places around
+// the fresh fix with category + distance, Douyin-style. Client
+// sends a fresh fix rounded to ~100m; coordinates are never
+// stored or logged, and a work only ever carries the place name
+// the user picked. Free no-key OSM sources only: Nominatim
+// reverse/search + Overpass POI (two mirrors). Short in-memory
+// cache per rounded point keeps repeat taps off the upstreams.
+
+
+const cache = new Map();
+const locClean = (v) => String(v || "").split(";")[0].trim().slice(0, 40);
+
+function parseNominatim(d) {
+  const a = d?.address || {};
+  const parts = String(d?.display_name || "").split(",")
+    .map(locClean).filter((p) => p && !/^\d{4,}$/.test(p));
+  const district = parts.find((p) => /(区|區|县|縣|旗)$/.test(p))
+    || locClean(a.city_district || a.county || a.district
+      || (/(区|區|县|縣|旗)$/.test(locClean(a.city)) ? a.city : ""));
+  const city = parts.find((p) => /市$/.test(p) && p !== district)
+    || locClean(a.town || a.municipality
+      || (locClean(a.city) !== district ? a.city : "")
+      || a.state || a.region || "");
+  return { district, city, province: locClean(a.state || a.region),
+    country: locClean(a.country) };
+}
+function parseBigDataCloud(d) {
+  const district = locClean(d?.locality);
+  const city = locClean(d?.city || d?.principalSubdivision);
+  return { district: district === city ? "" : district, city,
+    province: locClean(d?.principalSubdivision),
+    country: locClean(d?.countryName) };
+}
+
+async function fetchJson(fetchImpl, url, headers = {}, ms = 6000) {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), ms);
+  try {
+    const r = await fetchImpl(url,
+      { headers, signal: ctl.signal });
+    if (!r?.ok) return null;
+    return await r.json().catch(() => null);
+  } catch { return null; } finally { clearTimeout(timer); }
+}
+
+async function reverseDistrictCity(lat, lon, fetchImpl) {
+  const key = `${lat.toFixed(3)},${lon.toFixed(3)}`;
+  const hit = cache.get(key);
+  if (hit && Date.now() - hit.at < 3600000) return hit.loc;
+  let loc = parseNominatim(await fetchJson(fetchImpl,
+    "https://nominatim.openstreetmap.org/reverse?format=jsonv2"
+    + `&lat=${key.split(",")[0]}&lon=${key.split(",")[1]}`
+    + "&zoom=12&accept-language=zh-CN",
+    { "user-agent": "NEXORA/5.0 (nexora-api location)" }));
+  if (!loc.city) loc = parseBigDataCloud(await fetchJson(fetchImpl,
+    "https://api.bigdatacloud.net/data/reverse-geocode-client"
+    + `?latitude=${key.split(",")[0]}&longitude=${key.split(",")[1]}`
+    + "&localityLanguage=zh"));
+  if (!loc.city) return null;
+  if (cache.size > 500) cache.clear();
+  cache.set(key, { at: Date.now(), loc });
+  return loc;
+}
+
+// formal117 nearby POI: Photon (OSM, free, no key, measured ~1.6s)
+// reverse returns the closest named features around the point;
+// search biases by the same point. We keep name/category/distance
+// only — place coordinates never leave this handler.
+const CATEGORY = { restaurant: "餐厅", cafe: "咖啡", fast_food: "小吃",
+  bar: "酒吧", pub: "酒吧", cinema: "影院", theatre: "剧院",
+  museum: "博物馆", attraction: "景点", viewpoint: "观景点",
+  park: "公园", garden: "花园", mall: "商场", supermarket: "超市",
+  convenience: "便利店", hotel: "酒店", hostel: "旅舍",
+  school: "学校", university: "大学", college: "学院",
+  hospital: "医院", pharmacy: "药店", bank: "银行", atm: "银行",
+  station: "车站", bus_station: "车站", subway_entrance: "地铁站",
+  place_of_worship: "宗教场所", library: "图书馆", gym: "健身房",
+  sports_centre: "体育馆", stadium: "体育场", market: "市场",
+  marketplace: "市场", bakery: "烘焙", clothes: "服饰",
+  hairdresser: "美发", beauty: "美容", bookshop: "书店",
+  peak: "山峰", dormitory: "宿舍", residential: "小区",
+  apartments: "小区", office: "写字楼", commercial: "商业区",
+  retail: "商业区", industrial: "工业区", yes: "建筑" };
+const distM = (lat1, lon1, lat2, lon2) => {
+  const r = Math.PI / 180, a = Math.sin((lat2 - lat1) * r / 2) ** 2
+    + Math.cos(lat1 * r) * Math.cos(lat2 * r)
+    * Math.sin((lon2 - lon1) * r / 2) ** 2;
+  return Math.round(12742000 * Math.asin(Math.sqrt(a)));
+};
+function parsePhotonPlaces(d, lat, lon) {
+  const seen = new Set(), out = [];
+  for (const f of d?.features || []) {
+    const p = f?.properties || {}, c = f?.geometry?.coordinates || [];
+    const name = locClean(p.name);
+    if (!name || seen.has(name) || !Number.isFinite(c[0])
+        || !Number.isFinite(c[1])) continue;
+    seen.add(name);
+    out.push({ name,
+      category: CATEGORY[p.osm_value] || locClean(p.osm_value) || "地点",
+      distanceM: distM(lat, lon, c[1], c[0]),
+      address: [locClean(p.street), locClean(p.district), locClean(p.city)]
+        .filter(Boolean).join(" · ").slice(0, 60) });
+  }
+  return out.sort((a, b) => a.distanceM - b.distanceM).slice(0, 30);
+}
+function parseNominatimPlaces(d, lat, lon) {
+  const seen = new Set(), out = [];
+  for (const it of Array.isArray(d) ? d : []) {
+    const name = locClean(it?.name)
+      || locClean(String(it?.display_name || "").split(",")[0]);
+    const plat = Number(it?.lat), plon = Number(it?.lon);
+    if (!name || seen.has(name) || !Number.isFinite(plat)) continue;
+    seen.add(name);
+    out.push({ name, category: CATEGORY[it?.type] || locClean(it?.type) || "地点",
+      distanceM: distM(lat, lon, plat, plon),
+      address: String(it?.display_name || "").split(",").slice(1, 4)
+        .map(locClean).filter(Boolean).join(" · ").slice(0, 60) });
+  }
+  return out.sort((a, b) => a.distanceM - b.distanceM).slice(0, 20);
+}
+const nearbyCache = new Map();
+async function nearbyPlaces(lat, lon, q, fetchImpl) {
+  const key = `${lat.toFixed(3)},${lon.toFixed(3)}|${q}`;
+  const hit = nearbyCache.get(key);
+  if (hit && Date.now() - hit.at < 600000) return hit.places;
+  // Search: Nominatim bounded to a ~5km box around the point
+  // (Photon search proved flaky live); nearby push: Photon reverse.
+  const places = q
+    ? parseNominatimPlaces(await fetchJson(fetchImpl,
+        "https://nominatim.openstreetmap.org/search?format=jsonv2"
+        + "&limit=20&accept-language=zh-CN&bounded=1"
+        + `&viewbox=${(lon - 0.06).toFixed(3)},${(lat + 0.05).toFixed(3)}`
+        + `,${(lon + 0.06).toFixed(3)},${(lat - 0.05).toFixed(3)}`
+        + `&q=${encodeURIComponent(q)}`,
+        { "user-agent": "NEXORA/5.0 (nexora-api location)" }, 9000),
+      lat, lon)
+    : parsePhotonPlaces(await fetchJson(fetchImpl,
+        "https://photon.komoot.io/reverse?limit=40"
+        + `&lat=${lat.toFixed(3)}&lon=${lon.toFixed(3)}`,
+        { "user-agent": "NEXORA/5.0 (nexora-api location)" }, 9000),
+      lat, lon);
+  if (places.length) {
+    if (nearbyCache.size > 300) nearbyCache.clear();
+    nearbyCache.set(key, { at: Date.now(), places });
+  }
+  return places;
+}
+
+async function handleLocation(req, env, url, fetchImpl = fetch) {
+  if (url.pathname !== "/api/location/reverse"
+      && url.pathname !== "/api/location/nearby") return null;
+  if (req.method === "OPTIONS") return json({ ok: true });
+  if (req.method !== "GET") return json({ error: "not found" }, 404);
+  const lat = Number(url.searchParams.get("lat"));
+  const lon = Number(url.searchParams.get("lon"));
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)
+      || Math.abs(lat) > 90 || Math.abs(lon) > 180)
+    return json({ error: "定位坐标不对" }, 400);
+  if (url.pathname === "/api/location/reverse") {
+    const loc = await reverseDistrictCity(lat, lon, fetchImpl);
+    return loc ? json({ ok: true, ...loc })
+      : json({ error: "没定位到区县城市，手动选。" }, 502);
+  }
+  const q = locClean(url.searchParams.get("q")).slice(0, 30);
+  const [loc, places] = await Promise.all([
+    reverseDistrictCity(lat, lon, fetchImpl),
+    nearbyPlaces(lat, lon, q, fetchImpl)]);
+  return json({ ok: true, district: loc?.district || "",
+    city: loc?.city || "", province: loc?.province || "",
+    country: loc?.country || "", places });
 }
 
 // ===== src/proxy.js =====
@@ -1738,6 +1933,7 @@ export default { async fetch(req, env) {
     (await handleHealthMaintenance(req, env, url)) ||
     (await handleMedia(req, env, url)) ||
     (await handlePublish(req, env, url)) ||
+    (await handleLocation(req, env, url)) ||
     (await handlePlaza(req, env, url)) ||
     (await handleHot(req, url)) ||
     (await handleTranslate(req, env, url)) ||
