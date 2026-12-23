@@ -450,8 +450,17 @@ async function loadArchive(env, user) {
 // Tables may not exist on an unmigrated D1: fail-soft to empty.
 async function ownWorks(env, uid) {
   try {
+    // formal128: full media fields — the old column list omitted
+    // media_keys/music/provider/visibility, so an approved image
+    // work reached the client with no cover and no kind evidence
+    // and the own-profile grid could not render it.
+    try { await env.DB.prepare(
+      "ALTER TABLE user_works ADD COLUMN reject_reason TEXT").run();
+    } catch {}
     const rows = (await env.DB.prepare(
-      `SELECT id,title,desc,topic,tags,status,media_key,cover_key,media_type,created_at
+      `SELECT id,title,desc,topic,tags,status,visibility,featured,
+        media_key,media_keys,cover_key,media_type,provider,music,
+        city,reject_reason,created_at
        FROM user_works WHERE user_id=? ORDER BY created_at DESC LIMIT 200`)
       .bind(uid).all()).results || [];
     const c = await env.DB.prepare(
@@ -1247,6 +1256,7 @@ async function ensureTable(env) {
   try { await env.DB.prepare("ALTER TABLE user_works ADD COLUMN featured INTEGER DEFAULT 0").run(); } catch {}
   try { await env.DB.prepare("ALTER TABLE user_works ADD COLUMN media_keys TEXT").run(); } catch {}
   try { await env.DB.prepare("ALTER TABLE user_works ADD COLUMN music TEXT").run(); } catch {}
+  try { await env.DB.prepare("ALTER TABLE user_works ADD COLUMN reject_reason TEXT").run(); } catch {}
   ensured = true;
 }
 const clean = (v, n) => String(v || "").slice(0, n);
@@ -1255,6 +1265,35 @@ const clean = (v, n) => String(v || "").slice(0, n);
 const workKind = (r) => !r.media_key ? "text"
   : (r.media_type === "image/gif" || /\.gif$/i.test(r.media_key)) ? "gif"
   : String(r.media_type || "").startsWith("image/") ? "image" : "video";
+// One row mapper for pool / profile / admin (formal128): four
+// kinds with kind/mediaUrls/coverUrl/music complete; image/gif
+// cover falls back to the first media itself so profile grids
+// never render a blank cell for a coverless picture work.
+const workRow = (r) => {
+  const kind = workKind(r);
+  const mediaUrls = JSON.parse(r.media_keys || "[]")
+    .map((k) => `/media/${r.provider}/${k}`);
+  if (!mediaUrls.length && r.media_key)
+    mediaUrls.push(`/media/${r.provider}/${r.media_key}`);
+  return {
+    id: r.id, title: r.title, desc: r.desc, topic: r.topic,
+    tags: JSON.parse(r.tags || "[]"), author: r.author,
+    authorId: r.author_id, provider: r.provider,
+    featured: !!r.featured, status: r.status || "approved",
+    visibility: r.visibility || "公开",
+    kind, mediaType: r.media_type || "",
+    videoUrl: kind === "video" ? mediaUrls[0] || "" : "",
+    mediaUrl: mediaUrls[0] || "", mediaUrls,
+    coverUrl: r.cover_key ? `/media/${r.provider}/${r.cover_key}`
+      : (kind === "image" || kind === "gif" ? mediaUrls[0] || "" : ""),
+    music: (() => { try { return JSON.parse(r.music || "null"); } catch { return null; } })(),
+    rejectReason: r.reject_reason || "",
+    city: r.city || "", createdAt: r.created_at };
+};
+const WORK_COLS = `w.id,w.title,w.desc,w.topic,w.tags,w.media_key,
+  w.cover_key,w.provider,w.featured,w.status,w.visibility,
+  w.created_at,w.media_keys,w.music,w.city,w.media_type,w.reject_reason,
+  u.name author,u.username author_id`;
 async function handlePublish(req, env, url, fetchImpl) {
   const p = url.pathname;
   if (!p.startsWith("/api/publish")) return null;
@@ -1263,24 +1302,29 @@ async function handlePublish(req, env, url, fetchImpl) {
   // Public pool feed: approved works only, newest first.
   if (p === "/api/publish/works" && req.method === "GET") {
     const rows = await env.DB.prepare(
-      `SELECT w.id,w.title,w.desc,w.topic,w.tags,w.media_key,w.cover_key,
-        w.provider,w.featured,w.created_at,w.media_keys,w.music,w.city,w.media_type,u.name author,u.username author_id
+      `SELECT ${WORK_COLS}
        FROM user_works w JOIN users u ON u.id=w.user_id
        WHERE w.status='approved' AND w.visibility='公开'
        ORDER BY w.created_at DESC LIMIT 100`).all();
-    return json({ ok: true, works: (rows.results || []).map((r) => ({
-      id: r.id, title: r.title, desc: r.desc, topic: r.topic,
-      tags: JSON.parse(r.tags || "[]"), author: r.author,
-      authorId: r.author_id, provider: r.provider, featured: !!r.featured,
-      kind: workKind(r), mediaType: r.media_type || "",
-      videoUrl: workKind(r) === "video" && r.media_key
-        ? `/media/${r.provider}/${r.media_key}` : "",
-      mediaUrl: r.media_key ? `/media/${r.provider}/${r.media_key}` : "",
-      mediaUrls: JSON.parse(r.media_keys || "[]")
-        .map((k) => `/media/${r.provider}/${k}`),
-      coverUrl: r.cover_key ? `/media/${r.provider}/${r.cover_key}` : "",
-      music: (() => { try { return JSON.parse(r.music || "null"); } catch { return null; } })(),
-      city: r.city || "", createdAt: r.created_at })) });
+    return json({ ok: true, works: (rows.results || []).map(workRow) });
+  }
+  // Public profile works (formal128, user 21:17 审核通过给我上
+  // 主页呀): one author's approved+公开 works, four kinds, for
+  // someone else's profile grid. Public by design — review/
+  // rejected/uploading rows never leave through here; the admin
+  // queue stays secret-guarded and is never reused for profiles.
+  if (p === "/api/publish/user-works" && req.method === "GET") {
+    const authorId = clean(url.searchParams.get("authorId"), 64);
+    if (!authorId) return json({ error: "authorId 必填" }, 400);
+    const rows = await env.DB.prepare(
+      `SELECT ${WORK_COLS}
+       FROM user_works w JOIN users u ON u.id=w.user_id
+       WHERE w.status='approved' AND w.visibility='公开'
+         AND (u.username=? OR u.id=?)
+       ORDER BY w.created_at DESC LIMIT 200`)
+      .bind(authorId, authorId).all();
+    return json({ ok: true,
+      works: (rows.results || []).map(workRow) });
   }
   // Admin review (formal65): sole owner stays here. Guarded by the
   // existing upload secret header (constant-time, fail-closed when
@@ -1345,9 +1389,10 @@ async function handlePublish(req, env, url, fetchImpl) {
       const b = await req.json().catch(() => ({}));
       const st = am[2] === "approve" ? "approved" : "rejected";
       const r = await env.DB.prepare(
-        `UPDATE user_works SET status=?,featured=?,updated_at=?
+        `UPDATE user_works SET status=?,featured=?,reject_reason=?,updated_at=?
          WHERE id=? AND status='review'`)
         .bind(st, st === "approved" && b.featured ? 1 : 0,
+          st === "rejected" ? clean(b.reason, 200) : "",
           Date.now(), am[1]).run();
       if (!r?.meta?.changes) return json({ error: "不在审核队列" }, 409);
       return json({ ok: true, workId: am[1], status: st,
@@ -1357,6 +1402,23 @@ async function handlePublish(req, env, url, fetchImpl) {
   }
   const me = await authUser(env, req);
   if (!me) return json({ error: "未登录" }, 401);
+  // My works (formal128, user 21:19 无论审核通过与否都要在自己
+  // 主页看到): login-only, own rows in EVERY status (review/
+  // approved/rejected/uploading) with status + reject reason.
+  // Strictly separate from the public user-works endpoint above,
+  // which only ever serves approved+公开 to other people.
+  if (p === "/api/publish/my-works" && req.method === "GET") {
+    const rows = await env.DB.prepare(
+      `SELECT ${WORK_COLS}
+       FROM user_works w JOIN users u ON u.id=w.user_id
+       WHERE w.user_id=?
+       ORDER BY w.created_at DESC LIMIT 200`).bind(me.id).all();
+    const works = (rows.results || []).map(workRow);
+    const counts = { total: works.length, approved: 0, review: 0,
+      rejected: 0, uploading: 0 };
+    for (const w of works) if (w.status in counts) counts[w.status]++;
+    return json({ ok: true, works, counts });
+  }
   if (p === "/api/publish/init" && req.method === "POST") {
     const b = await req.json().catch(() => ({}));
     if (!clean(b.title, 80).trim()) return json({ error: "标题不能为空" }, 400);
