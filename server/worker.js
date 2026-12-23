@@ -277,8 +277,13 @@ async function handleMedia(req, env, url, fetchImpl) {
         { status: 201, headers: { "content-type": "application/json" } });
     }
     const range = req.headers.get("range");
-    const res = await s3Fetch(env, m[1], req.method, key,
-      { unsignedHeaders: range ? { range } : {}, fetchImpl });
+    // formal122: Coritan 403s signed HEAD (GET Range works), so a
+    // client HEAD becomes a 1-byte upstream Range GET and the total
+    // length is restored from Content-Range.
+    const isHead = req.method === "HEAD";
+    const res = await s3Fetch(env, m[1], "GET", key,
+      { unsignedHeaders: range ? { range }
+          : isHead ? { range: "bytes=0-0" } : {}, fetchImpl });
     if (!res) return new Response("storage not wired", { status: 503 });
     const out = new Headers();
     for (const h of ["content-type", "content-length", "content-range",
@@ -286,9 +291,17 @@ async function handleMedia(req, env, url, fetchImpl) {
       if (res.headers.get(h)) out.set(h, res.headers.get(h));
     out.set("cache-control", "public, max-age=31536000, immutable");
     out.set("access-control-allow-origin", "*");
-    if (req.method === "HEAD") {
+    if (isHead) {
+      const total = (res.headers.get("content-range") || "")
+        .match(/\/(\d+)$/)?.[1];
+      if (total && !range) {
+        out.set("content-length", total);
+        out.delete("content-range");
+      }
       try { await res.body?.cancel(); } catch {}
-      return new Response(null, { status: res.status, headers: out });
+      return new Response(null,
+        { status: res.status === 206 && !range ? 200 : res.status,
+          headers: out });
     }
     return new Response(res.body, { status: res.status, headers: out });
   } catch {
@@ -1160,10 +1173,15 @@ function maintenanceGate(req, env, url) {
 
 const PUBLISH_PROVIDER = "coritan";
 const MAX_BYTES = 2 * 1024 * 1024 * 1024; // original quality, no squeeze
-const KINDS = { video: "media-v1", image: "media-v1", cover: "covers-v1" };
+const KINDS = { video: "media-v1", image: "media-v1", gif: "media-v1", cover: "covers-v1" };
+// formal123: gallery files are not only mp4/jpg — mkv/3gp/avi and
+// heic/heif/gif/avif originals upload as-is (no transcode squeeze).
 const EXT = { "video/mp4": "mp4", "video/webm": "webm",
-  "video/quicktime": "mov", "image/jpeg": "jpg", "image/png": "png",
-  "image/webp": "webp" };
+  "video/quicktime": "mov", "video/x-matroska": "mkv",
+  "video/3gpp": "3gp", "video/x-msvideo": "avi", "video/mpeg": "mpg",
+  "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp",
+  "image/heic": "heic", "image/heif": "heif", "image/gif": "gif",
+  "image/avif": "avif", "image/bmp": "bmp", "image/apng": "apng" };
 let ensured = false;
 async function ensureTable(env) {
   if (ensured) return;
@@ -1179,6 +1197,11 @@ async function ensureTable(env) {
   ensured = true;
 }
 const clean = (v, n) => String(v || "").slice(0, n);
+// formal125 (user 20:36 动图/视频/图片/文字四大内容): one kind
+// classifier for every surface — feed, admin, client rendering.
+const workKind = (r) => !r.media_key ? "text"
+  : (r.media_type === "image/gif" || /\.gif$/i.test(r.media_key)) ? "gif"
+  : String(r.media_type || "").startsWith("image/") ? "image" : "video";
 async function handlePublish(req, env, url, fetchImpl) {
   const p = url.pathname;
   if (!p.startsWith("/api/publish")) return null;
@@ -1188,7 +1211,7 @@ async function handlePublish(req, env, url, fetchImpl) {
   if (p === "/api/publish/works" && req.method === "GET") {
     const rows = await env.DB.prepare(
       `SELECT w.id,w.title,w.desc,w.topic,w.tags,w.media_key,w.cover_key,
-        w.provider,w.featured,w.created_at,w.media_keys,w.music,w.city,u.name author,u.username author_id
+        w.provider,w.featured,w.created_at,w.media_keys,w.music,w.city,w.media_type,u.name author,u.username author_id
        FROM user_works w JOIN users u ON u.id=w.user_id
        WHERE w.status='approved' AND w.visibility='公开'
        ORDER BY w.created_at DESC LIMIT 100`).all();
@@ -1196,7 +1219,10 @@ async function handlePublish(req, env, url, fetchImpl) {
       id: r.id, title: r.title, desc: r.desc, topic: r.topic,
       tags: JSON.parse(r.tags || "[]"), author: r.author,
       authorId: r.author_id, provider: r.provider, featured: !!r.featured,
-      videoUrl: `/media/${r.provider}/${r.media_key}`,
+      kind: workKind(r), mediaType: r.media_type || "",
+      videoUrl: workKind(r) === "video" && r.media_key
+        ? `/media/${r.provider}/${r.media_key}` : "",
+      mediaUrl: r.media_key ? `/media/${r.provider}/${r.media_key}` : "",
       mediaUrls: JSON.parse(r.media_keys || "[]")
         .map((k) => `/media/${r.provider}/${k}`),
       coverUrl: r.cover_key ? `/media/${r.provider}/${r.cover_key}` : "",
@@ -1227,8 +1253,13 @@ async function handlePublish(req, env, url, fetchImpl) {
         .map((r) => ({ id: r.id, title: r.title, desc: r.desc,
           topic: r.topic, declaration: r.declaration,
           visibility: r.visibility, featured: !!r.featured,
-          author: r.author, authorId: r.author_id,
-          videoUrl: r.media_key ? `/media/${r.provider}/${r.media_key}` : "",
+          author: r.author, authorId: r.author_id, kind: workKind(r),
+          mediaType: r.media_type || "", desc: r.desc,
+          videoUrl: workKind(r) === "video" && r.media_key
+            ? `/media/${r.provider}/${r.media_key}` : "",
+          mediaUrl: r.media_key ? `/media/${r.provider}/${r.media_key}` : "",
+          mediaUrls: JSON.parse(r.media_keys || "[]")
+            .map((k) => `/media/${r.provider}/${k}`),
           coverUrl: r.cover_key ? `/media/${r.provider}/${r.cover_key}` : "",
           music: (() => { try { return JSON.parse(r.music || "null"); } catch { return null; } })(),
           createdAt: r.created_at })) });
@@ -1272,7 +1303,7 @@ async function handlePublish(req, env, url, fetchImpl) {
       bpm: Math.min(240, Math.max(0, Number(bm.bpm) || 0)),
       notes: (Array.isArray(bm.notes) ? bm.notes : []).slice(0, 16)
         .map((n) => Math.min(4000, Math.max(0, Number(n) || 0))),
-      previewUrl: clean(bm.previewUrl, 500),
+      previewUrl: clean(bm.previewUrl, 500), workTitle: clean(bm.workTitle, 80),
       settings: { original: bm.settings?.original !== false,
         enabled: bm.settings?.enabled !== false,
         volume: Math.min(100, Math.max(0,
@@ -1280,7 +1311,7 @@ async function handlePublish(req, env, url, fetchImpl) {
     await env.DB.prepare(`INSERT INTO user_works(id,user_id,title,desc,topic,
       tags,partition,copyright,source,declaration,city,visibility,provider,
       status,created_at,updated_at,music) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-      .bind(id, me.id, clean(b.title, 80), clean(b.desc, 2000),
+      .bind(id, me.id, clean(b.title, 80), clean(b.desc, 5000),
         clean(b.topic || b.partition || "日常", 40),
         JSON.stringify((b.tags || []).slice(0, 20).map((t) => clean(t, 40))),
         clean(b.partition, 40), clean(b.copyright, 10), clean(b.source, 200),
@@ -1298,17 +1329,20 @@ async function handlePublish(req, env, url, fetchImpl) {
   if (m[2] === "complete" && req.method === "POST") {
     if (!work.media_key) {
       // Text work: no media, desc is the work — straight to review.
-      if (!clean(work.desc, 2000).trim())
+      if (!clean(work.desc, 5000).trim())
         return json({ error: "还没上传文件" }, 400);
       await env.DB.prepare(
         "UPDATE user_works SET status='review',updated_at=? WHERE id=?")
         .bind(Date.now(), work.id).run();
       return json({ ok: true, workId: work.id, status: "review" });
     }
-    const head = await s3Fetch(env, work.provider, "HEAD", work.media_key,
-      { fetchImpl });
-    if (!head?.ok) return json({ error: "文件还没到仓里" }, 409);
-    try { await head.body?.cancel(); } catch {}
+    // formal123 (user 20:32 仍传不了): do not re-probe the warehouse
+    // at complete at all. media_key/media_keys are written ONLY by
+    // the media PUT handler after the warehouse answered res.ok, so
+    // a recorded key is itself proof the file landed. The old HEAD
+    // probe 403'd on Coritan (formal122) and any probe can false-
+    // negative a landed upload into a dead-end 409. Single truth:
+    // recorded key -> review; no key + no desc -> 400 above.
     await env.DB.prepare(
       "UPDATE user_works SET status='review',updated_at=? WHERE id=?")
       .bind(Date.now(), work.id).run();
@@ -1320,7 +1354,9 @@ async function handlePublish(req, env, url, fetchImpl) {
     const type = (req.headers.get("content-type") || "").split(";")[0];
     const ext = EXT[type];
     if (!ext || (kind === "cover" && !type.startsWith("image/")) ||
-        (kind !== "cover" && !type.startsWith(kind + "/")))
+        (kind === "gif" && type !== "image/gif") ||
+        (kind !== "cover" && kind !== "gif" &&
+          !type.startsWith(kind + "/")))
       return json({ error: "文件类型不支持" }, 415);
     const len = Number(req.headers.get("content-length") || 0);
     if (!req.body || len <= 0) return json({ error: "空文件" }, 400);
@@ -1348,7 +1384,8 @@ async function handlePublish(req, env, url, fetchImpl) {
         `UPDATE user_works SET media_key=?,media_keys=?,media_type=?,
          size=?,updated_at=? WHERE id=?`)
         .bind(keys[0] || key, JSON.stringify(keys.filter(Boolean)),
-          type, len, Date.now(), work.id).run();
+          index === 0 ? type : (work.media_type || type),
+          len, Date.now(), work.id).run();
     }
     return json({ ok: true, workId: work.id, key,
       url: `/media/${work.provider}/${key}` }, 201);
@@ -1509,9 +1546,23 @@ async function nearbyPlaces(lat, lon, q, fetchImpl) {
 
 async function handleLocation(req, env, url, fetchImpl = fetch) {
   if (url.pathname !== "/api/location/reverse"
-      && url.pathname !== "/api/location/nearby") return null;
+      && url.pathname !== "/api/location/nearby"
+      && url.pathname !== "/api/location/region") return null;
   if (req.method === "OPTIONS") return json({ ok: true });
   if (req.method !== "GET") return json({ error: "not found" }, 404);
+  // formal126: IP region for属地/dialing-code display. Cloudflare
+  // edge geo (req.cf) first, cf-ipcountry header fallback; only the
+  // country ISO + region/city names leave here, never the IP. The
+  // client maps ISO -> name/dialing code/flag (HK/MO/TW five-star)
+  // and prefers the SIM bridge when the shell provides one.
+  if (url.pathname === "/api/location/region") {
+    const iso = String(req.cf?.country
+      || req.headers.get("cf-ipcountry") || "").toUpperCase();
+    if (!/^[A-Z]{2}$/.test(iso) || iso === "XX" || iso === "T1")
+      return json({ error: "没检测到属地" }, 502);
+    return json({ ok: true, iso, source: "ip",
+      region: locClean(req.cf?.region), city: locClean(req.cf?.city) });
+  }
   const lat = Number(url.searchParams.get("lat"));
   const lon = Number(url.searchParams.get("lon"));
   if (!Number.isFinite(lat) || !Number.isFinite(lon)
