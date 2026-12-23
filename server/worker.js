@@ -1220,7 +1220,67 @@ async function bumpStats(env, work, delta, at) {
 }
 
 // ---- Traffic engine -------------------------------------------
+
+// formal132: plain-language traffic state for the own-work bar /
+// analysis panel (single owner; creator center reuses workOut).
+function poolStateLabel({ status = "approved",
+    visibility = "公开", state = "", level = null } = {}) {
+  if (status === "review") return "审核中 · 还没进推流";
+  if (status === "rejected") return "未通过 · 不推流";
+  if (status === "uploading") return "上传未完成 · 不推流";
+  if (visibility && visibility !== "公开" || state === "private")
+    return "已私密 · 推流暂停";
+  if (state === "stopped") return "已停推 · 数据没过这一池";
+  if (state === "done") return "已推完最大池 · 长尾靠搜索和主页";
+  if (level == null) return "待进冷启动池";
+  const pool = POOLS[clamp(level, 0, POOLS.length - 1)].name;
+  return level === 0 ? `冷启动试水中 · ${pool}`
+    : `晋级推流中 · ${pool}`;
+}
+// formal132: public/private switch. Private pauses traffic in
+// place (state='private', settleDue only runs 'pushing' and the
+// query also filters visibility='公开' as a second lock) and
+// stops new notifications (notifyRealEvent guard). Switching
+// back resumes the SAME level/batch counters — the level exam
+// stays continuous and toggling is not punished with a cold
+// restart; only the next batch is re-scheduled a few minutes
+// out so growth resumes slowly, never as a dump. Works that
+// already stopped/finished keep that verdict.
+async function setWorkVisibility(env, work, visibility,
+    now = Date.now()) {
+  await ensureNotify(env);
+  await env.DB.prepare(
+    "UPDATE user_works SET visibility=?,updated_at=? WHERE id=?")
+    .bind(visibility, now, work.id).run();
+  const s = await env.DB.prepare(
+    "SELECT level,state FROM work_stats WHERE work_id=?")
+    .bind(work.id).first().catch(() => null);
+  let state = s?.state || "", resumed = false;
+  if (visibility !== "公开") {
+    if (state === "pushing") {
+      await env.DB.prepare(
+        "UPDATE work_stats SET state='private',updated_at=? WHERE work_id=?")
+        .bind(now, work.id).run();
+      state = "private";
+    }
+  } else if (state === "private") {
+    await env.DB.prepare(
+      `UPDATE work_stats SET state='pushing',next_batch_at=?,
+       updated_at=? WHERE work_id=?`)
+      .bind(now + 3 * 60e3 + (nhash(work.id) % 5) * 60e3,
+        now, work.id).run();
+    state = "pushing"; resumed = true;
+  } else if (!s && work.status === "approved") {
+    await initTraffic(env, { ...work, visibility }, now);
+    state = "pushing"; resumed = true;
+  }
+  return { workId: work.id, visibility, state,
+    level: s?.level ?? null, resumed,
+    poolLabel: poolStateLabel({ status: work.status,
+      visibility, state, level: s?.level ?? null }) };
+}
 async function initTraffic(env, work, now = Date.now()) {
+  if (work.visibility && work.visibility !== "公开") return null;
   await ensureNotify(env);
   const level = work.featured ? 1 : 0;
   // Author weight from real history: past works' average likes,
@@ -1410,7 +1470,7 @@ async function settleDue(env, now = Date.now(), limit = 20) {
        w.created_at work_created
        FROM work_stats s JOIN user_works w ON w.id=s.work_id
        WHERE s.state='pushing' AND s.next_batch_at<=?
-         AND w.status='approved'
+         AND w.status='approved' AND w.visibility='公开'
        ORDER BY s.next_batch_at ASC LIMIT ?`)
       .bind(now, limit).all()).results || [];
   } catch { return 0; }
@@ -1739,7 +1799,7 @@ async function ensureStockForUser(env, userId, now = Date.now()) {
     rows = (await env.DB.prepare(
       `SELECT w.* FROM user_works w
        LEFT JOIN work_stats s ON s.work_id=w.id
-       WHERE w.user_id=? AND w.status='approved' AND (
+       WHERE w.user_id=? AND w.status='approved' AND w.visibility='公开' AND (
          s.work_id IS NULL OR s.backfilled=3
          OR (s.backfilled=1 AND NOT EXISTS
            (SELECT 1 FROM notifications n WHERE n.work_id=w.id)))
@@ -1758,6 +1818,10 @@ async function notifyRealEvent(env, { actor, type, workId,
   await ensureNotify(env);
   const work = await workOf(env, workId);
   if (!work || !actor) return null;
+  // formal132: private work — no new notifications, no stats
+  // growth from other people; the owner's own actions still work.
+  if (work.visibility && work.visibility !== "公开" &&
+      work.user_id !== actor.id) return work;
   const now = Date.now();
   const me = { id: actor.id, name: actor.name || "奈索拉用户",
     region: actor.region || "" };
@@ -1819,6 +1883,39 @@ async function notifyFollow(env, actor, accountId, on = true) {
   return target;
 }
 
+
+// formal132 7-day rule (user 23:43 Douyin 作品数据 control):
+// publish <=7d = realtime period — hourly curve keeps gaining
+// points and 涨粉量 is live attribution; publish >7d — 涨粉量
+// freezes at the first-7-days attribution value （已停止更新）
+// and the curve keeps only the first-7-days archive buckets,
+// while play/like totals keep growing with traffic batches.
+// Computed from stats_events timestamps server-side only.
+const REALTIME_MS = 7 * 86400e3;
+function workPhase(createdAt, rows = [], now = Date.now()) {
+  const publishAt = createdAt || now;
+  const freezeAt = publishAt + REALTIME_MS;
+  const realtime = now <= freezeAt;
+  const hourMs = 3600e3;
+  const end = Math.min(now, freezeAt);
+  const buckets = Math.max(1, Math.min(168,
+    Math.ceil((end - publishAt) / hourMs)));
+  const sumIn = (kind, from, to) => rows
+    .filter((e) => e.kind === kind && e.at >= from && e.at < to)
+    .reduce((a, e) => a + (e.amount || 0), 0);
+  const trendHourly = Array.from({ length: buckets }, (_, i) => {
+    const start = publishAt + i * hourMs;
+    return { at: start,
+      hour: new Date(start + 28800000).getUTCHours(),
+      day: `${new Date(start + 28800000).getUTCMonth() + 1}-${new Date(start + 28800000).getUTCDate()} ${String(new Date(start + 28800000).getUTCHours()).padStart(2, "0")}:00`,
+      views: sumIn("view", start, start + hourMs),
+      likes: sumIn("like", start, start + hourMs),
+      follows: sumIn("follow", start, start + hourMs) };
+  });
+  return { publishAt, freezeAt, realtime,
+    fans7d: sumIn("follow", publishAt, freezeAt),
+    fansFrozen: !realtime, trendHourly };
+}
 // ---- Stats / creator ------------------------------------------
 async function statsFor(env, user) {
   await ensureNotify(env);
@@ -2007,21 +2104,25 @@ async function handleNotify(req, env, url) {
     return json({ ok: true });
   }
   const creatorWorks = async () => (await env.DB.prepare(
-    `SELECT w.id,w.title,w.topic,w.status,w.featured,w.pinned,
+    `SELECT w.id,w.title,w.topic,w.status,w.visibility,w.featured,w.pinned,
      w.created_at,w.media_type,w.media_key,w.media_keys,w.cover_key,
      w.provider,s.level,s.state,s.exposures,s.views,s.completes,
      s.likes,s.comments,s.danmaku,s.collects,s.shares,
-     s.follows_gained,s.next_batch_at
+     s.follows_gained,s.heat,s.next_batch_at
      FROM user_works w LEFT JOIN work_stats s ON s.work_id=w.id
      WHERE w.user_id=? ORDER BY w.pinned DESC,w.created_at DESC
      LIMIT 100`).bind(me.id).all().catch(() => ({ results: [] })))
     .results || [];
   const workOut = (w) => ({ id: w.id, title: w.title,
-    topic: w.topic, status: w.status, featured: !!w.featured,
+    topic: w.topic, status: w.status,
+    visibility: w.visibility || "公开", featured: !!w.featured,
     pinned: !!w.pinned, kind: kindOf(w), thumb: thumbOf(w),
     createdAt: w.created_at, level: w.level ?? null,
     pool: w.level != null ? POOLS[clamp(w.level, 0, 5)].name : "",
-    state: w.state || "", views: w.views || 0,
+    poolLabel: poolStateLabel({ status: w.status,
+      visibility: w.visibility, state: w.state, level: w.level ?? null }),
+    state: w.state || "", heat: Math.min(COUNT_CAP, w.heat || 0),
+    views: w.views || 0,
     exposures: w.exposures || 0,
     completeRate: w.views ? (w.completes || 0) / w.views : 0,
     likes: Math.min(COUNT_CAP, w.likes || 0),
@@ -2037,12 +2138,29 @@ async function handleNotify(req, env, url) {
     const works = await creatorWorks();
     const work = works.find((w) => w.id === workId);
     if (!work) return json({ error: "作品不存在" }, 404);
-    const rows = (await env.DB.prepare(
+    const allRows = (await env.DB.prepare(
       `SELECT kind,amount,at,source FROM stats_events
-       WHERE user_id=? AND work_id=? AND at>=?`)
-      .bind(me.id, workId, Date.now() - 2 * days * 86400e3).all()
+       WHERE user_id=? AND work_id=? ORDER BY at ASC`)
+      .bind(me.id, workId).all()
       .catch(() => ({ results: [] }))).results || [];
+    const nowMs = Date.now();
+    const rows = allRows.filter((e) =>
+      e.at >= nowMs - 2 * days * 86400e3);
+    const phase = workPhase(work.created_at, allRows, nowMs);
+    const first7Rows = allRows.filter((e) =>
+      e.at >= phase.publishAt && e.at < phase.freezeAt);
+    const first7 = aggregateEvents(first7Rows, 7, phase.freezeAt);
+    const profileVisits = allRows
+      .filter((e) => e.kind === "profile_visit")
+      .reduce((a, e) => a + (e.amount || 0), 0);
     return json({ ok: true, days, work: workOut(work),
+      phase: { publishAt: phase.publishAt, freezeAt: phase.freezeAt,
+        realtime: phase.realtime, fans7d: phase.fans7d,
+        fansFrozen: phase.fansFrozen },
+      trendHourly: phase.trendHourly,
+      first7: { current: first7.current, sources: first7.sources,
+        hours: first7.hours },
+      profileVisits,
       ...aggregateEvents(rows, days) });
   }
   if (p === "/api/notify/creator" && req.method === "GET") {
@@ -2104,8 +2222,8 @@ async function handleNotify(req, env, url) {
 // ===== src/ai-analysis.js =====
 // AI work analysis: sole server owner (formal130, user 2026-12-23
 // 22:49). Audit root cause this closes: the ✦AI panel was a local
-// deterministic template (src/comments.js aiSummary) fed only
-// title/topic/caption/topics + seed comment lines — no frames, no
+// deterministic title template in comments.js (deleted
+// formal132) fed only title/topic/caption + seed lines — no frames, no
 // audio, no on-screen text, no Workers AI call anywhere. A work
 // whose caption equalled its title therefore answered 「这条讲什么」
 // with one title sentence while the frame itself carried the whole
@@ -3074,6 +3192,7 @@ const workRow = (r) => {
       collect: Math.min(2850, r.stats_collects || 0),
       share: Math.min(2850, r.stats_shares || 0),
       followsGained: r.stats_follows || 0,
+      heat: Math.min(2850, r.stats_heat || 0),
       level: r.stats_level, state: r.stats_state || "" },
     likeCount: r.stats_likes == null ? null
       : Math.min(2850, r.stats_likes || 0),
@@ -3092,7 +3211,8 @@ const WORK_COLS = `w.id,w.title,w.desc,w.topic,w.tags,w.media_key,
   s.likes stats_likes,s.comments stats_comments,s.danmaku stats_danmaku,
   s.collects stats_collects,s.shares stats_shares,s.views stats_views,
   s.exposures stats_exposures,s.completes stats_completes,
-  s.follows_gained stats_follows,s.level stats_level,s.state stats_state,
+  s.follows_gained stats_follows,s.heat stats_heat,
+  s.level stats_level,s.state stats_state,
   u.name author,u.username author_id`;
 const WORK_JOIN = `FROM user_works w JOIN users u ON u.id=w.user_id
   LEFT JOIN work_stats s ON s.work_id=w.id`;
@@ -3248,6 +3368,27 @@ async function handlePublish(req, env, url, fetchImpl) {
       "UPDATE user_works SET pinned=?,updated_at=? WHERE id=?")
       .bind(b.pinned ? 1 : 0, Date.now(), pinM[1]).run();
     return json({ ok: true, workId: pinM[1], pinned: !!b.pinned });
+  }
+  // formal132: own-work 公开/私密 switch (bottom bar). Owner only,
+  // approved only (review/rejected show status, not this button).
+  // Server is the lock: public pool / other profile / search /
+  // guess all read visibility='公开' rows only, traffic pauses
+  // and new notifications stop while private (notify.js owner).
+  const visM = p.match(/^\/api\/publish\/([\w-]+)\/visibility$/);
+  if (visM && req.method === "POST") {
+    const b = await req.json().catch(() => ({}));
+    const visibility = b.visibility === "仅自己" ? "仅自己"
+      : b.visibility === "公开" ? "公开" : null;
+    if (!visibility)
+      return json({ error: "visibility 只能是公开或仅自己" }, 400);
+    const work = await env.DB.prepare(
+      "SELECT * FROM user_works WHERE id=? AND user_id=?")
+      .bind(visM[1], me.id).first();
+    if (!work) return json({ error: "作品不存在" }, 404);
+    if (work.status !== "approved")
+      return json({ error: "审核通过后才能切换公开状态" }, 409);
+    const out = await setWorkVisibility(env, work, visibility);
+    return json({ ok: true, ...out });
   }
   if (p === "/api/publish/init" && req.method === "POST") {
     const b = await req.json().catch(() => ({}));
