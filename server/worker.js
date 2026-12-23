@@ -1374,8 +1374,8 @@ async function handleProxy(req, url, fetchImpl = fetch) {
 // NEXORA 自拍认证候选模块（formal74 候选，未接线、未部署）。
 // 用户 2026-12-23 定版：只做自拍认证，由助手甄别是否 AI 生成人脸。
 // 唯一主人（接线时替换 verify.js 的朗读流程，不与之堆叠并存）：
-// 前置相机实拍 + 服务器随机动作序列防照片翻拍/预录视频 ->
-// 3-5 帧 JPEG 加密（AES-GCM，独立密钥 VERIFY_IMAGE_KEY）存美国 B2
+// 前置相机实拍两张正脸自拍 ->
+// 2 帧 JPEG 加密（AES-GCM，独立密钥 VERIFY_IMAGE_KEY）存美国 B2
 // 核心仓 -> 助手审核端查看 + AI 人脸甄别清单 -> 通过/拒绝 ->
 // 原图立即删除并复验，只留结论/理由码/时间。不建人脸模板，
 // 不收证件/KYC。不能 100% 识别 AI 人脸：存疑一律请重拍，不指控。
@@ -1388,30 +1388,16 @@ async function handleProxy(req, url, fetchImpl = fetch) {
 //   // index.js dispatch 中以 handleSelfieVerify 取代 handleVerify
 // 依赖注入是为了候选阶段可独立单测，不改正在部署的 formal73 文件。
 
-const VERIFY_ACTIONS = [
-  { code: "face_front", label: "正对镜头" },
-  { code: "turn_left", label: "脸慢慢向左转" },
-  { code: "turn_right", label: "脸慢慢向右转" },
-  { code: "look_up", label: "抬头看镜头上方" },
-  { code: "look_down", label: "低头再抬起" },
-  { code: "blink_smile", label: "眨眼并微笑" },
-  { code: "hand_cheek", label: "一只手轻贴脸颊" },
-];
-function makeActionSequence(rand = Math.random) {
-  // 首帧固定正脸（甄别基准），后两帧随机动作（防翻拍/预录）。
-  const rest = VERIFY_ACTIONS.slice(1);
-  const picked = [];
-  for (let guard = 0; picked.length < 2 && guard < 50; guard++) {
-    const a = rest[Math.floor(rand() * rest.length)];
-    if (!picked.includes(a)) picked.push(a);
-  }
-  return [VERIFY_ACTIONS[0], ...picked];
-}
+// formal109 (user 17:19 拍两张正脸照片): two front-facing
+// selfies, no action sequence. Two frames give the reviewer a
+// cross-frame consistency check single-frame formal108 lacked.
+const VERIFY_ACTIONS = [{ code: "face_front", label: "正对镜头" }];
+function makeActionSequence() { return [VERIFY_ACTIONS[0], VERIFY_ACTIONS[0]]; }
 
 const TTL_MS = 5 * 60 * 1000;          // 挑战有效期
 const RETENTION_MS = 72 * 3600 * 1000; // 待审原图最长保留，逾期 purge
-const MAX_FRAMES = 5, MIN_FRAMES = 3;
-const MAX_FRAME_BYTES = 350 * 1024, MAX_TOTAL_BYTES = 1200 * 1024;
+const MAX_FRAMES = 2, MIN_FRAMES = 2;
+const MAX_FRAME_BYTES = 350 * 1024, MAX_TOTAL_BYTES = 700 * 1024;
 const MAX_PER_DAY = 3;
 // formal107 (user 17:13 莫名达上限): only a submit that actually
 // lands counts. Issuing a challenge used to burn one of the 3 —
@@ -1620,7 +1606,7 @@ function createSelfieVerify({ json, authUser, sha256, s3Fetch }) {
       return json({ ok: true, id, actions, expiresAt: now + TTL_MS,
         attemptsUsed: n?.c || 0,
         attemptsRemaining: MAX_PER_DAY - (n?.c || 0),
-        instruction: "按顺序做动作，每步停稳自动拍照" });
+        instruction: "正对镜头，停稳自动拍两张" });
     }
     if (p === "/api/verify/selfie/submit" && req.method === "POST") {
       const body = await req.json().catch(() => ({}));
@@ -1636,7 +1622,7 @@ function createSelfieVerify({ json, authUser, sha256, s3Fetch }) {
         return json({ error: "动作序列不匹配" }, 400);
       const frames = Array.isArray(body.frames) ? body.frames : [];
       if (frames.length < MIN_FRAMES || frames.length > MAX_FRAMES)
-        return json({ error: `需提交 ${MIN_FRAMES}-${MAX_FRAMES} 帧自拍` }, 400);
+        return json({ error: "需提交 2 张正脸自拍" }, 400);
       let total = 0;
       for (const f of frames) {
         let bytes;
