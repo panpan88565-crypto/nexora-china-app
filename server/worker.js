@@ -647,7 +647,23 @@ function seedPersona(idx) {
     generosity: 0.5 + r() }; // some seeds like easily, some never
 }
 const topicCategory = (work) => {
-  const t = `${work?.topic || ""} ${work?.title || ""} ${work?.desc || ""} ${(work?.tags || []).join(" ")}`;
+  // formal131 root-cause fix: user_works.tags is TEXT in D1
+  // (publish stores JSON.stringify(tags)); only the API response
+  // row parses it. Internal work rows therefore carry a string,
+  // and the old `(work.tags || []).join(" ")` threw TypeError on
+  // every real DB row — backfill died after inserting work_stats
+  // (backfilled=1, zero notifications, catch-swallowed, then the
+  // existing-row check blocked every retry: live 23:29 empty
+  // 互动消息）, and traffic batches died the same way in
+  // seedActorFor. Normalise array / JSON-text / plain text here,
+  // the single owner, so every caller is safe.
+  const tags = Array.isArray(work?.tags) ? work.tags.join(" ")
+    : typeof work?.tags === "string"
+      ? (() => { try { const p = JSON.parse(work.tags);
+          return Array.isArray(p) ? p.join(" ") : work.tags; }
+        catch { return work.tags; } })()
+      : "";
+  const t = `${work?.topic || ""} ${work?.title || ""} ${work?.desc || ""} ${tags}`;
   if (/猫|狗|宠|兔|鸟|鱼缸|仓鼠/.test(t)) return "萌宠";
   if (/吃|美食|面|饭|菜|火锅|探店|烹饪|蛋糕|咖啡/.test(t)) return "美食";
   if (/旅行|风景|城市|山|海|古镇|景点|打卡/.test(t)) return "旅行";
@@ -968,18 +984,24 @@ async function ensureNotify(env) {
   for (const col of ["author_name TEXT", "author_region TEXT"])
     try { await env.DB.prepare(
       `ALTER TABLE sync_posts ADD COLUMN ${col}`).run(); } catch {}
+  // formal131: initial=1 marks the one-time stock fan base
+  // (user 23:31: 51 is a starting base, then natural random
+  // growth; force/repeat must never reset grown fans back).
+  try { await env.DB.prepare(
+    "ALTER TABLE seed_follows ADD COLUMN initial INTEGER DEFAULT 0")
+    .run(); } catch {}
   notifyEnsured = true;
 }
 const nid = () => "n-" + [...crypto.getRandomValues(new Uint8Array(9))]
   .map((x) => x.toString(16).padStart(2, "0")).join("");
 async function recordEvent(env, userId, workId, kind, amount, at,
-    source = null) {
+    source = null, strict = false) {
   if (!amount) return;
   try { await env.DB.prepare(
     `INSERT INTO stats_events(id,user_id,work_id,kind,amount,at,source)
      VALUES(?,?,?,?,?,?,?)`)
     .bind(nid(), userId, workId || null, kind, amount, at, source).run(); }
-  catch {}
+  catch (e) { if (strict) throw e; }
 }
 // View sources （观看来源）: seed batches split views across
 // surfaces with a拟真 distribution; real events carry their
@@ -1240,19 +1262,27 @@ async function applyBatch(env, work, s, now) {
     .bind(now + plan.intervalMs, now, work.id, s.batch_no).run();
   if (!claim?.meta?.changes) return null;
   const owner = work.user_id;
-  const seqBase = s.likes || 0;
-  // Likes: distinct seed actors, one like per seed per work.
-  let lastActor = null;
-  const likeInc = Math.min(plan.likes, COUNT_CAP - (s.likes || 0));
-  for (let i = 0; i < likeInc; i++) {
-    const actor = seedActorFor(work, "like", seqBase + i, plan.matchedShare);
-    lastActor = { ...actor, isSeed: true };
-    try { await env.DB.prepare(
-      `INSERT OR IGNORE INTO seed_actions(actor_id,work_id,kind,created_at)
-       VALUES(?,?,?,?)`).bind(actor.id, work.id, "like",
-      now - Math.floor(Math.random() * plan.intervalMs * 0.5)).run(); }
-    catch {}
-  }
+  // Distinct seed actors, one action per seed per work
+  // (formal131 dedupe audit: only seed_actions rows actually
+  // inserted count — a seed drawn twice never double-counts
+  // likes/collects/shares; scan forward for fresh actors).
+  const distinctActions = async (kind, want, seqBase) => {
+    let made = 0, last = null;
+    for (let i = 0; made < want && i < want * 4 + 40; i++) {
+      const actor = seedActorFor(work, kind, seqBase + i,
+        plan.matchedShare);
+      const ins = await env.DB.prepare(
+        `INSERT OR IGNORE INTO seed_actions(actor_id,work_id,kind,created_at)
+         VALUES(?,?,?,?)`).bind(actor.id, work.id, kind,
+        now - Math.floor(Math.random() * plan.intervalMs * 0.5))
+        .run().catch(() => null);
+      if (ins?.meta?.changes) { made++; last = { ...actor, isSeed: true }; }
+    }
+    return { made, last };
+  };
+  const likeWant = Math.min(plan.likes, COUNT_CAP - (s.likes || 0));
+  const { made: likeInc, last: lastActor } =
+    await distinctActions("like", likeWant, s.likes || 0);
   if (likeInc > 0 && lastActor) await notify(env, { userId: owner,
     type: "like", actor: lastActor, work, aggCount: likeInc,
     aggKey: `${owner}:like:${work.id}:b${s.batch_no}`, at: now });
@@ -1281,12 +1311,17 @@ async function applyBatch(env, work, s, now) {
   };
   const commentsMade = await postSeed("comment", plan.comments, s.comments || 0);
   const danmakuMade = await postSeed("danmaku", plan.danmaku, s.danmaku || 0);
-  // Collect / share: aggregated rows like likes.
-  for (const [type, inc] of [["collect", plan.collects], ["share", plan.shares]]) {
-    if (inc <= 0) continue;
-    const actor = seedActorFor(work, type, (s[type + "s"] || 0) + inc);
-    await notify(env, { userId: owner, type,
-      actor: { ...actor, isSeed: true }, work, aggCount: inc,
+  // Collect / share: aggregated rows like likes, same dedupe.
+  const collectMade = (await distinctActions("collect",
+    Math.min(plan.collects, COUNT_CAP - (s.collects || 0)),
+    s.collects || 0));
+  const shareMade = (await distinctActions("share",
+    Math.min(plan.shares, COUNT_CAP - (s.shares || 0)),
+    s.shares || 0));
+  for (const [type, r] of [["collect", collectMade], ["share", shareMade]]) {
+    if (r.made <= 0 || !r.last) continue;
+    await notify(env, { userId: owner, type, actor: r.last, work,
+      aggCount: r.made,
       aggKey: `${owner}:${type}:${work.id}:b${s.batch_no}`, at: now });
   }
   // Follows: rarest conversion, real seed_follows rows so the
@@ -1309,17 +1344,17 @@ async function applyBatch(env, work, s, now) {
     exposures: plan.exposures, views: plan.views,
     completes: plan.completes, likes: likeInc,
     comments: commentsMade, danmaku: danmakuMade,
-    collects: plan.collects, shares: plan.shares,
+    collects: collectMade.made, shares: shareMade.made,
     follows: followsMade, profileVisits: plan.profileVisits,
     watchSeconds: plan.watchSeconds, ageHours: plan.ageHours,
-    heat: Math.round((plan.collects + plan.shares) * 0.6) }, now);
+    heat: Math.round((collectMade.made + shareMade.made) * 0.6) }, now);
   // Level bookkeeping + promotion decision at level end.
   const lvl = { views: (s.lvl_views || 0) + plan.views,
     completes: (s.lvl_completes || 0) + plan.completes,
     likes: (s.lvl_likes || 0) + likeInc,
     comments: (s.lvl_comments || 0) + commentsMade,
-    collects: (s.lvl_collects || 0) + plan.collects,
-    shares: (s.lvl_shares || 0) + plan.shares,
+    collects: (s.lvl_collects || 0) + collectMade.made,
+    shares: (s.lvl_shares || 0) + shareMade.made,
     follows: (s.lvl_follows || 0) + followsMade,
     profileVisits: (s.lvl_profile_visits || 0) + plan.profileVisits,
     swipes: (s.lvl_swipes || 0) + plan.swipes,
@@ -1412,19 +1447,61 @@ async function settleDue(env, now = Date.now(), limit = 20) {
   return applied;
 }
 
-// ---- Stock backfill (idempotent, once per work) ---------------
+// ---- Stock backfill (resumable, formal131) --------------------
 // Turns the legacy hash counts the user already saw into event
 // rows spread between work creation and now: aggregated like /
 // collect / share notifications, individual comment + danmaku
-// rows (visible in the panel), seed followers at ~2% of likes,
-// and a self-consistent historical play count
-// (exposures = likes/4.5%, views = 62% of exposures).
-async function backfillWork(env, work, now = Date.now()) {
+// rows (visible in the panel), individual seed-follower rows +
+// follow notifications, and a self-consistent historical play
+// count (exposures = likes/4.5%, views = 62% of exposures).
+//
+// formal129 shipped this as insert-stats-first + already-check:
+// the tags TypeError (see topicCategory) killed it after the
+// stats insert, callers swallowed the error, and every retry
+// returned already:true with zero notifications (live evidence
+// 2026-12-23 23:29: admin backfill backfilled:0 / already:true,
+// 互动消息 empty). Now: completion marker backfilled=2 is set
+// ONLY after every write succeeds; a stats row with
+// backfilled<2 and no notifications is half-finished and is
+// repaired on the next pull or admin call; errors propagate to
+// the admin endpoint instead of being swallowed. Repair/force
+// clears only this work's backfill artifacts (agg_key ':bf',
+// seed comment notifications, its stats_events) and rebuilds
+// deterministically — repeating it never doubles counts, and
+// stats counters never roll back below what batches already
+// grew. opts.seedFollowers pins the owner's TOTAL seed-follower
+// count to exactly N (user 23:29: 51; real followers add on
+// top, never overwritten); without it followers stay ~2% of
+// likes and existing batch-grown seed fans are never trimmed.
+async function backfillWork(env, work, now = Date.now(),
+    opts = {}) {
+  if (now && typeof now === "object") { opts = now; now = Date.now(); }
   await ensureNotify(env);
+  const owner = work.user_id;
   const existing = await env.DB.prepare(
-    "SELECT work_id FROM work_stats WHERE work_id=?").bind(work.id)
+    "SELECT * FROM work_stats WHERE work_id=?").bind(work.id)
     .first().catch(() => null);
-  if (existing) return { already: true };
+  const notifRow = existing ? await env.DB.prepare(
+    "SELECT COUNT(*) n FROM notifications WHERE work_id=?")
+    .bind(work.id).first().catch(() => ({ n: 0 })) : { n: 0 };
+  const seedFanRow = await env.DB.prepare(
+    `SELECT COUNT(*) n,
+     SUM(CASE WHEN initial=1 THEN 1 ELSE 0 END) initial_n
+     FROM seed_follows WHERE user_id=?`)
+    .bind(owner).first().catch(() => ({ n: 0, initial_n: 0 }));
+  const complete = !!existing &&
+    (existing.backfilled >= 2 ||
+      (existing.backfilled >= 1 && (notifRow?.n || 0) > 0));
+  const fanTarget = opts.seedFollowers == null ? null
+    : clamp(Math.round(Number(opts.seedFollowers) || 0), 0, 10000);
+  // One-time base already applied (initial rows >= target):
+  // repeat calls are already even after natural growth pushed
+  // the total past the base — never reset back to it.
+  if (complete && !opts.force &&
+      (fanTarget == null || (seedFanRow?.initial_n || 0) >= fanTarget))
+    return { already: true, notifications: notifRow?.n || 0,
+      seedFollowers: seedFanRow?.n || 0,
+      initialFollowers: seedFanRow?.initial_n || 0 };
   const legacy = legacyCounts(work.id);
   const real = await env.DB.prepare(
     `SELECT
@@ -1438,24 +1515,63 @@ async function backfillWork(env, work, now = Date.now()) {
   const exposures = Math.round(likes / 0.045);
   const views = Math.round(exposures * 0.62);
   const completes = Math.round(views * 0.42);
-  const follows = Math.round(likes * 0.02);
-  const level = likes > 1200 ? 3 : likes > 500 ? 2 : 1;
+  const follows = fanTarget != null ? fanTarget
+    : Math.max(Math.round(likes * 0.02), seedFanRow?.n || 0);
+  const level = Math.max(existing?.level || 0,
+    likes > 1200 ? 3 : likes > 500 ? 2 : 1);
   const start = Math.min(work.created_at || now - 3600e3, now - 60e3);
   const span = Math.max(60e3, now - start);
   const at = (frac) => Math.round(start + span * clamp(frac, 0, 1));
+  // Clear half-finished / previous backfill artifacts only.
+  // Batch notifications (agg_key ':b<batch>') and real-user
+  // notifications stay; stats_events for the work are rebuilt
+  // from the backfill spread (creator trend), counters in
+  // work_stats never roll back.
   await env.DB.prepare(
-    `INSERT OR IGNORE INTO work_stats(work_id,user_id,level,state,
-     batch_no,next_batch_at,exposures,views,completes,likes,comments,
-     danmaku,collects,shares,follows_gained,heat,backfilled,
-     created_at,updated_at)
-     VALUES(?,?,?,'pushing',?,?,?,?,?,?,?,?,?,?,?,?,1,?,?)`)
-    .bind(work.id, work.user_id, level, level * 6,
-      now + (30 + nhash(work.id) % 60) * 60e3,
-      exposures, views, completes, likes, comments, danmaku,
-      legacy.collect, legacy.share, follows,
-      Math.min(COUNT_CAP, Math.round((legacy.collect + legacy.share) * 0.6)),
-      work.created_at || now, now).run();
-  const owner = work.user_id;
+    `DELETE FROM notifications WHERE work_id=? AND
+     (instr(COALESCE(agg_key,''),':bf') > 0
+      OR substr(COALESCE(comment_id,''),1,?) = ?)`)
+    .bind(work.id, `seed-${work.id}-`.length, `seed-${work.id}-`).run();
+  await env.DB.prepare(
+    "DELETE FROM stats_events WHERE work_id=?").bind(work.id).run();
+  const fin = {
+    exposures: Math.max(existing?.exposures || 0, exposures),
+    views: Math.max(existing?.views || 0, views),
+    completes: Math.max(existing?.completes || 0, completes),
+    likes: Math.max(existing?.likes || 0, likes),
+    comments: Math.max(existing?.comments || 0, comments),
+    danmaku: Math.max(existing?.danmaku || 0, danmaku),
+    collects: Math.max(existing?.collects || 0, legacy.collect),
+    shares: Math.max(existing?.shares || 0, legacy.share),
+    heat: Math.max(existing?.heat || 0,
+      Math.min(COUNT_CAP,
+        Math.round((legacy.collect + legacy.share) * 0.6))),
+  };
+  const nextBatch = Math.max(existing?.next_batch_at || 0,
+    now + (30 + nhash(work.id) % 60) * 60e3);
+  if (existing) {
+    await env.DB.prepare(
+      `UPDATE work_stats SET level=?,state='pushing',next_batch_at=?,
+       exposures=?,views=?,completes=?,likes=?,comments=?,danmaku=?,
+       collects=?,shares=?,follows_gained=?,heat=?,backfilled=3,
+       updated_at=? WHERE work_id=?`)
+      .bind(level, nextBatch, fin.exposures, fin.views, fin.completes,
+        fin.likes, fin.comments, fin.danmaku, fin.collects, fin.shares,
+        follows, fin.heat, now, work.id).run();
+  } else {
+    await env.DB.prepare(
+      `INSERT INTO work_stats(work_id,user_id,level,state,
+       batch_no,next_batch_at,exposures,views,completes,likes,comments,
+       danmaku,collects,shares,follows_gained,heat,backfilled,
+       created_at,updated_at)
+       VALUES(?,?,?,'pushing',?,?,?,?,?,?,?,?,?,?,?,?,3,?,?)`)
+      .bind(work.id, owner, level, level * 6, nextBatch,
+        fin.exposures, fin.views, fin.completes, fin.likes,
+        fin.comments, fin.danmaku, fin.collects, fin.shares, follows,
+        fin.heat, work.created_at || now, now).run();
+  }
+  const ev = (kind, amount, when, source = null) =>
+    recordEvent(env, owner, work.id, kind, amount, when, source, true);
   // Aggregated like/collect/share history in uneven chunks.
   const chunks = async (type, total, parts) => {
     let left = total;
@@ -1469,7 +1585,7 @@ async function backfillWork(env, work, now = Date.now()) {
         actor: { ...actor, isSeed: true }, work, aggCount: n,
         aggKey: `${owner}:${type}:${work.id}:bf${i}`,
         at: at((i + 1) / parts) });
-      await recordEvent(env, owner, work.id, type, n, at((i + 1) / parts));
+      await ev(type, n, at((i + 1) / parts));
     }
   };
   await chunks("like", likes - (real?.likes || 0), 36);
@@ -1477,21 +1593,16 @@ async function backfillWork(env, work, now = Date.now()) {
   await chunks("share", legacy.share, 6);
   for (let i = 0; i < 6; i++) {
     const frac = (i + 1) / 6;
-    await recordEvent(env, owner, work.id, "exposure",
-      Math.round(exposures / 6), at(frac));
+    await ev("exposure", Math.round(exposures / 6), at(frac));
     for (const part of sourceSplit(Math.round(views / 6),
         `${work.id}:bf${i}`))
-      await recordEvent(env, owner, work.id, "view", part.amount,
-        at(frac), part.source);
-    await recordEvent(env, owner, work.id, "watch",
-      Math.round(views * 0.42 * 18 / 6), at(frac));
-    await recordEvent(env, owner, work.id, "complete",
-      Math.round(completes / 6), at(frac));
-    await recordEvent(env, owner, work.id, "profile_visit",
+      await ev("view", part.amount, at(frac), part.source);
+    await ev("watch", Math.round(views * 0.42 * 18 / 6), at(frac));
+    await ev("complete", Math.round(completes / 6), at(frac));
+    await ev("profile_visit",
       Math.round(views * 0.012 / 6), at(frac));
   }
-  await recordEvent(env, owner, work.id, "publish", 1,
-    work.created_at || now);
+  await ev("publish", 1, work.created_at || now);
   // Individual comment + danmaku history.
   const postHistory = async (kind, total, existingCount) => {
     for (let i = existingCount; i < total; i++) {
@@ -1499,48 +1610,128 @@ async function backfillWork(env, work, now = Date.now()) {
       const when = at((i + 1) / (total + 1));
       const text = seedLine(work, i, kind);
       const cid = `seed-${work.id}-${kind}-${i}`;
-      const ins = await env.DB.prepare(
+      await env.DB.prepare(
         `INSERT OR IGNORE INTO sync_posts(id,user_id,client_id,kind,
          item_key,text,reply_to,client_at,created_at,author_name,
          author_region) VALUES(?,?,?,?,?,?,?,?,?,?,?)`)
         .bind(cid, actor.id, cid, kind, work.id, text, null, when, when,
-          actor.name, actor.region).run().catch(() => null);
-      if (!ins?.meta?.changes) continue;
+          actor.name, actor.region).run();
       await notify(env, { userId: owner, type: kind,
         actor: { ...actor, isSeed: true }, work, text,
         commentId: cid, at: when });
-      await recordEvent(env, owner, work.id, kind, 1, when);
+      await ev(kind, 1, when);
     }
   };
   await postHistory("comment", comments, real?.comments || 0);
   await postHistory("danmaku", danmaku, real?.danmaku || 0);
-  // Seed followers ~2% of likes, aggregated fan notifications.
-  let made = 0, last = null;
-  for (let i = 0; i < follows; i++) {
-    const actor = seedActorFor(work, "follow", i * 13);
-    const ins = await env.DB.prepare(
-      `INSERT OR IGNORE INTO seed_follows(seed_id,user_id,work_id,created_at)
-       VALUES(?,?,?,?)`).bind(actor.id, owner, work.id, at((i + 1) / (follows + 1)))
-      .run().catch(() => null);
-    if (ins?.meta?.changes) { made++; last = actor; }
+  // Seed followers. fanTarget (user 23:29/23:31) is a ONE-TIME
+  // initial base pinned exactly once via seed_follows.initial=1
+  // rows: first application marks/adds initial rows until they
+  // number exactly the target (51); after that fans grow only
+  // by traffic batches (random 1-3% of likes) and real follows,
+  // and force/repeat calls never trim or re-add the base.
+  // Without a target, backfill fans stay ~2% of likes and
+  // batch-grown seed fans are never trimmed. Each initial fan
+  // gets its own follow notification (fans tab lists avatar /
+  // name / region per fan), times staggered publish -> now;
+  // natural (non-initial) fans keep their batch notifications.
+  let fanRows = (await env.DB.prepare(
+    "SELECT seed_id,created_at,initial FROM seed_follows WHERE user_id=?")
+    .bind(owner).all()).results || [];
+  const initialRows = fanRows.filter((r) => r.initial);
+  if (fanTarget != null && initialRows.length < fanTarget) {
+    // Mark existing seed fans as initial first (they are the
+    // stock base already present), then add marked rows.
+    const unmarked = fanRows.filter((r) => !r.initial)
+      .sort((a, b) => (a.created_at || 0) - (b.created_at || 0));
+    for (const r of unmarked) {
+      if (initialRows.length >= fanTarget) break;
+      await env.DB.prepare(
+        `UPDATE seed_follows SET initial=1
+         WHERE seed_id=? AND user_id=?`).bind(r.seed_id, owner).run();
+      r.initial = 1; initialRows.push(r);
+    }
+    const have0 = new Set(fanRows.map((r) => r.seed_id));
+    for (let i = 0; initialRows.length < fanTarget && i < 20000; i++) {
+      const actor = seedActorFor(work, "follow", i * 13);
+      if (have0.has(actor.id)) continue;
+      const ins = await env.DB.prepare(
+        `INSERT OR IGNORE INTO seed_follows(seed_id,user_id,work_id,
+         created_at,initial) VALUES(?,?,?,?,1)`)
+        .bind(actor.id, owner, work.id, now).run();
+      if (ins?.meta?.changes) {
+        have0.add(actor.id);
+        const row = { seed_id: actor.id, created_at: now, initial: 1 };
+        fanRows.push(row); initialRows.push(row);
+      }
+    }
+  } else if (fanTarget == null) {
+    const have0 = new Set(fanRows.map((r) => r.seed_id));
+    for (let i = 0; have0.size < follows && i < 20000; i++) {
+      const actor = seedActorFor(work, "follow", i * 13);
+      if (have0.has(actor.id)) continue;
+      const ins = await env.DB.prepare(
+        `INSERT OR IGNORE INTO seed_follows(seed_id,user_id,work_id,
+         created_at,initial) VALUES(?,?,?,?,1)`)
+        .bind(actor.id, owner, work.id, now).run();
+      if (ins?.meta?.changes) {
+        have0.add(actor.id);
+        const row = { seed_id: actor.id, created_at: now, initial: 1 };
+        fanRows.push(row); initialRows.push(row);
+      }
+    }
   }
-  const fanParts = Math.min(12, Math.max(1, Math.ceil(made / 3)));
-  let left = made;
-  for (let i = 0; i < fanParts && left > 0; i++) {
-    const n = i === fanParts - 1 ? left : Math.ceil(made / fanParts);
-    left -= n;
-    const actor = seedActorFor(work, "follow", (made - left) * 13);
+  // follows_gained = total seed fans now (initial base + natural
+  // growth); never reset to the base after growth.
+  const totalSeedFans = fanRows.length;
+  await env.DB.prepare(
+    "UPDATE work_stats SET follows_gained=? WHERE work_id=?")
+    .bind(totalSeedFans, work.id).run();
+  const fanIds = initialRows.map((r) => r.seed_id)
+    .sort((a, b) => nhash(`fan:${work.id}:${a}`) -
+      nhash(`fan:${work.id}:${b}`));
+  for (let i = 0; i < fanIds.length; i++) {
+    const jitter = ((nhash(`fant:${fanIds[i]}`) % 81) - 40) / 100;
+    const when = at((i + 1 + jitter * 0.5) / (fanIds.length + 1));
+    await env.DB.prepare(
+      `UPDATE seed_follows SET created_at=?,work_id=?
+       WHERE seed_id=? AND user_id=?`)
+      .bind(when, work.id, fanIds[i], owner).run();
+    const idx = Number(String(fanIds[i]).replace("seed-", "")) || 0;
+    const actor = seedPersona(idx);
     await notify(env, { userId: owner, type: "follow",
-      actor: { ...actor, isSeed: true }, work, aggCount: n,
-      aggKey: `${owner}:follow:${work.id}:bf${i}`, at: at((i + 1) / fanParts) });
-    await recordEvent(env, owner, work.id, "follow", n, at((i + 1) / fanParts));
+      actor: { ...actor, isSeed: true }, work, aggCount: 1,
+      aggKey: `${owner}:follow:${work.id}:bf-fan-${fanIds[i]}`,
+      at: when });
+    await ev("follow", 1, when);
   }
-  return { already: false, likes, comments, danmaku, views,
-    exposures, follows: made, level };
+  // Natural-growth fans: their batch notifications survive the
+  // rebuild; re-emit only their trend events at follow time.
+  for (const r of fanRows.filter((x) => !x.initial))
+    await ev("follow", 1, r.created_at || now);
+  // Completion marker last: any throw above leaves backfilled=3
+  // (in-progress/half-finished, distinct from initTraffic's 0)
+  // and the next pull/admin call repairs instead of already:true.
+  await env.DB.prepare(
+    "UPDATE work_stats SET backfilled=2,updated_at=? WHERE work_id=?")
+    .bind(now, work.id).run();
+  const notifAfter = await env.DB.prepare(
+    "SELECT COUNT(*) n FROM notifications WHERE work_id=?")
+    .bind(work.id).first().catch(() => ({ n: 0 }));
+  return { already: false, repaired: !!existing,
+    likes: fin.likes, comments: fin.comments, danmaku: fin.danmaku,
+    views: fin.views, exposures: fin.exposures,
+    follows: totalSeedFans, seedFollowers: totalSeedFans,
+    initialFollowers: fanIds.length,
+    notifications: notifAfter?.n || 0, level, state: "pushing",
+    nextBatchAt: nextBatch };
 }
-// Stock works (approved before formal129, no stats row) align on
-// first pull by owner/visitor; new works get stats at approval
-// and never pass through here.
+// Stock works align on first pull by owner/visitor. Eligible:
+// no stats row yet (pre-formal129 approved), backfilled=3
+// (repair interrupted), or backfilled=1 with zero notifications
+// (the formal129 tags-crash half-finished state). initTraffic
+// rows for genuinely new works carry backfilled=0 and are never
+// legacy-backfilled. Errors stay repairable, never already:true.
 async function ensureStockForUser(env, userId, now = Date.now()) {
   await ensureNotify(env);
   let rows = [];
@@ -1548,13 +1739,19 @@ async function ensureStockForUser(env, userId, now = Date.now()) {
     rows = (await env.DB.prepare(
       `SELECT w.* FROM user_works w
        LEFT JOIN work_stats s ON s.work_id=w.id
-       WHERE w.user_id=? AND w.status='approved' AND s.work_id IS NULL
+       WHERE w.user_id=? AND w.status='approved' AND (
+         s.work_id IS NULL OR s.backfilled=3
+         OR (s.backfilled=1 AND NOT EXISTS
+           (SELECT 1 FROM notifications n WHERE n.work_id=w.id)))
        LIMIT 20`).bind(userId).all()).results || [];
   } catch { return 0; }
-  for (const w of rows) await backfillWork(env, w, now).catch(() => {});
-  return rows.length;
+  let done = 0;
+  for (const w of rows) {
+    try { await backfillWork(env, w, now); done++; }
+    catch { /* stays half-finished + repairable; admin surfaces it */ }
+  }
+  return done;
 }
-
 // ---- Real-user events (same pipeline as seed events) ----------
 async function notifyRealEvent(env, { actor, type, workId,
     text = "", commentId = "", replyTo = "", on = true }) {
@@ -1670,20 +1867,46 @@ async function handleNotify(req, env, url) {
     if ((req.headers.get("x-media-upload-secret") || "") !== want)
       return json({ error: "unauthorized" }, 401);
     const b = await req.json().catch(() => ({}));
-    if (b.workId) {
-      const work = await workOf(env, String(b.workId));
-      if (!work) return json({ error: "作品不存在" }, 404);
-      return json({ ok: true, ...(await backfillWork(env, work)) });
+    const opts = { force: !!b.force,
+      seedFollowers: b.seedFollowers == null ? null
+        : clamp(Math.round(Number(b.seedFollowers) || 0), 0, 10000) };
+    try {
+      if (b.workId) {
+        const work = await workOf(env, String(b.workId));
+        if (!work) return json({ error: "作品不存在" }, 404);
+        return json({ ok: true,
+          ...(await backfillWork(env, work, Date.now(), opts)) });
+      }
+      if (opts.seedFollowers != null)
+        return json({ error: "seedFollowers 需带 workId" }, 400);
+      const rows = (await env.DB.prepare(
+        `SELECT w.* FROM user_works w
+         LEFT JOIN work_stats s ON s.work_id=w.id
+         WHERE w.status='approved' AND (
+           s.work_id IS NULL OR s.backfilled=3
+           OR (s.backfilled=1 AND NOT EXISTS
+             (SELECT 1 FROM notifications n WHERE n.work_id=w.id))
+           ${opts.force ? "OR s.backfilled>=1" : ""})
+         LIMIT 100`)
+        .all()).results || [];
+      let done = 0; const errors = [];
+      for (const w of rows) {
+        try {
+          if (!(await backfillWork(env, w, Date.now(), opts)).already)
+            done++;
+        } catch (e) {
+          errors.push({ workId: w.id,
+            error: String(e?.message || e).slice(0, 300) });
+        }
+      }
+      return json({ ok: !errors.length, backfilled: done, errors },
+        errors.length ? 500 : 200);
+    } catch (e) {
+      // formal131: surface the real failure (formal129 swallowed
+      // the tags TypeError and reported success with zero rows).
+      return json({ ok: false,
+        error: String(e?.message || e).slice(0, 500) }, 500);
     }
-    const rows = (await env.DB.prepare(
-      `SELECT w.* FROM user_works w
-       LEFT JOIN work_stats s ON s.work_id=w.id
-       WHERE w.status='approved' AND s.work_id IS NULL LIMIT 100`)
-      .all().catch(() => ({ results: [] }))).results || [];
-    let done = 0;
-    for (const w of rows)
-      if (!(await backfillWork(env, w).catch(() => ({}))).already) done++;
-    return json({ ok: true, backfilled: done });
   }
   const me = await authUser(env, req);
   if (!me) return json({ error: "未登录" }, 401);
