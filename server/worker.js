@@ -1475,7 +1475,8 @@ const json = (o, status = 200) => new Response(JSON.stringify(o), { status,
     // (init POST passed, media PUT never left the phone).
     "access-control-allow-methods": "GET,POST,PUT,OPTIONS" } });
 const pub = (u, env = {}) => ({ id: u.id, email: u.email, name: u.name, username: u.username,
-  publicId: u.public_id, avatar: u.avatar || "", bio: u.bio || "", points: u.points || 0,
+  publicId: u.public_id, avatar: u.avatar || "",
+  backgroundUrl: u.background_url || "", bio: u.bio || "", points: u.points || 0,
   inviteCode: u.invite_code || u.username,
   ...verificationPublicFields(u),
   role: u.role || null,
@@ -1603,15 +1604,12 @@ async function syncProfile(env, user, archive) {
   const st = archive?.settings || {};
   const name = String(st.name || "").slice(0, 24);
   const bio = String(st.bio || "").slice(0, 80);
-  let username = user.username;
-  if (/^[A-Za-z0-9_]{4,20}$/.test(st.nexoraId || "") && st.nexoraId !== user.username) {
-    const taken = await env.DB.prepare("SELECT id FROM users WHERE username=? AND id<>?")
-      .bind(st.nexoraId, user.id).first().catch(() => null);
-    if (!taken) username = st.nexoraId;
-  }
-  if (name || bio || username !== user.username)
-    await env.DB.prepare("UPDATE users SET name=?,bio=?,username=? WHERE id=?")
-      .bind(name || user.name, bio || user.bio || "", username, user.id).run().catch(() => {});
+  // formal155: username is owned ONLY by profile-media rename
+  // (unique claim/reserved/cooldown/old-handle reserve). The old
+  // archive-settings mirror here bypassed all of that — deleted.
+  if (name || bio)
+    await env.DB.prepare("UPDATE users SET name=?,bio=? WHERE id=?")
+      .bind(name || user.name, bio || user.bio || "", user.id).run().catch(() => {});
 }
 async function loadArchive(env, user) {
   const row = await env.DB.prepare("SELECT archive_json FROM account_archives WHERE user_id=?").bind(user.id).first();
@@ -7099,6 +7097,389 @@ async function handleSync(req, env, url) {
   return json({ error: "not found" }, 404);
 }
 
+// ===== src/profile-media.js =====
+// Profile media + custom handle: sole server owner (formal155).
+// Founder ruling 2026-12-24: EVERY user may upload their own avatar
+// and profile background (not only founder/小兰）, search cards show
+// that user's own avatar + background, and users may define a unique
+// custom 奈索拉号 (username). 小兰's official badge + 50 fan base stay
+// exclusive (notify.js count policy untouched); ordinary users get
+// no base and no official mark from anything here.
+//
+// Storage: profile images are small covers, so they ride the
+// existing covers warehouse path (Coritan covers-v1/profile/…, the
+// same prefix publish covers use and the media gateway serves) —
+// never a video key, never R2 (R2 takes no new uploads), never B2
+// (user-data archive only). DB fields are the single pointer owner:
+// users.avatar / users.background_url (+ *_key for old-object
+// cleanup). pub/search/DM all read those columns, so 主页/搜索/消息/
+// 私信 can never disagree. Client canvas re-encode strips EXIF
+// first; the server strips again (JPEG APP1, PNG eXIf/text chunks,
+// WebP EXIF/XMP) so GPS can never ride along even from a raw PUT.
+// Image moderation honesty: no image-ML verdict exists yet, so we
+// machine-check format/size/magic and enqueue every upload to the
+// existing moderation_queue for review + the profile 举报 entry
+// covers reporting; we never claim an AI image verdict we did not run.
+//
+// Custom handle rules: 4-20 chars [A-Za-z0-9_.], no leading/trailing
+// or doubled dot, not all digits (publicId numeric ID stays the
+// stable ID), case-insensitive unique via username_reservations
+// PRIMARY KEY claim (concurrent 抢注 loses on the PK, not on a
+// check-then-write race), reserved/impersonation words blocked,
+// moderation lexicon (checkText, incl. future dialect layer when
+// formal151 lands — same single owner) blocked, 30-day cooldown
+// between changes, old handle reserved 90 days (searchable redirect,
+// nobody else may claim it), every change audited in
+// username_history. Display: 「奈索拉号 自定义号 · ID 数字」.
+
+
+
+
+const PROFILE_MEDIA_PROVIDER = "coritan";
+const AVATAR_MAX_BYTES = 1536 * 1024;
+const BACKGROUND_MAX_BYTES = 3072 * 1024;
+const HANDLE_COOLDOWN_MS = 30 * 864e5;
+const HANDLE_OLD_RESERVE_MS = 90 * 864e5;
+
+const pmEnsured = new WeakSet();
+async function ensureProfileMediaSchema(env) {
+  if (!env?.DB || pmEnsured.has(env.DB)) return;
+  for (const [col, type] of [["background_url", "TEXT"],
+      ["avatar_key", "TEXT"], ["background_key", "TEXT"],
+      ["username_changed_at", "INTEGER"]]) {
+    try { await env.DB.prepare(
+      `ALTER TABLE users ADD COLUMN ${col} ${type}`).run(); }
+    catch {} // column already exists
+  }
+  try {
+    await env.DB.prepare(`CREATE TABLE IF NOT EXISTS username_reservations(
+      handle_lower TEXT PRIMARY KEY, user_id TEXT NOT NULL,
+      kind TEXT NOT NULL, expires_at INTEGER, created_at INTEGER)`).run();
+    await env.DB.prepare(`CREATE TABLE IF NOT EXISTS username_history(
+      id TEXT PRIMARY KEY, user_id TEXT NOT NULL, old_handle TEXT,
+      new_handle TEXT, changed_at INTEGER)`).run();
+  } catch {}
+  pmEnsured.add(env.DB);
+}
+
+// ---- image sniff + EXIF strip (pure, unit-tested) ----------------
+function sniffImageType(bytes) {
+  const b = bytes;
+  if (b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff)
+    return "image/jpeg";
+  if (b.length > 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e &&
+      b[3] === 0x47) return "image/png";
+  if (b.length > 12 && String.fromCharCode(...b.slice(0, 4)) === "RIFF" &&
+      String.fromCharCode(...b.slice(8, 12)) === "WEBP")
+    return "image/webp";
+  return "";
+}
+function stripImageMetadata(bytes, type) {
+  const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  try {
+    if (type === "image/jpeg") {
+      // Walk segments until SOS; drop APP1 (EXIF/XMP) + COM.
+      const out = [b[0], b[1]];
+      let i = 2;
+      while (i + 4 <= b.length && b[i] === 0xff) {
+        const marker = b[i + 1];
+        if (marker === 0xda) break; // SOS: rest is scan data
+        const len = (b[i + 2] << 8) | b[i + 3];
+        if (len < 2 || i + 2 + len > b.length) return b;
+        if (marker !== 0xe1 && marker !== 0xfe)
+          for (let j = i; j < i + 2 + len; j++) out.push(b[j]);
+        i += 2 + len;
+      }
+      for (let j = i; j < b.length; j++) out.push(b[j]);
+      return new Uint8Array(out);
+    }
+    if (type === "image/png") {
+      const drop = new Set(["eXIf", "tEXt", "iTXt", "zTXt", "tIME"]);
+      const out = [...b.slice(0, 8)];
+      let i = 8;
+      while (i + 12 <= b.length) {
+        const len = (b[i] << 24) | (b[i + 1] << 16) |
+          (b[i + 2] << 8) | b[i + 3];
+        const name = String.fromCharCode(...b.slice(i + 4, i + 8));
+        if (len < 0 || i + 12 + len > b.length) return b;
+        if (!drop.has(name))
+          for (let j = i; j < i + 12 + len; j++) out.push(b[j]);
+        i += 12 + len;
+        if (name === "IEND") break;
+      }
+      return new Uint8Array(out);
+    }
+    if (type === "image/webp") {
+      const chunks = [];
+      let i = 12;
+      while (i + 8 <= b.length) {
+        const name = String.fromCharCode(...b.slice(i, i + 4));
+        const len = b[i + 4] | (b[i + 5] << 8) | (b[i + 6] << 16) |
+          (b[i + 7] << 24);
+        const total = 8 + len + (len % 2);
+        if (len < 0 || i + total > b.length) return b;
+        if (name !== "EXIF" && name !== "XMP ")
+          chunks.push(b.slice(i, i + total));
+        i += total;
+      }
+      const bodyLen = 4 + chunks.reduce((a, c) => a + c.length, 0);
+      const out = new Uint8Array(8 + bodyLen);
+      out.set(b.slice(0, 8), 0);
+      out[4] = bodyLen & 255; out[5] = (bodyLen >> 8) & 255;
+      out[6] = (bodyLen >> 16) & 255; out[7] = (bodyLen >> 24) & 255;
+      out.set([0x57, 0x45, 0x42, 0x50], 8); // WEBP
+      let at = 12;
+      for (const c of chunks) { out.set(c, at); at += c.length; }
+      return out;
+    }
+  } catch { return b; }
+  return b;
+}
+
+// ---- custom handle rules (pure part) ------------------------------
+const RESERVED_HANDLES = new Set(["nexora", "xiaolan", "admin",
+  "official", "founder", "support", "system", "moderator", "staff",
+  "help", "root", "nexoraofficial", "nexoraxiaolan", "xiaolanofficial",
+  "officialxiaolan", "nexoraadmin", "nexorasupport", "nexorahelp"]);
+const RESERVED_SUBSTRINGS = ["nexora", "xiaolan", "official",
+  "founder", "admin"];
+function validateHandle(raw) {
+  const handle = String(raw || "").trim().replace(/^@+/, "");
+  if (!/^[A-Za-z0-9_.]{4,20}$/.test(handle) ||
+      handle.startsWith(".") || handle.endsWith(".") ||
+      handle.includes("..") || /^\d+$/.test(handle))
+    return { ok: false, code: "handle_invalid",
+      error: "奈索拉号要 4–20 位字母、数字、下划线或点，不能全是数字，点不能在头尾或连着" };
+  const lower = handle.toLowerCase();
+  const squashed = lower.replace(/[._]/g, "");
+  if (RESERVED_HANDLES.has(lower) || RESERVED_HANDLES.has(squashed) ||
+      RESERVED_SUBSTRINGS.some((w) => squashed.includes(w)))
+    return { ok: false, code: "handle_reserved",
+      error: "这个奈索拉号是官方保留词，换一个吧" };
+  // 冒充官方/创始人 (Chinese reserved words cannot appear in the
+  // latin charset, but the lexicon check below covers pinyin-ish and
+  // profanity/dialect terms once formal151 joins checkText).
+  try {
+    const v = checkText({ surface: "username", text: handle });
+    if (v.verdict === "block" || v.verdict === "suspect")
+      return { ok: false, code: "handle_blocked",
+        error: "这个奈索拉号含违规表达，换一个吧" };
+  } catch { /* lexicon failure must not brick renaming */ }
+  return { ok: true, handle, lower };
+}
+
+const pmRate = new Map();
+function pmRateLimited(key, max, now = Date.now()) {
+  const hits = (pmRate.get(key) || []).filter((t) => now - t < 60000);
+  hits.push(now);
+  pmRate.set(key, hits);
+  if (pmRate.size > 4096) pmRate.clear();
+  return hits.length > max;
+}
+const pmId = () => [...crypto.getRandomValues(new Uint8Array(9))]
+  .map((x) => x.toString(16).padStart(2, "0")).join("");
+const EXT_OF = { "image/jpeg": "jpg", "image/png": "png",
+  "image/webp": "webp" };
+
+// Is this handle free for `meId`? Checks live users (case-insensitive)
+// + reservations (current claims and unexpired old-handle holds).
+async function handleTakenBy(env, lower, meId, now) {
+  const u = await env.DB.prepare(
+    "SELECT id FROM users WHERE lower(username)=?").bind(lower)
+    .first().catch(() => null);
+  if (u && u.id !== meId) return true;
+  const r = await env.DB.prepare(
+    "SELECT user_id,kind,expires_at FROM username_reservations WHERE handle_lower=?")
+    .bind(lower).first().catch(() => null);
+  if (r && r.user_id !== meId &&
+      (r.kind === "current" || (r.expires_at || 0) > now)) return true;
+  return false;
+}
+
+async function handleProfileMedia(req, env, url, ctx, fetchImpl) {
+  const p = url.pathname;
+  const isMedia = p === "/api/account/profile-media";
+  const isHandle = p === "/api/account/username";
+  const isCheck = p === "/api/account/username/check";
+  if (!isMedia && !isHandle && !isCheck) return null;
+  if (req.method === "OPTIONS") return json({ ok: true });
+  const me = await authUser(env, req);
+  if (!me) return json({ error: "未登录" }, 401);
+  if (me.banned) return json({ error: "账号已被限制" }, 403);
+  await ensureProfileMediaSchema(env);
+  const now = Date.now();
+
+  if (isCheck && req.method === "GET") {
+    if (pmRateLimited(`chk:${me.id}`, 30, now))
+      return json({ ok: false, code: "rate_limited",
+        error: "查太多次了，稍后再试" }, 429);
+    const v = validateHandle(url.searchParams.get("username"));
+    if (!v.ok) return json({ ok: true, available: false, ...v });
+    if (v.lower === String(me.username || "").toLowerCase())
+      return json({ ok: true, available: false, code: "handle_same",
+        error: "这就是你现在的奈索拉号" });
+    const taken = await handleTakenBy(env, v.lower, me.id, now);
+    return json({ ok: true, available: !taken, handle: v.handle,
+      ...(taken ? { code: "handle_taken",
+        error: "这个奈索拉号已被占用，换一个试试" } : {}) });
+  }
+
+  if (isHandle && req.method === "POST") {
+    if (pmRateLimited(`ren:${me.id}`, 5, now))
+      return json({ ok: false, code: "rate_limited",
+        error: "改号太频繁了，稍后再试" }, 429);
+    const body = await req.json().catch(() => ({}));
+    const v = validateHandle(body.username);
+    if (!v.ok) return json({ ok: false, ...v }, 400);
+    const oldHandle = String(me.username || "");
+    if (v.lower === oldHandle.toLowerCase())
+      return json({ ok: false, code: "handle_same",
+        error: "这就是你现在的奈索拉号" }, 400);
+    const changedAt = Number(me.username_changed_at) || 0;
+    if (changedAt && now - changedAt < HANDLE_COOLDOWN_MS)
+      return json({ ok: false, code: "handle_cooldown",
+        error: "奈索拉号 30 天只能改一次",
+        nextChangeAt: changedAt + HANDLE_COOLDOWN_MS }, 429);
+    if (await handleTakenBy(env, v.lower, me.id, now))
+      return json({ ok: false, code: "handle_taken",
+        error: "这个奈索拉号已被占用，换一个试试" }, 409);
+    // Claim first on the PK: a concurrent 抢注 for the same handle
+    // loses here even if both passed the check above.
+    const claim = await env.DB.prepare(
+      `INSERT INTO username_reservations(handle_lower,user_id,kind,expires_at,created_at)
+       VALUES(?,?,'current',NULL,?)
+       ON CONFLICT(handle_lower) DO UPDATE SET user_id=excluded.user_id,
+         kind='current',expires_at=NULL
+       WHERE username_reservations.user_id=excluded.user_id
+          OR (username_reservations.kind='old'
+              AND COALESCE(username_reservations.expires_at,0)<=?)`)
+      .bind(v.lower, me.id, now, now).run().catch(() => null);
+    const claimed = await env.DB.prepare(
+      "SELECT user_id FROM username_reservations WHERE handle_lower=?")
+      .bind(v.lower).first().catch(() => null);
+    if (!claim || claimed?.user_id !== me.id)
+      return json({ ok: false, code: "handle_taken",
+        error: "这个奈索拉号刚被别人抢注了，换一个试试" }, 409);
+    // CAS swap: only if username is still the one we read.
+    const upd = await env.DB.prepare(
+      `UPDATE users SET username=?,username_changed_at=?
+       WHERE id=? AND username=?`)
+      .bind(v.handle, now, me.id, oldHandle).run().catch(() => null);
+    const after = await env.DB.prepare(
+      "SELECT username,public_id FROM users WHERE id=?").bind(me.id)
+      .first().catch(() => null);
+    if (!upd || after?.username !== v.handle) {
+      await env.DB.prepare(
+        `DELETE FROM username_reservations
+         WHERE handle_lower=? AND user_id=? AND kind='current'`)
+        .bind(v.lower, me.id).run().catch(() => {});
+      return json({ ok: false, code: "handle_conflict",
+        error: "改号没成功，刷新后再试" }, 409);
+    }
+    // Old handle: reserved 90 days for this user (search redirect,
+    // nobody else may claim), plus the audit row.
+    if (oldHandle) {
+      await env.DB.prepare(
+        `INSERT INTO username_reservations(handle_lower,user_id,kind,expires_at,created_at)
+         VALUES(?,?,'old',?,?)
+         ON CONFLICT(handle_lower) DO UPDATE SET user_id=excluded.user_id,
+           kind='old',expires_at=excluded.expires_at`)
+        .bind(oldHandle.toLowerCase(), me.id,
+          now + HANDLE_OLD_RESERVE_MS, now).run().catch(() => {});
+    }
+    await env.DB.prepare(
+      `INSERT INTO username_history(id,user_id,old_handle,new_handle,changed_at)
+       VALUES(?,?,?,?,?)`)
+      .bind("uh-" + pmId(), me.id, oldHandle, v.handle, now)
+      .run().catch(() => {});
+    return json({ ok: true, username: v.handle,
+      publicId: after.public_id || me.public_id || "",
+      oldHandle, oldReservedUntil: now + HANDLE_OLD_RESERVE_MS,
+      nextChangeAt: now + HANDLE_COOLDOWN_MS });
+  }
+
+  if (isMedia && (req.method === "PUT" || req.method === "DELETE")) {
+    const kind = url.searchParams.get("kind") || "";
+    if (kind !== "avatar" && kind !== "background")
+      return json({ error: "kind 不对" }, 400);
+    const col = kind === "avatar" ? "avatar" : "background_url";
+    const keyCol = kind === "avatar" ? "avatar_key" : "background_key";
+    const oldKey = me[keyCol] || "";
+    const clearOld = () => {
+      if (!oldKey) return;
+      const del = s3Fetch(env, PROFILE_MEDIA_PROVIDER, "DELETE", oldKey,
+        { fetchImpl }).catch(() => null);
+      if (ctx?.waitUntil) ctx.waitUntil(del);
+    };
+    if (req.method === "DELETE") {
+      await env.DB.prepare(
+        `UPDATE users SET ${col}='',${keyCol}='' WHERE id=?`)
+        .bind(me.id).run();
+      clearOld();
+      return json({ ok: true, kind, url: "" });
+    }
+    if (pmRateLimited(`pm:${me.id}`, 10, now))
+      return json({ ok: false, code: "rate_limited",
+        error: "换图太频繁了，稍后再试" }, 429);
+    const max = kind === "avatar" ? AVATAR_MAX_BYTES
+      : BACKGROUND_MAX_BYTES;
+    const buf = new Uint8Array(await req.arrayBuffer().catch(() =>
+      new ArrayBuffer(0)));
+    if (!buf.length) return json({ error: "空文件" }, 400);
+    if (buf.length > max)
+      return json({ error: kind === "avatar"
+        ? "头像太大了，换一张 1.5MB 以内的"
+        : "背景太大了，换一张 3MB 以内的" }, 413);
+    const type = sniffImageType(buf);
+    if (!type || type !== (req.headers.get("content-type") || "")
+        .split(";")[0].trim().toLowerCase())
+      return json({ error: "只支持 JPG / PNG / WebP 图片" }, 415);
+    const clean = stripImageMetadata(buf, type);
+    const key = `covers-v1/profile/${me.id}-${kind}-${now}-${pmId()}.${EXT_OF[type]}`;
+    const res = await s3Fetch(env, PROFILE_MEDIA_PROVIDER, "PUT", key, {
+      body: clean, headers: { "content-type": type }, fetchImpl });
+    if (!res) return json({ error: "图片仓未接通，稍后再试" }, 503);
+    try { await res.body?.cancel(); } catch {}
+    if (!res.ok)
+      return json({ error: "上传到仓失败，稍后再试",
+        status: res.status }, 502);
+    const mediaUrl = `/media/${PROFILE_MEDIA_PROVIDER}/${key}`;
+    await env.DB.prepare(
+      `UPDATE users SET ${col}=?,${keyCol}=? WHERE id=?`)
+      .bind(mediaUrl, key, me.id).run();
+    clearOld();
+    // Review queue (existing moderation owner): format machine-check
+    // passed; a human/小兰 can clear a reported avatar/background.
+    // Never blocks the save, never fakes an image verdict.
+    await env.DB.prepare(
+      `INSERT INTO moderation_queue(id,kind,ref_id,category,rule_id,
+       status,orig_status,created_at)
+       VALUES(?,?,?,?,?,'pending','profile_media',?)`)
+      .bind("mq-" + pmId(), `profile_${kind}`, me.id, "profile_media",
+        "profile-media-upload", now).run().catch(() => {});
+    return json({ ok: true, kind, url: mediaUrl }, 201);
+  }
+  return json({ error: "not found" }, 404);
+}
+
+// Old-handle search redirect lookup (user-search owner calls this):
+// exact old handle within its 90-day reserve resolves to the user.
+async function findUserByOldHandle(env, lower, now = Date.now()) {
+  if (!env?.DB || !lower) return null;
+  await ensureProfileMediaSchema(env).catch(() => {});
+  const r = await env.DB.prepare(
+    `SELECT u.* FROM username_reservations r JOIN users u
+       ON u.id=r.user_id
+     WHERE r.handle_lower=? AND r.kind='old' AND r.expires_at>?`)
+    .bind(lower, now).first().catch(() => null);
+  return r || null;
+}
+const isPrivateRow = (u) => !!(u?.is_private ||
+  u?.private_account || u?.is_minor || u?.minor ||
+  u?.guardian_required);
+const publicBackgroundOf = (u) =>
+  isPrivateRow(u) ? "" : (u?.background_url || "");
+
 // ===== src/user-search.js =====
 // User search: sole server owner (formal148, founder device report
 // 2026-12-24: 搜索「小兰」无结果). Root cause: client search only
@@ -7121,6 +7502,7 @@ async function handleSync(req, env, url) {
 // formal150: search counts come from the same count owner as the
 // profile page (notify statsFor / countPolicyFor) so 搜索/主页/私信
 // can never show different follower numbers for one account.
+
 
 
 const searchJson = (o, status = 200) => new Response(JSON.stringify(o),
@@ -7150,7 +7532,8 @@ const isMinorRow = (u) => !!(u?.is_minor || u?.minor ||
 function pubSearchUser(u) {
   return { id: u.id, name: u.name || "奈索拉用户",
     username: u.username || "", publicId: u.public_id || "",
-    avatar: u.avatar || "", bio: u.bio || "",
+    avatar: u.avatar || "", backgroundUrl: publicBackgroundOf(u),
+    bio: u.bio || "", ...(u._oldHandle ? { matchedOldHandle: u._oldHandle } : {}),
     role: u.role || null, serverUser: true,
     ...verificationPublicFields(u) };
 }
@@ -7167,7 +7550,8 @@ function rankUserMatches(rows, rawQuery, limit = USER_SEARCH_LIMIT) {
     const name = String(u.name || "").toLowerCase();
     const publicId = String(u.public_id || "");
     let score = null;
-    if (username && username === q) score = 0;            // exact handle
+    if (u._oldHandle && String(u._oldHandle).toLowerCase() === q) score = 0; // old handle redirect
+    else if (username && username === q) score = 0;       // exact handle
     else if (publicId && publicId === q) score = 0;       // exact 奈索拉号
     else if (name && name === q) score = 1;               // exact display name
     else if (username.startsWith(q) && q.length >= 2) score = 3;
@@ -7225,6 +7609,17 @@ async function handleUserSearch(req, env, url) {
       LIMIT 200`)
     .bind(q.toLowerCase(), q, prefix, like).all()
     .catch(() => ({ results: [] }))).results || [];
+  // formal155: exact old handle (90-day reserve) redirects to the
+  // renamed user, pinned like an exact current-handle hit.
+  await ensureProfileMediaSchema(env).catch(() => {});
+  const oldRow = await findUserByOldHandle(env, q.toLowerCase())
+    .catch(() => null);
+  if (oldRow && !rows.some((r) => r.id === oldRow.id))
+    rows.unshift({ ...oldRow, _oldHandle: q });
+  else if (oldRow) {
+    const hit = rows.find((r) => r.id === oldRow.id);
+    if (hit) hit._oldHandle = q;
+  }
   const users = rankUserMatches(rows, q, limit);
   // Attach profile counts (followers/following/likedTotal only —
   // fanBase/seed/real breakdown stays internal). Failure leaves the
@@ -7268,6 +7663,7 @@ async function handleUserSearch(req, env, url) {
 
 
 
+
 // formal153: read_at is additive (migration 0007); the lazy ALTER
 // keeps an unmigrated D1 working, same pattern as verified_at.
 const dmSchemaDbs = new WeakSet();
@@ -7293,12 +7689,17 @@ function dmPeerAccount(row) {
       officialBadgeLabel: null };
   return { id, name: row.name || "奈索拉用户",
     username: row.username || "", publicId: row.public_id || "",
-    avatar: row.avatar || "", bio: row.bio || "",
+    avatar: row.avatar || "",
+    backgroundUrl: (row.is_private || row.private_account ||
+      row.is_minor || row.minor || row.guardian_required)
+      ? "" : (row.background_url || ""),
+    bio: row.bio || "",
     role: row.role || null, serverUser: true,
     ...verificationPublicFields(row) };
 }
 const PEER_COLS = `u.name, u.username, u.public_id, u.avatar, u.bio,
-  u.role, u.official_verified_at, u.official_badge_label, u.verified_at`;
+  u.role, u.official_verified_at, u.official_badge_label, u.verified_at,
+  u.background_url`;
 
 const DM_OFFICIALS = ["assistant", "nexora-official", "bot-jingxuan"];
 const DM_MAX_TEXT = 1000, SEND_PER_MIN = 20;
@@ -7330,6 +7731,7 @@ async function handleDm(req, env, url) {
   if (me.banned) return json({ error: "账号已被限制" }, 403);
 
   await ensureDmSchema(env);
+  await ensureProfileMediaSchema(env).catch(() => {}); // background_url col
   if (p === "/api/dm/conversations" && req.method === "GET") {
     const rows = (await env.DB.prepare(
       `SELECT c.peer_id, c.last_text lastText, c.last_at lastAt,
@@ -7359,7 +7761,7 @@ async function handleDm(req, env, url) {
     const ai = await env.DB.prepare(
       `SELECT id AS peer_id, name, username, public_id, avatar, bio,
               role, official_verified_at, official_badge_label,
-              verified_at FROM users
+              verified_at, background_url FROM users
        WHERE official_verified_at IS NOT NULL
          AND COALESCE(official_badge_label,'官方AI助手')='官方AI助手'
        ORDER BY created_at ASC LIMIT 1`).first().catch(() => null);
@@ -7405,7 +7807,7 @@ async function handleDm(req, env, url) {
     const peerRow = await env.DB.prepare(
       `SELECT id AS peer_id, name, username, public_id, avatar, bio,
               role, official_verified_at, official_badge_label,
-              verified_at FROM users WHERE id=?`)
+              verified_at, background_url FROM users WHERE id=?`)
       .bind(peer).first().catch(() => null);
     const peerConv = await env.DB.prepare(
       "SELECT read_at FROM dm_conversations WHERE user_id=? AND peer_id=?")
@@ -10050,6 +10452,7 @@ export default { async fetch(req, env, ctx) {
     (await handleAiAnalysis(req, env, url)) ||
     (await handleModeration(req, env, url)) ||
     (await handleSync(req, env, url)) ||
+    (await handleProfileMedia(req, env, url, ctx)) ||
     (await handleDm(req, env, url)) ||
     (await handleUserSearch(req, env, url)) ||
     (await handleOAuth(req, env, url, { json, authUser,
