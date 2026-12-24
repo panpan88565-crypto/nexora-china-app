@@ -6031,6 +6031,48 @@ async function notify(env, { userId, type, actor, work,
   return row.id;
 }
 
+// formal212 朋友新作 fan-out: a real approved+公开 work notifies
+// every real follower (user_follows by canonical id or username)
+// exactly once per work (agg_key). No seed invention: only rows
+// that exist. Follower setting notifyFriendWork=false in their
+// archived settings skips; blocks either way skip. Cap 500.
+async function notifyFriendWork(env, work) {
+  if (!work?.id || !work.user_id || work.visibility === "仅自己")
+    return 0;
+  const author = await env.DB.prepare(
+    "SELECT id,name,username,region FROM users WHERE id=?")
+    .bind(work.user_id).first().catch(() => null);
+  if (!author) return 0;
+  const rows = (await env.DB.prepare(
+    `SELECT DISTINCT user_id FROM user_follows
+     WHERE account_id IN (?,?) AND user_id<>? LIMIT 500`)
+    .bind(author.id, author.username || "", author.id)
+    .all().catch(() => ({ results: [] }))).results || [];
+  let sent = 0;
+  for (const r of rows) {
+    const blocked = await env.DB.prepare(
+      `SELECT COUNT(*) n FROM user_blocks WHERE
+       (user_id=? AND blocked_id=?) OR (user_id=? AND blocked_id=?)`)
+      .bind(r.user_id, author.id, author.id, r.user_id)
+      .first().catch(() => null);
+    if (blocked?.n) continue;
+    const arch = await env.DB.prepare(
+      "SELECT archive_json FROM account_archives WHERE user_id=?")
+      .bind(r.user_id).first().catch(() => null);
+    try {
+      const st = JSON.parse(arch?.archive_json || "{}")?.settings;
+      if (st?.notifyFriendWork === false) continue;
+    } catch {}
+    await notify(env, { userId: r.user_id, type: "friend_work",
+      actor: { id: author.id, name: author.name || "奈索拉用户",
+        region: author.region || "" },
+      work, text: work.title || "",
+      aggKey: `friend_work:${r.user_id}:${work.id}` })
+      .then(() => sent++).catch(() => {});
+  }
+  return sent;
+}
+
 async function bumpStats(env, work, delta, at) {
   // delta: {likes,comments,danmaku,collects,shares,follows,views,
   // exposures,completes,heat,realBoost} — counts capped at 2850.
@@ -6299,7 +6341,7 @@ async function applyBatch(env, work, s, now) {
     collects: collectMade.made, shares: shareMade.made,
     follows: followsMade, profileVisits: plan.profileVisits,
     watchSeconds: plan.watchSeconds, ageHours: plan.ageHours,
-    heat: Math.round((collectMade.made + shareMade.made) * 0.6) }, now);
+    heat: Math.round(collectMade.made * 1.6 + shareMade.made * 0.45 + likeInc * 0.55 + commentsMade * 1.8) }, now);
   // Level bookkeeping + promotion decision at level end.
   const lvl = { views: (s.lvl_views || 0) + plan.views,
     completes: (s.lvl_completes || 0) + plan.completes,
@@ -7109,7 +7151,7 @@ const NOTIFY_TAB_TYPES = {
   fans: ["follow"],
   likes: ["like", "collect", "share", "favourite"],
   comments: ["comment", "danmaku", "mention"],
-  rooms: ["room", "group"],
+  rooms: ["room", "group", "friend_work"],
 };
 const TAB_TYPES = NOTIFY_TAB_TYPES;
 const notifRow = (r) => ({ id: r.id, type: r.type,
@@ -7204,11 +7246,14 @@ async function handleNotify(req, env, url, ctx) {
       .bind(me.id).first().catch(() => null);
     out.dm = dmRow?.n || 0;
     total += out.dm;
+    // formal212: 朋友-tab slice (already inside rooms/total).
+    out.friends = byType.friend_work || 0;
     return json({ ok: true, unread: { ...out, total } });
   }
   if (p === "/api/notify/read" && req.method === "POST") {
     const b = await req.json().catch(() => ({}));
-    const types = Object.hasOwn(TAB_TYPES, b.tab) ? TAB_TYPES[b.tab] : null;
+    const types = b.tab === "friends" ? ["friend_work"]
+      : Object.hasOwn(TAB_TYPES, b.tab) ? TAB_TYPES[b.tab] : null;
     if (Array.isArray(b.ids) && b.ids.length)
       await env.DB.prepare(
         `UPDATE notifications SET read_at=? WHERE user_id=?
@@ -8076,15 +8121,48 @@ async function workVisible(env, itemKey, user) {
 // client — decides the hotter baseline. User works (non
 // internal-* keys) get NO baseline: real reactions only.
 const HEAT_FEATURED_N = new Set([622, 623, 624, 625, 626, 629, 633, 641, 643, 651, 653, 655, 656, 657, 658, 659, 660, 661, 663, 664, 665, 666, 667, 668, 669, 670, 671, 672, 673, 674, 675, 676, 677, 678, 679, 681, 682, 683, 684, 776, 777, 810, 877, 985, 990, 991, 993, 996, 999, 1002, 1003, 1005, 1006, 1008, 1009, 1010, 1047, 1054, 1057, 1064, 1069, 1076, 1081, 1088, 1095, 1097, 1103, 1111, 1112, 1117, 1121, 1133, 1139, 1141, 1153, 1154, 1157, 1159, 1165, 1167, 1168, 1170, 1173, 1174, 1175, 1178, 1179, 1180, 1183, 1186, 1187, 1188, 1189, 1190, 1191, 1192, 1193, 1194, 1195, 1197, 1198, 1199, 1200, 1201, 1203, 1252, 1257, 1260, 1262, 1267, 1272, 1273, 1276, 1281, 1288, 1289, 1292, 1293, 1296, 1303, 1304, 1305, 1308, 1311, 1313, 1314, 1319, 1326, 1327, 1332, 1334, 1337, 1341, 1345, 1346, 1347, 1349, 1352, 1355, 1356, 1358, 1362, 1365, 1369, 1371, 1375, 1378, 1382, 1386, 1392, 1402, 1406, 1413, 1416, 1428, 1429, 1433, 1439, 1442, 1445, 1446, 1453, 1456, 1457, 1460, 1461, 1463, 1464, 1468, 1477, 1480, 1483, 1486, 1490, 1493, 1496, 1497, 1502, 1503, 1506, 1508, 1511, 1514, 1517, 1519, 1522, 1524, 1525, 1529, 1531]);
-function seedHeatBaseline(itemKey) {
+// formal212 mirror of src/counts.js seedBaseCounts +
+// src/heat.js heatFromCounts: ONE popularity base, bounded
+// ratios, heat derived from interaction counts. Keep identical.
+function seedHash212(t) { let h = 2166136261;
+  for (const c of String(t)) { h ^= c.codePointAt(0);
+    h = Math.imul(h, 16777619); } return h >>> 0; }
+const seedUnit212 = (id, salt) =>
+  (seedHash212(`${id}:${salt}`) % 100000) / 100000;
+const seedSkewed212 = (id, salt, min, max, power) =>
+  Math.min(max, min + Math.floor(
+    Math.pow(seedUnit212(id, salt), power) * (max - min + 1)));
+function seedCountsBaseline(itemKey) {
   const m = /^internal-(\d+)$/.exec(String(itemKey || ""));
-  if (!m) return 0;
-  let h = 2166136261;
-  for (const c of `${itemKey}:heat`) { h ^= c.codePointAt(0); h = Math.imul(h, 16777619); }
-  const u = ((h >>> 0) % 100000) / 100000;
-  return HEAT_FEATURED_N.has(Number(m[1]))
-    ? 420 + Math.floor(Math.pow(u, 1.6) * (2849 - 420 + 1))
-    : 24 + Math.floor(Math.pow(u, 2.6) * (2100 - 24 + 1));
+  if (!m) return null;
+  const featured = HEAT_FEATURED_N.has(Number(m[1]));
+  const hours = Math.max(0,
+    (Date.now() - Date.UTC(2026, 11, 1)) / 3600e3);
+  const rate = 0.002 + seedUnit212(itemKey, "like:rate") * 0.018;
+  const like = Math.min(featured ? 2849 : 1080,
+    (featured ? seedSkewed212(itemKey, "like", 180, 2849, 3.2)
+      : seedSkewed212(itemKey, "like", 8, 1000, 4.6)) +
+    Math.floor(hours * rate));
+  const of = (salt, lo, hi, min) => Math.max(min, Math.round(
+    like * (lo + seedUnit212(itemKey, salt) * (hi - lo))));
+  return { like, featured,
+    comment: of("comment", 0.03, featured ? 0.2 : 0.16, 1),
+    collect: of("collect", 0.08, 0.38, 1),
+    share: of("share", 0.04, 0.3, 1),
+    danmaku: of("danmaku", 0.02, 0.12, 0) };
+}
+function heatFromCounts(c, featured = false) {
+  if (!c) return 0;
+  const v = (c.like || 0) * 0.55 + (c.collect || 0) * 1.6 +
+    (c.comment || 0) * 1.8 + (c.share || 0) * 0.45 +
+    (c.danmaku || 0) * 0.3;
+  const soft = v <= 900 ? v : 900 + (v - 900) * 0.55;
+  return Math.min(featured ? 2850 : 900,
+    Math.max(0, Math.round(soft)));
+}
+function seedHeatBaseline(itemKey) {
+  const c = seedCountsBaseline(itemKey);
+  return c ? heatFromCounts(c, c.featured) : 0;
 }
 async function countsFor(env, itemKey) {
   const r = await env.DB.prepare(
@@ -11080,7 +11158,11 @@ const workRow = (r) => {
       collect: Math.min(2850, r.stats_collects || 0),
       share: Math.min(2850, r.stats_shares || 0),
       followsGained: r.stats_follows || 0,
-      heat: Math.min(2850, r.stats_heat || 0),
+      // formal212: stats heat pressed to interaction-derived cap
+      heat: Math.min(r.stats_heat || 0, heatFromCounts({
+        like: r.stats_likes || 0, comment: r.stats_comments || 0,
+        collect: r.stats_collects || 0, share: r.stats_shares || 0,
+        danmaku: r.stats_danmaku || 0 }, !!r.featured)),
       level: r.stats_level, state: r.stats_state || "" },
     likeCount: r.stats_likes == null ? null
       : Math.min(2850, r.stats_likes || 0),
@@ -11239,6 +11321,7 @@ async function handlePublish(req, env, url, fetchImpl, ctx) {
       if (st === "approved") try {
         const w = await env.DB.prepare(
           "SELECT * FROM user_works WHERE id=?").bind(am[1]).first();
+        if (w) await notifyFriendWork(env, w).catch(() => {});
         if (w) await initTraffic(env, w);
         // Formal130: approved work enters AI analysis queue at once.
         await enqueueAnalysis(env, am[1],
@@ -11481,6 +11564,7 @@ async function handlePublish(req, env, url, fetchImpl, ctx) {
     if (verdict.status === "approved") {
       const approved = { ...work, status: "approved" };
       const kick = (async () => {
+        try { await notifyFriendWork(env, approved); } catch {}
         try { await initTraffic(env, approved); } catch {}
         try { await enqueueAnalysis(env, work.id,
           { trigger: "publish", featured: false }); } catch {}
