@@ -275,6 +275,13 @@ const userObjectKey = async uid =>
 const emailObjectKey = async email =>
   `users/v1/by-email/${await sha256hex("nexora-email:" + String(email).trim().toLowerCase())}.json.enc`;
 
+// formal183: B2 mirror/restore must never drag login-sync. D1 is the
+// authority; each B2 call gets a hard 2.5s budget and the two keys
+// go in parallel. A slow B2 degrades to mirror=false / restore=null.
+const timedFetch = (fetchImpl, ms = 2500) => (url, init = {}) =>
+  (fetchImpl || fetch)(url, { ...init,
+    signal: init.signal || AbortSignal.timeout(ms) });
+
 async function mirrorUserArchive(env, uid, archive, fetchImpl, email) {
   const key = await archiveKey(env);
   if (!key || !archive) return false;
@@ -287,13 +294,11 @@ async function mirrorUserArchive(env, uid, archive, fetchImpl, email) {
     const body = JSON.stringify({ v: 1, iv: b64(iv), data: b64(cipher) });
     const keys = [await userObjectKey(uid)];
     if (email) keys.push(await emailObjectKey(email));
-    let ok = false;
-    for (const k of keys) {
-      const res = await s3Fetch(env, "b2", "PUT", k,
-        { body, headers: { "content-type": "application/json" }, fetchImpl });
-      ok = !!res?.ok || ok;
-    }
-    return ok;
+    const results = await Promise.allSettled(keys.map(k =>
+      s3Fetch(env, "b2", "PUT", k, { body,
+        headers: { "content-type": "application/json" },
+        fetchImpl: timedFetch(fetchImpl) })));
+    return results.some(r => r.status === "fulfilled" && r.value?.ok);
   } catch { return false; }
 }
 
@@ -304,7 +309,8 @@ async function restoreUserArchive(env, uid, fetchImpl, email) {
     const keys = [await userObjectKey(uid)];
     if (email) keys.push(await emailObjectKey(email));
     for (const k of keys) {
-      const res = await s3Fetch(env, "b2", "GET", k, { fetchImpl });
+      const res = await s3Fetch(env, "b2", "GET", k,
+        { fetchImpl: timedFetch(fetchImpl) }).catch(() => null);
       if (!res?.ok) continue;
       const { iv, data } = await res.json();
       const plain = await crypto.subtle.decrypt(
@@ -1760,12 +1766,49 @@ function mergeArchive(oldA, incoming) {
 // D1 is the account authority; B2 (US) is the encrypted archive
 // mirror/restore source (formal45). Mirror failure never fails
 // login — D1 already holds the archive.
-async function saveArchive(env, user, archive) {
+async function saveArchive(env, user, archive, ctx) {
   await env.DB.prepare(`INSERT INTO account_archives(user_id,archive_json,updated_at) VALUES(?,?,?)
     ON CONFLICT(user_id) DO UPDATE SET archive_json=excluded.archive_json,updated_at=excluded.updated_at`)
     .bind(user.id, JSON.stringify(archive), Date.now()).run();
   await syncProfile(env, user, archive);
-  return mirrorUserArchive(env, user.id, archive, undefined, user.email);
+  // formal183 P0: D1 above is the authority and already committed.
+  // The B2 mirror is a backup copy — it must NEVER sit on the login
+  // response path (founder: 连不上服务器 while B2/US round-trips
+  // stacked behind PBKDF2 + archive merge). waitUntil keeps it
+  // alive past the response; without ctx it still runs detached
+  // under its own 2.5s budget in storage.js.
+  const mirror = mirrorUserArchive(env, user.id, archive, undefined,
+    user.email).catch(() => false);
+  if (ctx?.waitUntil) { ctx.waitUntil(mirror); return true; }
+  return mirror;
+}
+// formal183 P0: login response archive slimming. The stored archive
+// can carry MBs of settings avatar/background dataUrls + unbounded
+// history; echoing it whole made login-sync the slowest, largest
+// response in the app on a 5G/VPN path. Response copy only — D1
+// keeps the full archive, client merge is union, profile-media is
+// the avatar/background authority (server URLs ride pub()).
+function slimArchiveForResponse(archive) {
+  if (!archive || typeof archive !== "object") return archive;
+  const out = { ...archive };
+  if (out.settings && typeof out.settings === "object") {
+    out.settings = { ...out.settings };
+    for (const [k, v] of Object.entries(out.settings))
+      if (typeof v === "string" && v.startsWith("data:") &&
+          v.length > 1024) delete out.settings[k];
+  }
+  if (Array.isArray(out.watchHistory))
+    out.watchHistory = out.watchHistory.slice(-200);
+  for (const k of ["likedAt", "collectedAt"]) {
+    const m = out[k];
+    if (m && typeof m === "object" && !Array.isArray(m)) {
+      const entries = Object.entries(m);
+      if (entries.length > 2000)
+        out[k] = Object.fromEntries(entries
+          .sort((a, b) => (b[1] || 0) - (a[1] || 0)).slice(0, 2000));
+    }
+  }
+  return out;
 }
 // Profile fields edited in-app live in archive.settings; mirror the
 // public ones into users so D1 is authoritative for name/奈索拉号/bio
@@ -2306,7 +2349,7 @@ const isOfficialAiAccount = (u) =>
   String(u?.role || "").toLowerCase() === "admin" &&
   !!u?.official_verified_at;
 
-async function handleAccount(req, env, url) {
+async function handleAccount(req, env, url, ctx) {
   if (req.method === "OPTIONS") return json({ ok: true });
   const p = url.pathname;
   const body = req.method === "POST" ? await req.json().catch(() => ({})) : {};
@@ -3041,13 +3084,22 @@ async function handleAccount(req, env, url) {
     const incoming = cleanArchive(body.archive);
     if (incoming) {
       archive = mergeArchive(archive, incoming);
-      await saveArchive(env, u, archive);
+      await saveArchive(env, u, archive, ctx);
     }
-    const fresh = await env.DB.prepare("SELECT * FROM users WHERE id=?").bind(u.id).first();
-    await logAuthEvent(env, u.id, "password_login", "");
-    return json({ ok: true, created: false,
-      ...(await issue(env, u.id, req)), user: pub(fresh || u, env),
-      archive, ...(await ownWorks(env, u.id)) });
+    // formal183 P0: token first. Session issue, fresh row and own
+    // works run in parallel; the audit log never blocks the token.
+    const [issued, fresh, works] = await Promise.all([
+      issue(env, u.id, req),
+      env.DB.prepare("SELECT * FROM users WHERE id=?").bind(u.id)
+        .first().catch(() => null),
+      ownWorks(env, u.id).catch(() => ({ works: [], worksDegraded: true })),
+    ]);
+    const logP = logAuthEvent(env, u.id, "password_login", "")
+      .catch(() => {});
+    if (ctx?.waitUntil) ctx.waitUntil(logP);
+    return json({ ok: true, created: false, ...issued,
+      user: pub(fresh || u, env),
+      archive: slimArchiveForResponse(archive), ...works });
   }
   if (p === "/api/account/password/change" && req.method === "POST") {
     const me = await auth(env, req);
@@ -12624,7 +12676,7 @@ export default { async fetch(req, env, ctx) {
       validateProfile, usernameTaken, rotatePassword })) ||
     (await handleOfficialVerification(req, env, url)) ||
     (await handleVerify(req, env, url)) ||
-    (await handleAccount(req, env, url)) ||
+    (await handleAccount(req, env, url, ctx)) ||
     new Response(JSON.stringify({ error: "not found" }), { status: 404,
       headers: { "content-type": "application/json" } });
   } catch (e) {
