@@ -5078,6 +5078,62 @@ async function handleModeration(req, env, url) {
     const body = req.method === "POST"
       ? await req.json().catch(() => ({})) : {};
     await ensureModeration(env);
+    // formal223 GIF report queue + takedown. Takedown deletes
+    // every personal-favourite server copy of the exact src,
+    // strips it from DM bubbles and comment images, resolves
+    // the reports. Official original/CC bundle paths refuse.
+    if (p === "/api/moderation/admin/gif-reports" && req.method === "POST") {
+      await ensureDmSchema(env).catch(() => {});
+      const rows = (await env.DB.prepare(
+        `SELECT id,reporter_id,src_hash,name,context,status,created_at
+         FROM gif_reports WHERE status='pending'
+         ORDER BY created_at DESC LIMIT 200`).all()
+        .catch(() => ({ results: [] }))).results || [];
+      return json({ ok: true, reports: rows });
+    }
+    if (p === "/api/moderation/admin/gif-takedown" && req.method === "POST") {
+      await ensureDmSchema(env).catch(() => {});
+      const hash = String(body.srcHash || "").replace(/^gif-/, "").slice(0, 64);
+      const row = hash ? await env.DB.prepare(
+        `SELECT src FROM gif_reports
+         WHERE src_hash=? AND src IS NOT NULL LIMIT 1`)
+        .bind(hash).first().catch(() => null) : null;
+      const src = String(body.src || row?.src || "");
+      if (!src) return json({ error: "src or srcHash required" }, 400);
+      if (src.startsWith("src/assets/gif/") ||
+          src.startsWith("src/assets/gif-original/"))
+        return json({ error: "official licensed/original pack, refuse takedown" }, 400);
+      const fav = await env.DB.prepare(
+        "DELETE FROM user_stickers WHERE src=?").bind(src)
+        .run().catch(() => null);
+      const dm = await env.DB.prepare(
+        `UPDATE dm_messages SET kind='text',meta=NULL,
+         text='[表情已下架]' WHERE meta IS NOT NULL AND instr(meta,?)>0`)
+        .bind(src).run().catch(() => null);
+      try { await env.DB.prepare(
+        "ALTER TABLE sync_posts ADD COLUMN image TEXT").run(); } catch {}
+      const cm = await env.DB.prepare(
+        "UPDATE sync_posts SET image=NULL WHERE image=?")
+        .bind(src).run().catch(() => null);
+      const now = Date.now();
+      if (hash) {
+        await env.DB.prepare(
+          `UPDATE gif_reports SET status='taken_down',resolved_at=?
+           WHERE src_hash=? AND status='pending'`)
+          .bind(now, hash).run().catch(() => {});
+        await env.DB.prepare(
+          `UPDATE moderation_queue SET status='resolved'
+           WHERE kind='user_report' AND category='gif'
+             AND ref_id=? AND status='pending'`)
+          .bind(`gif-${hash}`).run().catch(() => {});
+      }
+      await modAudit(env, "gif-takedown", hash || "src",
+        `fav=${dbChanges(fav)} dm=${dbChanges(dm)} comment=${dbChanges(cm)}`,
+        body.actorUserId || adminAuthChannel(req, env) || "media-secret")
+        .catch(() => {});
+      return json({ ok: true, favouritesDeleted: dbChanges(fav),
+        dmStripped: dbChanges(dm), commentsStripped: dbChanges(cm) });
+    }
     if (p === "/api/moderation/admin/scan" && req.method === "POST") {
       const report = await modScan(env,
         { apply: !!body.apply, limit: body.limit });
@@ -8541,6 +8597,9 @@ async function handleSync(req, env, url) {
     const cdSync = await moderationCooldown(env, me.id);
     if (cdSync.cooled) return cooldownJson(cdSync);
     await ensureIpLocationColumns(env, ["sync_posts", "users"]);
+    // formal223 comment GIF/image travels with the comment.
+    try { await env.DB.prepare(
+      "ALTER TABLE sync_posts ADD COLUMN image TEXT").run(); } catch {}
     const ipLoc = ipLocationFromRequest(req);
     const acked = [], stmts = [], fresh = [], rejected = [];
     const seenIds = new Set(), gateCache = new Map();
@@ -8580,6 +8639,24 @@ async function handleSync(req, env, url) {
         }
         gateCache.set(e.itemKey, visible);
       }
+      // formal223: comment image/GIF validation. Official
+      // bundle paths + rights-declared personal imports only;
+      // danmaku never carries images. Invalid/undeclared image
+      // rejects the entry honestly (never silently dropped).
+      let image = null;
+      if (e.kind === "comment" && e.image) {
+        const src = String(e.image);
+        const okSrc = src.length <= 950000 &&
+          /^(data:image\/(gif|png|jpeg|webp|svg\+xml);base64,|https:\/\/|\/|src\/assets\/)/.test(src);
+        if (!okSrc || e.rightsDeclared !== true) {
+          rejected.push({ id: e.id, error: "content_blocked",
+            category: "restricted",
+            message: !okSrc ? "这张图格式不对或太大了，换一张 700KB 以内的"
+              : "发图前需先确认权利声明" });
+          continue;
+        }
+        image = src;
+      }
       if (gateCache.get(e.itemKey) === "blocked") {
         rejected.push({ id: e.id, error: "content_blocked",
           category: "restricted", message: "暂时不能在这个作品下互动" });
@@ -8589,13 +8666,14 @@ async function handleSync(req, env, url) {
       fresh.push(e);
       stmts.push(env.DB.prepare(
         `INSERT INTO sync_posts(id,user_id,client_id,kind,item_key,text,color,reply_to,client_at,created_at,
-          ip_country,ip_region,ip_city,ip_dial,ip_location_updated_at)
-         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id,client_id) DO NOTHING`)
+          ip_country,ip_region,ip_city,ip_dial,ip_location_updated_at,image)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id,client_id) DO NOTHING`)
         .bind(`${me.id}:${e.id}`, me.id, e.id, e.kind, e.itemKey, text,
               e.color ? String(e.color).slice(0, 32) : null,
               syncIdOk(e.replyTo) ? e.replyTo : null,
               Number.isFinite(e.at) ? e.at : null, now,
-              ipLoc.country, ipLoc.region, ipLoc.city, ipLoc.dial, now));
+              ipLoc.country, ipLoc.region, ipLoc.city, ipLoc.dial, now,
+              image));
       acked.push(e.id);
     }
     // Idempotency (formal133): insert one by one and notify ONLY
@@ -8728,8 +8806,10 @@ async function handleSync(req, env, url) {
     await ensureModeration(env);
     await ensureOfficialVerification(env);
     await ensureIpLocationColumns(env, ["sync_posts", "users"]);
+    try { await env.DB.prepare(
+      "ALTER TABLE sync_posts ADD COLUMN image TEXT").run(); } catch {}
     const rows = (await env.DB.prepare(
-      `SELECT sp.id serverId, sp.client_id id, sp.kind, sp.item_key itemKey, sp.text, sp.color,
+      `SELECT sp.id serverId, sp.client_id id, sp.kind, sp.item_key itemKey, sp.text, sp.color, sp.image,
               sp.reply_to replyTo, sp.created_at at, sp.user_id userId,
               COALESCE(u.name, sp.author_name) authorName, u.username authorUsername, sp.author_region authorRegion,
               u.verified_at authorSelfieAt, u.official_verified_at authorOfficialAt,
@@ -9287,7 +9367,7 @@ async function handleSync(req, env, url) {
     if (!me) return json({ error: "未登录" }, 401);
     if (me.banned) return json({ error: "账号已被限制" }, 403);
     const body = await req.json().catch(() => ({}));
-    const targetType = ["work","account","comment","feedback"]
+    const targetType = ["work","account","comment","feedback","gif"]
       .includes(body.targetType) ? body.targetType : "";
     const targetId = String(body.targetId || "").slice(0, 128);
     const detail = String(body.detail || body.text || "").trim().slice(0, 500);
@@ -9319,6 +9399,23 @@ async function handleSync(req, env, url) {
         String(body.reason || "user_report").slice(0, 64), now, me.id, detail)
       .run().catch(() => null);
     if (!ins) return json({ ok: false, error: "举报没提交上，稍后再试" }, 503);
+    // formal223 GIF report: queue row with exact src for
+    // takedown matching + reporter's own favourite copy goes.
+    if (targetType === "gif") {
+      await ensureDmSchema(env).catch(() => {});
+      const src = String(body.src || "").slice(0, 950000);
+      await env.DB.prepare(
+        `INSERT OR IGNORE INTO gif_reports
+         (id,reporter_id,src_hash,src,name,context,status,created_at)
+         VALUES(?,?,?,?,?,?,'pending',?)`)
+        .bind(id, me.id, targetId.replace(/^gif-/, ""), src || null,
+          String(body.name || "").slice(0, 60),
+          String(body.context || "").slice(0, 40), now)
+        .run().catch(() => {});
+      if (src) await env.DB.prepare(
+        "DELETE FROM user_stickers WHERE user_id=? AND src=?")
+        .bind(me.id, src).run().catch(() => {});
+    }
     return json({ ok: true, id, duplicate: dbChanges(ins, 1) === 0 });
   }
 
@@ -10976,6 +11073,18 @@ async function ensureDmSchema(env) {
        name TEXT,created_at INTEGER)`,
     `CREATE INDEX IF NOT EXISTS idx_user_stickers_user
        ON user_stickers(user_id,created_at DESC)`,
+    // formal223 compliant GIF circulation: rights declaration
+    // stamp on personal imports + report/takedown queue.
+    // Personal favourites stay user-scoped; no public listing,
+    // no official redistribution of user imports.
+    `ALTER TABLE user_stickers ADD COLUMN declared_at INTEGER`,
+    `CREATE TABLE IF NOT EXISTS gif_reports(
+       id TEXT PRIMARY KEY,reporter_id TEXT NOT NULL,
+       src_hash TEXT NOT NULL,src TEXT,name TEXT,context TEXT,
+       status TEXT DEFAULT 'pending',created_at INTEGER,
+       resolved_at INTEGER)`,
+    `CREATE INDEX IF NOT EXISTS idx_gif_reports_hash
+       ON gif_reports(src_hash,status)`,
   ]) {
     try { await env.DB.prepare(sql).run(); } catch {}
   }
@@ -11090,16 +11199,26 @@ async function handleStickers(req, env, url) {
     const body = await req.json().catch(() => ({}));
     const src = String(body.src || "");
     const name = String(body.name || "收藏表情").slice(0, 40);
-    if (!/^(data:image\/|https:\/\/|\/)/.test(src) || src.length > 950000)
+    if (!/^(data:image\/|https:\/\/|\/|src\/assets\/)/.test(src) || src.length > 950000)
       return json({ error: "图片太大了或格式不对，换一张 700KB 以内的" }, 400);
+    // formal223: user-imported GIF/image into personal
+    // favourites requires the rights declaration; official
+    // original/CC bundle paths are exempt. No declaration,
+    // no server copy.
+    const officialSrc = src.startsWith("src/assets/gif/") ||
+      src.startsWith("src/assets/gif-original/");
+    if (!officialSrc && body.rightsDeclared !== true)
+      return json({ ok: false, code: "rights_declaration_required",
+        error: "导入个人收藏需先确认权利声明" }, 400);
     const dupe = await env.DB.prepare(
       "SELECT id,src,name,created_at at FROM user_stickers WHERE user_id=? AND src=?")
       .bind(me.id, src).first().catch(() => null);
     if (dupe) return json({ ok: true, sticker: dupe, duplicate: true });
     const id = `stk-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
     await env.DB.prepare(
-      "INSERT INTO user_stickers(id,user_id,src,name,created_at) VALUES(?,?,?,?,?)")
-      .bind(id, me.id, src, name, Date.now()).run();
+      "INSERT INTO user_stickers(id,user_id,src,name,created_at,declared_at) VALUES(?,?,?,?,?,?)")
+      .bind(id, me.id, src, name, Date.now(),
+        officialSrc ? null : Date.now()).run();
     return json({ ok: true, sticker: { id, src, name, at: Date.now() } });
   }
   if (req.method === "DELETE") {
@@ -11254,7 +11373,7 @@ async function handleDm(req, env, url) {
     if (metaJson && metaJson.length > 950000)
       return json({ error: "附件太大了，换一张小一点的" }, 413);
     if ((kind === "sticker" || kind === "image") &&
-        !/^(data:image\/|https:\/\/|\/)/.test(String(meta?.src || "")))
+        !/^(data:image\/|https:\/\/|\/|src\/assets\/)/.test(String(meta?.src || "")))
       return json({ error: "图片没带上，重新选一张" }, 400);
     if (kind === "file" && !meta?.name)
       return json({ error: "文件没带上，重新选一个" }, 400);
