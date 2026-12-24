@@ -10667,6 +10667,33 @@ async function handlePublish(req, env, url, fetchImpl, ctx) {
        ORDER BY w.created_at DESC LIMIT 100`).bind(Date.now()).all();
     return json({ ok: true, works: (rows.results || []).map(workRow) });
   }
+  // formal196 following flow double-filter: server returns ONLY
+  // approved+公开 works whose author is in my user_follows (by id
+  // or username alias) plus the server following id set. Client
+  // re-filters through following.js before playback; 推荐/精选/
+  // seed works never leave through here unless their displayed
+  // author account is followed.
+  if (p === "/api/publish/following-works" && req.method === "GET") {
+    const me = await authUser(env, req);
+    if (!me) return json({ error: "未登录" }, 401);
+    scheduleTrafficMaintenance(env, ctx, me.id);
+    const followingIds = (((await env.DB.prepare(
+      "SELECT account_id FROM user_follows WHERE user_id=? LIMIT 500")
+      .bind(me.id).all().catch(() => ({ results: [] }))).results || [])
+      .map((r) => r.account_id).filter(Boolean));
+    const rows = await env.DB.prepare(
+      `SELECT ${WORK_COLS} ${WORK_JOIN}
+       JOIN user_follows f ON f.user_id=?
+         AND (f.account_id=u.id OR f.account_id=u.username)
+       WHERE w.status='approved' AND w.visibility='公开'
+         AND w.user_id<>?
+         AND (w.expires_at IS NULL OR w.expires_at>?)
+       ORDER BY w.created_at DESC LIMIT 100`)
+      .bind(me.id, me.id, Date.now()).all()
+      .catch(() => ({ results: [] }));
+    return json({ ok: true, followingIds,
+      works: (rows.results || []).map(workRow) });
+  }
   // Public profile works (formal128, user 21:17 审核通过给我上
   // 主页呀): one author's approved+公开 works, four kinds, for
   // someone else's profile grid. Public by design — review/
