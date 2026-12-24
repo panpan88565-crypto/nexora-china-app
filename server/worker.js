@@ -849,7 +849,10 @@ function batchPlan({ work, level, batchNo, now, round = 0 }) {
   };
   const likes = conv(0.055);
   const comments = Math.min(12, conv(0.004));
-  const danmaku = Math.min(12, conv(0.003));
+  // formal136 magnitude: danmaku <= 5% of batch views and within
+  // likes+comments scale — a 52-view work can never be full-screen.
+  const danmaku = Math.min(12, conv(0.003),
+    Math.floor(views * 0.05), likes + comments + 1);
   const collects = conv(0.02);
   const shares = conv(0.011);
   const followX = likes * (0.01 + r() * 0.02);
@@ -1169,16 +1172,33 @@ function dailyWindow(now = Date.now(), days = 7) {
 // last `days` complete days, previous = the `days` before that).
 // {daily:false} keeps the rolling window for the own-work
 // first-7-days archive, which is realtime/archive, not 日汇总.
+// formal136: 近7日 = last (days-1) complete ET days + today so
+// far, realtime. The old complete-days-only window ended at ET
+// yesterday 00:00, so everything since (last night's publish, 52
+// views/3 likes) read as 近7日全0 next to live totals — a flat
+// contradiction on the creator home. The 09:00 ET daily-update
+// note still labels when yesterday's complete day lands; the
+// period itself never excludes today. Previous = the `days`
+// complete days before the current window (环比 base).
+function creatorWindow(now = Date.now(), days = 7) {
+  const todayIdx = etDayIdx(now);
+  const fromIdx = todayIdx - days + 1;
+  return { todayIdx, fromIdx,
+    fromAt: etWallToEpoch(fromIdx), toAt: now,
+    prevFromAt: etWallToEpoch(fromIdx - days),
+    prevToAt: etWallToEpoch(fromIdx) };
+}
 function aggregateEvents(rows, days, now = Date.now(),
     { daily = true } = {}) {
   const dayMs = 86400e3;
-  const win = daily ? dailyWindow(now, days) : null;
-  const today = win ? win.lastIdx : etDayIdx(now);
+  const win = daily ? creatorWindow(now, days) : null;
+  const dailyWin = daily ? dailyWindow(now, days) : null;
+  const today = win ? win.todayIdx : etDayIdx(now);
   const sum = (list, kinds) => list
     .filter((e) => kinds.includes(e.kind))
     .reduce((a, e) => a + (e.amount || 0), 0);
   const cur = win
-    ? rows.filter((e) => e.at >= win.fromAt && e.at < win.toAt)
+    ? rows.filter((e) => e.at >= win.fromAt && e.at <= win.toAt)
     : rows.filter((e) => e.at >= now - days * dayMs);
   const prev = win
     ? rows.filter((e) => e.at >= win.prevFromAt && e.at < win.prevToAt)
@@ -1226,12 +1246,13 @@ function aggregateEvents(rows, days, now = Date.now(),
     change[k] = pctChange(curM[k], prevM[k]);
   return { current: curM, previous: prevM, change, trend,
     sources, hours,
-    ...(win ? { dataWindow: { timezone: win.timezone,
-      updateHour: win.updateHour, note: win.note,
-      noteBeijing: win.noteBeijing, beijingHour: win.beijingHour,
-      fromDay: win.fromDay, toDay: win.toDay,
-      prevFromDay: win.prevFromDay, prevToDay: win.prevToDay,
-      nextUpdateAt: win.nextUpdateAt } } : {}) };
+    ...(dailyWin ? { dataWindow: { timezone: dailyWin.timezone,
+      updateHour: dailyWin.updateHour, note: dailyWin.note,
+      noteBeijing: dailyWin.noteBeijing, beijingHour: dailyWin.beijingHour,
+      fromDay: new Date(win.fromIdx * dayMs).toISOString().slice(0, 10),
+      toDay: new Date(win.todayIdx * dayMs).toISOString().slice(0, 10),
+      includesToday: true,
+      nextUpdateAt: dailyWin.nextUpdateAt } } : {}) };
 }
 async function workOf(env, workId) {
   if (!workId) return null;
@@ -1249,8 +1270,15 @@ const thumbOf = (w) => {
         : JSON.parse(w.media_keys || "[]");
       return Array.isArray(parsed) ? parsed : [];
     } catch { return []; } })();
+  // formal136: a video file is NOT a thumb — the old fallback
+  // pointed <img> at the .mp4 (black block + broken icon in the
+  // creator center). Video without cover returns "" and the
+  // client renders the first frame via mediaUrl instead.
+  const kind = kindOf(w);
+  const mediaKey = keys.find((k) => typeof k === "string" && k) ||
+    w.media_key || "";
   const key = w.cover_key ||
-    keys.find((k) => typeof k === "string" && k) || w.media_key || "";
+    (kind === "image" || kind === "gif" ? mediaKey : "");
   return key ? `/media/${w.provider || "coritan"}/${key}` : "";
 };
 const kindOf = (w) => !w?.media_key ? "text"
@@ -1525,8 +1553,15 @@ async function applyBatch(env, work, s, now) {
   const commentsMade = await postSeed("comment",
     Math.max(0, Math.min(plan.comments, COUNT_CAP - (s.comments || 0))),
     s.comments || 0);
+  // Cumulative cap + first batch zero: total danmaku never passes
+  // 5% of total views; excess stock stays pending for later
+  // batches (rows kept, release resumes as views grow).
+  const danmakuCap = (s.views || 0) === 0 ? 0
+    : Math.max(0, Math.floor(((s.views || 0) + plan.views) * 0.05)
+      - (s.danmaku || 0));
   const danmakuMade = await postSeed("danmaku",
-    Math.max(0, Math.min(plan.danmaku, COUNT_CAP - (s.danmaku || 0))),
+    Math.max(0, Math.min(plan.danmaku, danmakuCap,
+      COUNT_CAP - (s.danmaku || 0))),
     s.danmaku || 0);
   // Collect / share: aggregated rows like likes, same dedupe.
   const collectMade = (await distinctActions("collect",
@@ -2373,6 +2408,12 @@ async function handleNotify(req, env, url, ctx) {
     topic: w.topic, status: w.status,
     visibility: w.visibility || "公开", featured: !!w.featured,
     pinned: !!w.pinned, kind: kindOf(w), thumb: thumbOf(w),
+    mediaUrl: (() => { const ks = (() => { try {
+        const v = Array.isArray(w.media_keys) ? w.media_keys
+          : JSON.parse(w.media_keys || "[]");
+        return Array.isArray(v) ? v : []; } catch { return []; } })();
+      const k = ks.find((x) => typeof x === "string" && x) || w.media_key;
+      return k ? `/media/${w.provider || "coritan"}/${k}` : ""; })(),
     createdAt: w.created_at, level: w.level ?? null,
     pool: w.level != null ? POOLS[clamp(w.level, 0, 5)].name : "",
     poolLabel: poolStateLabel({ status: w.status,
@@ -2383,7 +2424,10 @@ async function handleNotify(req, env, url, ctx) {
     completeRate: w.views ? (w.completes || 0) / w.views : 0,
     likes: Math.min(COUNT_CAP, w.likes || 0),
     comments: Math.min(COUNT_CAP, w.comments || 0),
-    danmaku: Math.min(COUNT_CAP, w.danmaku || 0),
+    // Displayed count = releasable list size (formal136): stock
+    // excess above 5% of views is pending, not counted/shown.
+    danmaku: Math.min(COUNT_CAP, w.danmaku || 0,
+      Math.floor((w.views || 0) * 0.05)),
     collects: Math.min(COUNT_CAP, w.collects || 0),
     shares: Math.min(COUNT_CAP, w.shares || 0),
     followsGained: w.follows_gained || 0,
@@ -2422,10 +2466,10 @@ async function handleNotify(req, env, url, ctx) {
   if (p === "/api/notify/creator" && req.method === "GET") {
     const days = url.searchParams.get("days") === "30" ? 30 : 7;
     const works = await creatorWorks();
-    const win = dailyWindow(Date.now(), days);
+    const win = creatorWindow(Date.now(), days);
     const rows = (await env.DB.prepare(
       `SELECT kind,amount,at,source,work_id FROM stats_events
-       WHERE user_id=? AND at>=? AND at<?`)
+       WHERE user_id=? AND at>=? AND at<=?`)
       .bind(me.id, win.prevFromAt, win.toAt).all()
       .catch(() => ({ results: [] }))).results || [];
     const agg = aggregateEvents(rows, days);
@@ -3827,7 +3871,12 @@ async function handlePublish(req, env, url, fetchImpl, ctx) {
   if (!work) return json({ error: "作品不存在" }, 404);
   // formal133: approved/review works cannot swap media or re-enter
   // review (审核绕过）; complete is idempotent once in review.
-  if (m[2] === "media" && work.status && work.status !== "uploading")
+  // formal136 exception: COVER only — owner may re-pick the cover
+  // of a live work （更换封面）; media bytes stay locked.
+  const isCoverPut = m[2] === "media" && req.method === "PUT" &&
+    url.searchParams.get("kind") === "cover";
+  if (m[2] === "media" && work.status && work.status !== "uploading" &&
+      !(isCoverPut && ["approved", "review"].includes(work.status)))
     return json({ error: "作品已进入审核，不能再改文件" }, 409);
   if (m[2] === "complete" && req.method === "POST") {
     if (work.status === "review" || work.status === "approved" ||
@@ -3884,10 +3933,14 @@ async function handlePublish(req, env, url, fetchImpl, ctx) {
     const len = Number(req.headers.get("content-length") || 0);
     if (!req.body || len <= 0) return json({ error: "空文件" }, 400);
     if (len > MAX_BYTES) return json({ error: "文件太大了" }, 413);
+    // Cover machine first-check: real image type (above) + size
+    // gate; client normalises to 720x960 JPEG before upload.
+    if (kind === "cover" && len > 8 * 1024 * 1024)
+      return json({ error: "封面图太大了，换一张 8MB 以内的" }, 413);
     const index = Math.min(8, Math.max(0,
       Number(url.searchParams.get("index") || 0) | 0));
     const key = kind === "cover"
-      ? `${KINDS[kind]}/user-works/${work.id}-cover.${ext}`
+      ? `${KINDS[kind]}/user-works/${work.id}-cover-${Date.now()}.${ext}`
       : `${KINDS[kind]}/user-works/${work.id}-${index}.${ext}`;
     const res = await s3Fetch(env, work.provider, "PUT", key, {
       body: req.body, unsignedPayload: true,
@@ -3897,9 +3950,16 @@ async function handlePublish(req, env, url, fetchImpl, ctx) {
     try { await res.body?.cancel(); } catch {}
     if (!res.ok) return json({ error: "上传到仓失败", status: res.status }, 502);
     if (kind === "cover") {
+      const oldKey = work.cover_key || "";
       await env.DB.prepare(
-        "UPDATE user_works SET cover_key=?,updated_at=? WHERE id=? AND status='uploading'")
-        .bind(key, Date.now(), work.id).run();
+        "UPDATE user_works SET cover_key=?,updated_at=? WHERE id=? AND user_id=?")
+        .bind(key, Date.now(), work.id, me.id).run();
+      // Old cover object cleanup (best effort, after pointer swap).
+      if (oldKey && oldKey !== key) {
+        const del = s3Fetch(env, work.provider, "DELETE", oldKey,
+          { fetchImpl }).catch(() => null);
+        if (ctx?.waitUntil) ctx.waitUntil(del); else await del;
+      }
     } else {
       const keys = safeJsonArr(work.media_keys);
       keys[index] = key;
