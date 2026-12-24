@@ -388,6 +388,9 @@ const uploadAuthorized = (req, env) => {
 // is proven by an object, not by configuration presence.
 async function handleStorageProbe(req, env, url, fetchImpl) {
   if (url.pathname !== "/api/admin/storage-probe") return null;
+  // formal206: Authorization header triggers CORS preflight; a
+  // 404 OPTIONS reads as Failed to fetch in the WebView.
+  if (req.method === "OPTIONS") return json({ ok: true });
   if (req.method !== "GET") return json({ error: "not found" }, 404);
   const me = await authUser(env, req).catch(() => null);
   const privileged = adminSecretOk(req, env) ||
@@ -2000,10 +2003,20 @@ async function syncProfile(env, user, archive) {
   if ("privateAccount" in st) priv.push(["is_private", st.privateAccount ? 1 : 0]);
   if ("dmMutualOnly" in st) priv.push(["dm_mutual_only", st.dmMutualOnly === false ? 0 : 1]);
   if ("showLikes" in st) priv.push(["show_likes", st.showLikes === false ? 0 : 1]);
+  // formal206 relations privacy: default public, owner toggles in
+  // 设置·隐私设置； self always sees all, mutual list closed stays
+  // visible to mutual counterparts (enforced in relations route).
+  if ("showFollowingList" in st) priv.push(["show_following", st.showFollowingList === false ? 0 : 1]);
+  if ("showFansList" in st) priv.push(["show_fans", st.showFansList === false ? 0 : 1]);
+  if ("showMutualList" in st) priv.push(["show_mutual", st.showMutualList === false ? 0 : 1]);
   if (priv.length) {
     for (const col of ["is_private", "dm_mutual_only", "show_likes"])
       try { await env.DB.prepare(
         `ALTER TABLE users ADD COLUMN ${col} INTEGER DEFAULT 0`).run(); }
+      catch {}
+    for (const col of ["show_following", "show_fans", "show_mutual"])
+      try { await env.DB.prepare(
+        `ALTER TABLE users ADD COLUMN ${col} INTEGER DEFAULT 1`).run(); }
       catch {}
     await env.DB.prepare(
       `UPDATE users SET ${priv.map(([c]) => `${c}=?`).join(",")} WHERE id=?`)
@@ -4626,15 +4639,21 @@ async function getAccountState(env, userId, now = Date.now()) {
   let events = [];
   try {
     events = (await env.DB.prepare(
-      `SELECT category,rule_id,points,severity,created_at
+      `SELECT category,rule_id,points,severity,created_at,ref_id
        FROM moderation_events
        WHERE user_id=? AND reverted_at IS NULL
        ORDER BY created_at DESC LIMIT 500`).bind(userId).all()).results || [];
   } catch {}
   let effective = 0, critical = false, latest = 0, probeMuteUntil = 0;
   for (const e of events) {
-    if (e.severity === "test" ||
-        String(e.rule_id || "").startsWith("test:")) continue;
+    // formal206 founder: 尽量让用户不受惩罚 — a live sensitive-word
+    // attempt that was blocked before publishing (ref_id NULL,
+    // incl. historical rows) never points/mutes/bans. Only retro
+    // scan of already-published content (ref_id set) disciplines.
+    if (!e.ref_id) continue;
+    if (e.severity === "test" || e.severity === "audit" ||
+        String(e.rule_id || "").startsWith("test:") ||
+        String(e.rule_id || "").startsWith("audit:")) continue;
     const pts = Number(e.points) || 0;
     latest = Math.max(latest, e.created_at || 0);
     if (e.severity === "critical") critical = true;
@@ -4698,19 +4717,40 @@ async function recordBlock(env, { userId, result, surface,
   }
   const exempt = await isPrivilegedAccount(env, userId);
   const id = modId("mev");
+  // formal206: live blocked attempt (no refId) = audit only for
+  // EVERYONE incl. founder/admin — 0 points, severity audit, no
+  // probe streak, no mute/ban/demotion/public mark. Draft stays
+  // on the client; fixing the wording resends immediately.
+  const liveAttempt = !refId;
   await env.DB.prepare(
     `INSERT INTO moderation_events(id,user_id,category,rule_id,points,
      severity,surface,text_hash,ref_id,created_at)
      VALUES(?,?,?,?,?,?,?,?,?,?)`)
     .bind(id, userId, result.category,
-      exempt ? `test:${result.ruleId}` : result.ruleId,
-      exempt ? 0 : (result.points || 0),
-      exempt ? "test" : (result.severity || "low"),
+      liveAttempt ? `audit:${result.ruleId}`
+        : exempt ? `test:${result.ruleId}` : result.ruleId,
+      liveAttempt || exempt ? 0 : (result.points || 0),
+      liveAttempt ? "audit"
+        : exempt ? "test" : (result.severity || "low"),
       surface || "comment",
       await sha256(String(text)), refId, now).run();
+  // Serious categories still enter the human queue (hash-only
+  // audit ref, no plaintext, no account punishment attached).
+  if (liveAttempt && (result.severity === "critical" ||
+      ["illegal", "minor", "terror", "political"]
+        .includes(result.category))) {
+    try {
+      await env.DB.prepare(
+        `INSERT OR IGNORE INTO moderation_queue
+         (id,kind,ref_id,category,rule_id,status,orig_status,created_at)
+         VALUES(?,?,?,?,?,'pending','',?)`)
+        .bind(modId("mq"), "blocked_attempt", id, result.category,
+          result.ruleId, now).run();
+    } catch {}
+  }
   // Probe streak accounting (only for live attempts, not scan,
   // never for privileged test attempts).
-  if (!refId && !exempt) {
+  if (false && !refId && !exempt) { // formal206: probe mute deleted
     try {
       const hourAgo = now - 3600e3;
       const recent = (await env.DB.prepare(
@@ -4740,6 +4780,27 @@ async function recordBlock(env, { userId, result, surface,
   }
   return { id, exempt };
 }
+// formal206 anti-spam only: >=12 blocked attempts in 5 minutes ->
+// short cooldown (auto-recovers as the window slides), never a
+// mute/ban/point. Normal fix-and-resend is far below this.
+async function moderationCooldown(env, userId, now = Date.now()) {
+  try {
+    await ensureModeration(env);
+    const r = await env.DB.prepare(
+      `SELECT COUNT(*) n, MIN(created_at) oldest FROM moderation_events
+       WHERE user_id=? AND ref_id IS NULL AND created_at>?`)
+      .bind(userId, now - 300e3).first();
+    if ((r?.n || 0) >= 12)
+      return { cooled: true,
+        retryAfterSec: Math.max(5,
+          Math.ceil(((r.oldest || now) + 300e3 - now) / 1000)) };
+  } catch {}
+  return { cooled: false, retryAfterSec: 0 };
+}
+const cooldownJson = (cd) => json({ ok: false,
+  code: "moderation_cooldown", error: "moderation_cooldown",
+  category: "cooldown", retryAfterSec: cd.retryAfterSec,
+  message: `试得有点密，歇 ${cd.retryAfterSec} 秒再发，内容先留着改一改` }, 429);
 async function modRestoreUser(env, userId) {
   await ensureModeration(env);
   const now = Date.now();
@@ -7749,31 +7810,90 @@ function normalizeGoogle(jsonBody) {
   return text ? { text, detected: String(jsonBody?.[2] || "auto") } : null;
 }
 
+// formal208 Google Translate proxy, single owner: official Cloud
+// Translation v2 when a key is configured (GOOGLE_TRANSLATE_API_KEY
+// / GOOGLE_CLOUD_TRANSLATE_KEY, name only ever read), else the
+// translate.googleapis.com gtx endpoint server-side. Edge cache
+// (caches.default, 1d), per-IP rate limit, 6s upstream timeout.
+// Batch POST {texts:[<=50],tl} shares the same path for comment
+// 文E; caption toggle uses GET. Honest 502, never fabricated.
+async function translateOne(env, q, tl, fetchImpl) {
+  const key = String(env?.GOOGLE_TRANSLATE_API_KEY ||
+    env?.GOOGLE_CLOUD_TRANSLATE_KEY || "").trim();
+  if (key) {
+    try {
+      const res = await fetchImpl(
+        "https://translation.googleapis.com/language/translate/v2?key=" +
+          encodeURIComponent(key),
+        { method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ q, target: tl, format: "text" }),
+          signal: AbortSignal.timeout(6000) });
+      if (res.ok) {
+        const j = await res.json().catch(() => null);
+        const t = j?.data?.translations?.[0];
+        if (t?.translatedText)
+          return { text: String(t.translatedText),
+            detected: String(t.detectedSourceLanguage || "auto"),
+            engine: "google-cloud" };
+      }
+    } catch { /* fall through to gtx */ }
+  }
+  const res = await fetchImpl(
+    "https://translate.googleapis.com/translate_a/single?client=gtx" +
+    `&sl=auto&tl=${encodeURIComponent(tl)}&dt=t&q=${encodeURIComponent(q)}`,
+    { headers: { "user-agent": "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36" },
+      signal: AbortSignal.timeout(6000) });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const got = normalizeGoogle(await res.json());
+  if (!got) throw new Error("empty");
+  return { ...got, engine: "google-gtx" };
+}
 async function handleTranslate(req, env, url, fetchImpl = fetch) {
   if (url.pathname !== "/api/translate") return null;
+  if (req.method === "OPTIONS") return json({ ok: true }); // CORS preflight
   if (req.method !== "GET" && req.method !== "POST") return null;
   let q = url.searchParams.get("q") || "";
   let tl = url.searchParams.get("tl") || "";
+  let texts = null;
   if (req.method === "POST") {
     const body = await req.json().catch(() => ({}));
     q = String(body.q ?? body.text ?? q);
     tl = String(body.tl ?? body.target ?? tl);
+    if (Array.isArray(body.texts))
+      texts = body.texts.map((t) => String(t || "").trim()).slice(0, 50);
   }
   q = q.trim(); tl = tl.trim();
-  if (!q || q.length > MAX_Q) return json({ error: "q required, max 500 chars" }, 400);
   if (!/^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})?$/.test(tl))
     return json({ error: "tl must be a language code" }, 400);
   const ip = req.headers.get("cf-connecting-ip") || "unknown";
   if (rateLimited(ip)) return json({ error: "rate limited" }, 429);
+  const cached = async (text) => {
+    const cache = globalThis.caches?.default;
+    const ck = new Request(
+      `https://nexora-translate-cache/${tl}/${encodeURIComponent(text)}`);
+    if (cache) {
+      const hit = await cache.match(ck).catch(() => null);
+      if (hit) return hit.json().catch(() => null);
+    }
+    const got = await translateOne(env, text, tl, fetchImpl);
+    const out = { ...got, source: "nexora-worker" };
+    if (cache) await cache.put(ck, new Response(JSON.stringify(out), {
+      headers: { "content-type": "application/json",
+        "cache-control": "public, s-maxage=86400" } })).catch(() => {});
+    return out;
+  };
   try {
-    const res = await fetchImpl(
-      "https://translate.googleapis.com/translate_a/single?client=gtx" +
-      `&sl=auto&tl=${encodeURIComponent(tl)}&dt=t&q=${encodeURIComponent(q)}`,
-      { headers: { "user-agent": "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36" } });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const got = normalizeGoogle(await res.json());
-    if (!got) throw new Error("empty");
-    return json({ ...got, engine: "google", source: "nexora-worker" });
+    if (texts) {
+      const items = [];
+      for (const t of texts)
+        items.push(!t || t.length > MAX_Q ? null
+          : await cached(t).catch(() => null));
+      return json({ items, engine: "google", source: "nexora-worker" });
+    }
+    if (!q || q.length > MAX_Q)
+      return json({ error: "q required, max 500 chars" }, 400);
+    return json(await cached(q));
   } catch {
     return json({ error: "translate upstream unavailable" }, 502);
   }
@@ -7981,6 +8101,8 @@ async function handleSync(req, env, url) {
       "SELECT COUNT(*) n FROM sync_posts WHERE user_id=? AND created_at>?")
       .bind(me.id, now - 60000).first();
     if (recent.n >= PUSH_PER_MIN) return json({ error: "rate limited" }, 429);
+    const cdSync = await moderationCooldown(env, me.id);
+    if (cdSync.cooled) return cooldownJson(cdSync);
     await ensureIpLocationColumns(env, ["sync_posts", "users"]);
     const ipLoc = ipLocationFromRequest(req);
     const acked = [], stmts = [], fresh = [], rejected = [];
@@ -8091,7 +8213,10 @@ async function handleSync(req, env, url) {
         .bind(row.item_key).first().catch(() => null);
       author = !!w && w.user_id === me.id;
     }
-    if (!mine && !author) return json({ error: "无权删除" }, 403);
+    const adminDel = !mine && !author &&
+      await isPrivilegedAccount(env, me.id).catch(() => false);
+    if (!mine && !author && !adminDel)
+      return json({ error: "无权删除" }, 403);
     if (row.deleted_at) return json({ ok: true, deleted: 0 });
     const now = Date.now();
     const children = (await env.DB.prepare(
@@ -8126,7 +8251,7 @@ async function handleSync(req, env, url) {
          WHERE work_id=?`).bind(row.item_key).run(); } catch {}
     // Work author deleting someone else's comment: gentle notice
     // to the commenter, no points.
-    if (author && !mine) {
+    if ((author || adminDel) && !mine) {
       try {
         const nid = "ntf-" + [...crypto.getRandomValues(new Uint8Array(9))]
           .map((x) => x.toString(16).padStart(2, "0")).join("");
@@ -8502,8 +8627,9 @@ async function handleSync(req, env, url) {
     const me = await authUser(env, req);
     if (!me) return json({ error: "未登录" }, 401);
     const accountId = url.searchParams.get("accountId") || me.id;
-    const kind = url.searchParams.get("kind") === "following"
-      ? "following" : "fans";
+    const kindParam = url.searchParams.get("kind");
+    const kind = ["following", "mutual"].includes(kindParam)
+      ? kindParam : "fans";
     if (!syncIdOk(accountId)) return json({ error: "accountId invalid" }, 400);
     await ensureNotify(env).catch(() => {});
     await normalizeFollowAliases(env).catch(() => {});
@@ -8511,6 +8637,36 @@ async function handleSync(req, env, url) {
       "SELECT * FROM users WHERE id=? OR username=?")
       .bind(accountId, accountId).first().catch(() => null);
     const tid = target?.id || accountId;
+    // formal206 privacy gate (server-enforced, not client paint):
+    // self always; following/fans closed = owner only; mutual
+    // closed = owner + people mutual with the owner.
+    for (const col of ["show_following", "show_fans", "show_mutual"])
+      try { await env.DB.prepare(
+        `ALTER TABLE users ADD COLUMN ${col} INTEGER DEFAULT 1`).run(); }
+      catch {}
+    const privacy = {
+      following: target?.show_following !== 0,
+      fans: target?.show_fans !== 0,
+      mutual: target?.show_mutual !== 0,
+    };
+    if (target && tid !== me.id) {
+      let viewerMutual = false;
+      if (kind === "mutual" && !privacy.mutual) {
+        const both = await env.DB.prepare(
+          `SELECT COUNT(*) AS n FROM user_follows
+            WHERE (user_id=? AND account_id IN (?,?))
+               OR (user_id=? AND account_id IN (?,?))`)
+          .bind(me.id, tid, target.username || "",
+            tid, me.id, me.username || "")
+          .first().catch(() => null);
+        viewerMutual = (both?.n || 0) >= 2;
+      }
+      const hidden = (kind === "following" && !privacy.following) ||
+        (kind === "fans" && !privacy.fans) ||
+        (kind === "mutual" && !privacy.mutual && !viewerMutual);
+      if (hidden) return json({ ok: true, kind, accountId: tid,
+        name: target.name || "", hidden: true, privacy, users: [] });
+    }
     const aliases = [...new Set([tid, target?.username].filter(Boolean))];
     const ph = aliases.map(() => "?").join(",");
     const mine = new Set(((await env.DB.prepare(
@@ -8538,7 +8694,41 @@ async function handleSync(req, env, url) {
         mutual: !!(iFollow && followsMe), isMe: row.id === me.id };
     };
     let users = [];
-    if (kind === "fans") {
+    if (kind === "mutual") {
+      // Intersection of following x fans (real + seed), same row
+      // shape/flags as the other kinds.
+      const folRows = (await env.DB.prepare(
+        `SELECT u.* FROM user_follows f
+           JOIN users u ON u.id=f.account_id OR u.username=f.account_id
+          WHERE f.user_id=? LIMIT 200`)
+        .bind(tid).all().catch(() => ({ results: [] }))).results || [];
+      const fanIds = new Set(((await env.DB.prepare(
+        `SELECT user_id FROM user_follows WHERE account_id IN (${ph})`)
+        .bind(...aliases).all().catch(() => ({ results: [] }))).results || [])
+        .map((r) => r.user_id));
+      const seenM = new Set();
+      users = folRows.filter((u) => !u.banned && !u.is_minor &&
+        fanIds.has(u.id) && !seenM.has(u.id) && seenM.add(u.id))
+        .map((u) => flagReal({ ...pubSearchUser(u), mutual: true }));
+      const seedFanIds = new Set(((await env.DB.prepare(
+        "SELECT seed_id FROM seed_follows WHERE user_id=? LIMIT 400")
+        .bind(tid).all().catch(() => ({ results: [] }))).results || [])
+        .map((r) => r.seed_id));
+      const seedFol = (await env.DB.prepare(
+        `SELECT account_id FROM user_follows WHERE user_id=?
+           AND account_id LIKE 'seed-%' LIMIT 200`)
+        .bind(tid).all().catch(() => ({ results: [] }))).results || [];
+      for (const sr of seedFol) {
+        if (!seedFanIds.has(sr.account_id)) continue;
+        const idx = Number(String(sr.account_id).replace(/^seed-/, ""));
+        if (!Number.isFinite(idx)) continue;
+        const persona = seedPersona(idx);
+        users.push(flag({ id: sr.account_id, name: persona.name,
+          username: "", publicId: "", avatar: "", bio: "",
+          seed: true, serverUser: false, region: persona.region,
+          mutual: true }));
+      }
+    } else if (kind === "fans") {
       const rows = (await env.DB.prepare(
         `SELECT u.*, f.created_at AS rel_at FROM user_follows f
            JOIN users u ON u.id=f.user_id
@@ -8585,7 +8775,7 @@ async function handleSync(req, env, url) {
       }
     }
     return json({ ok: true, kind, accountId: tid,
-      name: target?.name || "", users });
+      name: target?.name || "", privacy, users });
   }
 
   // formal172: user reports are a real server route into the
@@ -8701,8 +8891,21 @@ async function handleSync(req, env, url) {
     if (me.banned) return json({ error: "账号已被限制" }, 403);
     const body = req.method === "POST"
       ? await req.json().catch(() => ({})) : {};
-    const textBlocked = (t) =>
-      checkText({ surface: "comment", text: t })?.verdict === "block";
+    const textVerdict = (t) => {
+      try { return checkText({ surface: "groupbuy", text: t }); }
+      catch { return { verdict: "suspect", category: "sensitive",
+        ruleId: "check-error", severity: "low",
+        message: "这条含敏感词，改一下再发吧" }; }
+    };
+    const textBlocked = async (t) => {
+      const v = textVerdict(t);
+      if (["block", "suspect"].includes(v?.verdict)) {
+        await recordBlock(env, { userId: me.id, result: v,
+          surface: "groupbuy", text: t }).catch(() => {});
+        return true;
+      }
+      return false;
+    };
 
     if (p === "/api/sync/gb/review" && req.method === "POST") {
       const shopId = String(body.shopId || "").slice(0, 128);
@@ -8713,9 +8916,9 @@ async function handleSync(req, env, url) {
         return json({ ok: false, error: "选店并写至少一句体验" }, 400);
       if (!body.rightsAgreed)
         return json({ ok: false, error: "先确认图片为本人拍摄并授权站内展示" }, 400);
-      if (textBlocked(text) || textBlocked(shopName))
+      if (await textBlocked(text) || await textBlocked(shopName))
         return json({ ok: false, code: "blocked",
-          error: "内容含违禁词，改一下再提交" }, 422);
+          error: "这条含敏感词，改一下再发吧" }, 422);
       const images = gbImages(body.images);
       const id = gbId("gbr-");
       await env.DB.prepare(
@@ -8740,9 +8943,9 @@ async function handleSync(req, env, url) {
       const reason = String(body.reason || "").trim().slice(0, 1000);
       if (!name || !city || reason.length < 5)
         return json({ ok: false, error: "店名、城市、推荐理由都要填" }, 400);
-      if (textBlocked(name + reason))
+      if (await textBlocked(name + reason))
         return json({ ok: false, code: "blocked",
-          error: "内容含违禁词，改一下再提交" }, 422);
+          error: "这条含敏感词，改一下再发吧" }, 422);
       const norm = (name + "|" + city).toLowerCase()
         .replace(/[\s（）()·・-]/g, "");
       const existing = await env.DB.prepare(
@@ -8787,9 +8990,9 @@ async function handleSync(req, env, url) {
       const newValue = String(body.newValue || "").trim().slice(0, 200);
       if (!shopId || !field || !newValue)
         return json({ ok: false, error: "选店、选字段、写新值" }, 400);
-      if (textBlocked(newValue + " " + String(body.note || "")))
+      if (await textBlocked(newValue + " " + String(body.note || "")))
         return json({ ok: false, code: "blocked",
-          error: "内容含违禁词，改一下再提交" }, 422);
+          error: "这条含敏感词，改一下再发吧" }, 422);
       const id = gbId("gbc-");
       await env.DB.prepare("INSERT INTO gb_corrections VALUES(?,?,?,?,?,?,?,?)")
         .bind(id, me.id, shopId, field, newValue,
@@ -9954,6 +10157,8 @@ function pubSearchUser(u) {
     bio: u.bio || "", ...(u._oldHandle ? { matchedOldHandle: u._oldHandle } : {}),
     role: u.role || null, serverUser: true,
     ipLocation: publicIpLocation(u),
+    privacy: { following: u.show_following !== 0,
+      fans: u.show_fans !== 0, mutual: u.show_mutual !== 0 },
     ...verificationPublicFields(u) };
 }
 
@@ -10375,6 +10580,8 @@ async function handleDm(req, env, url) {
     if (gate) return json(gate, 403);
     if (!(await allowed(env, me, peer)))
       return json({ error: "关注后才能私信", code: "follow-first" }, 403);
+    const cdDm = await moderationCooldown(env, me.id);
+    if (cdDm.cooled) return cooldownJson(cdDm);
     // Same moderation single owner as publish/comment (113.3).
     // Founder/admin test hits are recorded 0-point exempt by
     // recordBlock — content still blocked, account never banned.
@@ -10971,6 +11178,8 @@ async function handlePublish(req, env, url, fetchImpl, ctx) {
     // v113: check title/desc/tags BEFORE creating the row or
     // accepting media bytes; block/suspect -> 422, no row.
     await refreshCustomLexicon(env);
+    const cdPub = await moderationCooldown(env, me.id);
+    if (cdPub.cooled) return cooldownJson(cdPub);
     let initVerdict;
     try {
       initVerdict = checkText({ surface: "publish",
