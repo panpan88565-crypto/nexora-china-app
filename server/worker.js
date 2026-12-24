@@ -197,11 +197,40 @@ const resolveProvider=(env,name)=>{const p=PROVIDERS[name];if(!p)return null;con
 // Wired = endpoint known AND both secrets present in Worker env.
 // Names/booleans only, never secret values; used by audit/tests.
 const providerStatus=(env)=>Object.fromEntries(Object.entries(PROVIDERS).map(([name,p])=>[name,{role:p.role,bucket:(p.bucketVar&&env?.[p.bucketVar])||p.bucket,endpointKnown:!!resolveProvider(env,name),secretsPresent:!!(env?.[p.idVar]&&env?.[p.secretVar]),wired:!!(resolveProvider(env,name)&&env?.[p.idVar]&&env?.[p.secretVar])}]));
-const creds = (env, p) => env?.[p.idVar] && env?.[p.secretVar]
-  ? { id: env[p.idVar], secret: env[p.secretVar] } : null;
+// formal207: console copy/paste of warehouse credentials often adds
+// surrounding whitespace/newlines or quotes. Signing with the raw
+// pasted secret yields SignatureDoesNotMatch even though the key
+// pair is right (B2 avatar upload, founder device 2026-12-25), so
+// normalize once here — the sole credential owner for every
+// provider. Real B2/Coritan keys never contain quotes or spaces.
+const cleanCred = v => String(v ?? "").trim()
+  .replace(/^(['"])([\s\S]*)\1$/, "$2").trim();
+const creds = (env, p) => {
+  const id = cleanCred(env?.[p.idVar]);
+  const secret = cleanCred(env?.[p.secretVar]);
+  return id && secret ? { id, secret } : null;
+};
+// Admin-probe shape metadata only: lengths/prefix/trimmed booleans,
+// never credential values. Distinguishes a standard B2 application
+// key (keyID carries the 005 cluster prefix) from a master key /
+// account id pasted by mistake, which B2 S3 rejects.
+const credentialShape = (env, p) => {
+  const rawId = String(env?.[p.idVar] ?? "");
+  const rawSecret = String(env?.[p.secretVar] ?? "");
+  const id = cleanCred(rawId), secret = cleanCred(rawSecret);
+  return { keyIdLength: id.length,
+    keyIdCluster005: id.startsWith("005"),
+    secretLength: secret.length,
+    pasteTrimmed: rawId !== id || rawSecret !== secret };
+};
 
 function objectUrl(p, key) {
-  const path = key.split("/").map(encodeURIComponent).join("/");
+  // SigV4 canonical URI: encodeURIComponent leaves !'()* bare,
+  // which strict S3 (B2) canonicalization percent-encodes.
+  const encSeg = seg => encodeURIComponent(seg)
+    .replace(/[!\'()*]/g, c =>
+      "%" + c.charCodeAt(0).toString(16).toUpperCase());
+  const path = key.split("/").map(encSeg).join("/");
   if (p.style === "virtual") {
     const u = new URL(p.endpoint);
     u.hostname = `${p.bucket}.${u.hostname}`;
@@ -234,7 +263,8 @@ async function s3Fetch(env, name, method, key,
     "x-amz-date": amzDate, ...lower(headers) };
   const names = Object.keys(signed).sort();
   const canonical = [method, url.pathname, "",
-    names.map(n => `${n}:${String(signed[n]).trim()}\n`).join(""),
+    names.map(n => `${n}:${String(signed[n]).trim()
+      .replace(/\s+/g, " ")}\n`).join(""),
     names.join(";"), payloadHash].join("\n");
   const scope = `${date}/${p.region}/s3/aws4_request`;
   const toSign = ["AWS4-HMAC-SHA256", amzDate, scope,
@@ -366,7 +396,8 @@ async function handleStorageProbe(req, env, url, fetchImpl) {
   if (!privileged) return json({ error: "未登录" }, 401);
   const status = providerStatus(env);
   const out = { ok: true, providers: status,
-    archiveKeyPresent: !!env?.USER_ARCHIVE_KEY };
+    archiveKeyPresent: !!env?.USER_ARCHIVE_KEY,
+    b2CredentialShape: credentialShape(env, PROVIDERS.b2) };
   if (url.searchParams.get("write") === "1") {
     const name = url.searchParams.get("provider") || "b2";
     if (!PROVIDERS[name]) return json({ error: "provider 不对" }, 400);
