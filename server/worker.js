@@ -2287,12 +2287,17 @@ async function handleNotify(req, env, url, ctx) {
          ORDER BY sp.created_at DESC LIMIT ?`)
         .bind(...[me.id, ...(before ? [before] : []), limit]).all()
         .catch(() => ({ results: [] }))).results || [];
+      const tot = await env.DB.prepare(
+        `SELECT COUNT(*) t FROM sync_posts
+         WHERE user_id=? AND kind='comment'`)
+        .bind(me.id).first().catch(() => null);
       return json({ ok: true, tab, sub, items: rows.map((r) => ({
         id: r.id, type: "sent_comment", actorId: me.id,
         actorName: me.name || "我", workId: r.item_key,
         workTitle: r.work_title || "", workThumb: thumbOf(r),
         workKind: kindOf(r), text: r.text, aggCount: 1,
-        read: true, createdAt: r.created_at, updatedAt: r.created_at })) });
+        read: true, createdAt: r.created_at, updatedAt: r.created_at })),
+        total: tot ? tot.t : null });
     }
     let types = TAB_TYPES[tab];
     if (tab === "comments")
@@ -2308,7 +2313,15 @@ async function handleNotify(req, env, url, ctx) {
        ORDER BY updated_at DESC LIMIT ?`)
       .bind(...[me.id, ...types, ...(before ? [before] : []), limit])
       .all().catch(() => ({ results: [] }))).results || [];
-    return json({ ok: true, tab, sub, items: rows.map(notifRow) });
+    // formal135: header total is the count-domain SUM(agg_count)
+    // for the whole bucket, not the page size (fans header showed
+    // one page of 30 while the follower total was 51).
+    const tot = await env.DB.prepare(
+      `SELECT COALESCE(SUM(agg_count),0) t FROM notifications
+       WHERE user_id=? AND type IN (${types.map(() => "?").join(",")})`)
+      .bind(me.id, ...types).first().catch(() => null);
+    return json({ ok: true, tab, sub, items: rows.map(notifRow),
+      total: tot ? tot.t : null });
   }
   if (p === "/api/notify/stats" && req.method === "GET") {
     const authorId = nclean(url.searchParams.get("authorId"), 64);
