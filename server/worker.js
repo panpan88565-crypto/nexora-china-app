@@ -629,7 +629,7 @@ const authUser = auth;
 // add/remove-term writes lexicon_custom, merged into checkText.
 
 
-const LEXICON_VERSION = "113.1";
+const LEXICON_VERSION = "113.2"; // formal138: founder/admin test exemption (block unchanged, no points)
 
 // ---- Category scoring (founder table) ---------------------------
 const MOD_POINTS = { profanity: 2, sensitive: 2, danger: 2,
@@ -1530,7 +1530,8 @@ async function ensureModeration(env) {
     try { await env.DB.prepare(
       `ALTER TABLE sync_posts ADD COLUMN ${col}`).run(); } catch {}
   for (const [table, col] of [["moderation_events", "ref_id TEXT"],
-                              ["moderation_queue", "orig_status TEXT"]])
+                              ["moderation_queue", "orig_status TEXT"],
+                              ["users", "role TEXT"]])
     try { await env.DB.prepare(
       `ALTER TABLE ${table} ADD COLUMN ${col}`).run(); } catch {}
   modEnsuredDbs.add(env.DB);
@@ -1561,8 +1562,60 @@ async function refreshCustomLexicon(env, force = false) {
 // (gone after 30d); medium+ never decays, only the mute/ban
 // windows expire. Critical unconfirmed -> restricted, never an
 // instant permanent ban; admin confirm-ban sets users.banned=1.
+// Founder / super-admin test exemption (formal138, founder order
+// "别封我号"): privileged accounts are still blocked in real
+// time (content never appears), but recordBlock writes a 0-point
+// severity='test' log row only — no points, no probe streak, no
+// mute/post-ban/ban. SOLE owner of the privilege decision; no
+// other module re-implements it. Identification, in order:
+//   1. users.role in founder/admin/super_admin/superadmin
+//      (set via POST /api/moderation/admin/set-role, secret-gated)
+//   2. env lists FOUNDER_USER_IDS / ADMIN_USER_IDS /
+//      SUPER_ADMIN_USER_IDS / FOUNDER_EMAILS / ADMIN_EMAILS
+//   3. bootstrap founder email SHA-256 hashes below (no plaintext
+//      email in code; normalized lowercase+trim before hashing)
+// Seeds and normal users have no role and are never exempt.
+const PRIVILEGED_ROLES = new Set(["founder", "admin",
+  "super_admin", "superadmin"]);
+const FOUNDER_EMAIL_HASHES = new Set([
+  "5ab16e006ffd78d600ab663fd64a0db6e0cc88864ce0fc266a3de44f40249c71",
+  "5e355f88827b7089fffa2daaaddd85c7600b7a0b10fd3605b4cf31a9798b7098",
+]);
+const envList = (env, keys) => new Set(keys.flatMap((k) =>
+  String(env?.[k] || "").split(/[\s,;]+/).filter(Boolean)
+    .map((x) => x.toLowerCase())));
+async function isPrivilegedAccount(env, userId) {
+  if (!env?.DB || !userId) return false;
+  if (envList(env, ["FOUNDER_USER_IDS", "ADMIN_USER_IDS",
+      "SUPER_ADMIN_USER_IDS"]).has(String(userId).toLowerCase()))
+    return true;
+  await ensureModeration(env);
+  let u = null;
+  try {
+    u = await env.DB.prepare("SELECT email,role FROM users WHERE id=?")
+      .bind(userId).first();
+  } catch {
+    try { u = await env.DB.prepare("SELECT email FROM users WHERE id=?")
+      .bind(userId).first(); } catch {}
+  }
+  if (!u) return false;
+  if (PRIVILEGED_ROLES.has(String(u.role || "").trim().toLowerCase()))
+    return true;
+  const email = String(u.email || "").trim().toLowerCase();
+  if (!email) return false;
+  if (envList(env, ["FOUNDER_EMAILS", "ADMIN_EMAILS"]).has(email))
+    return true;
+  return FOUNDER_EMAIL_HASHES.has(await sha256(email));
+}
 async function getAccountState(env, userId, now = Date.now()) {
   await ensureModeration(env);
+  // Privileged (founder/admin) accounts never enter discipline:
+  // prior test events (incl. pre-formal138 ones) cannot restrict
+  // them; the rows stay for audit / admin restore-user rollback.
+  if (await isPrivilegedAccount(env, userId))
+    return { state: "normal", until: null, effectivePoints: 0,
+      health: 100, critical: false, banned: false,
+      category: "account", message: "", exempt: true };
   let banned = 0;
   try {
     const u = await env.DB.prepare("SELECT banned FROM users WHERE id=?")
@@ -1579,6 +1632,8 @@ async function getAccountState(env, userId, now = Date.now()) {
   } catch {}
   let effective = 0, critical = false, latest = 0, probeMuteUntil = 0;
   for (const e of events) {
+    if (e.severity === "test" ||
+        String(e.rule_id || "").startsWith("test:")) continue;
     const pts = Number(e.points) || 0;
     latest = Math.max(latest, e.created_at || 0);
     if (e.severity === "critical") critical = true;
@@ -1640,16 +1695,21 @@ async function recordBlock(env, { userId, result, surface,
       .bind(refId).first().catch(() => null);
     if (dup) return { duplicate: true };
   }
+  const exempt = await isPrivilegedAccount(env, userId);
   const id = modId("mev");
   await env.DB.prepare(
     `INSERT INTO moderation_events(id,user_id,category,rule_id,points,
      severity,surface,text_hash,ref_id,created_at)
      VALUES(?,?,?,?,?,?,?,?,?,?)`)
-    .bind(id, userId, result.category, result.ruleId,
-      result.points || 0, result.severity || "low", surface || "comment",
+    .bind(id, userId, result.category,
+      exempt ? `test:${result.ruleId}` : result.ruleId,
+      exempt ? 0 : (result.points || 0),
+      exempt ? "test" : (result.severity || "low"),
+      surface || "comment",
       await sha256(String(text)), refId, now).run();
-  // Probe streak accounting (only for live attempts, not scan).
-  if (!refId) {
+  // Probe streak accounting (only for live attempts, not scan,
+  // never for privileged test attempts).
+  if (!refId && !exempt) {
     try {
       const hourAgo = now - 3600e3;
       const recent = (await env.DB.prepare(
@@ -1657,7 +1717,8 @@ async function recordBlock(env, { userId, result, surface,
          WHERE user_id=? AND created_at>? AND reverted_at IS NULL`)
         .bind(userId, hourAgo).all()).results || [];
       const blocks = recent.filter((e) =>
-        e.rule_id !== "probe" && e.rule_id !== "probe-mute").length;
+        e.rule_id !== "probe" && e.rule_id !== "probe-mute" &&
+        !String(e.rule_id || "").startsWith("test:")).length;
       const hasProbe = recent.some((e) => e.rule_id === "probe");
       const hasMute = recent.some((e) => e.rule_id === "probe-mute");
       if (blocks >= 15 && !hasMute)
@@ -1676,7 +1737,7 @@ async function recordBlock(env, { userId, result, surface,
           .run();
     } catch {}
   }
-  return { id };
+  return { id, exempt };
 }
 async function modRestoreUser(env, userId) {
   await ensureModeration(env);
@@ -1787,6 +1848,8 @@ async function modScan(env, { apply = false, limit = 5000 } = {}) {
     : pts >= 80 ? 5 : pts >= 60 ? 4 : pts >= 40 ? 3 : pts >= 20 ? 2 : 1;
   let projectedUpgrades = 0;
   for (const [userId, u] of perUser) {
+    if (await isPrivilegedAccount(env, userId).catch(() => false))
+      continue; // content still hidden below, never penalized
     const cur = await getAccountState(env, userId).catch(() => null);
     if (!cur) continue;
     if (level(cur.effectivePoints + u.points, cur.critical || u.critical)
@@ -1821,7 +1884,7 @@ async function modScan(env, { apply = false, limit = 5000 } = {}) {
         .bind(Date.now(), h.refId).run().catch(() => {});
       hiddenIds.push(h.refId);
     }
-    if (!already) {
+    if (!already && !rec?.exempt) {
       await env.DB.prepare(
         `INSERT INTO moderation_queue(id,kind,ref_id,category,rule_id,
          status,orig_status,created_at) VALUES(?,?,?,?,?,'pending',?,?)`)
@@ -1902,7 +1965,8 @@ async function handleModeration(req, env, url) {
        ORDER BY created_at DESC LIMIT 20`)
       .bind(me.id, me.email || "").all()
       .catch(() => ({ results: [] }))).results || [];
-    return json({ ok: true, health: st.health, state: st.state,
+    return json({ ok: true, exempt: !!st.exempt,
+      health: st.health, state: st.state,
       until: st.until, effectivePoints: st.effectivePoints,
       events: events.map((e) => ({ category: e.category,
         ruleId: e.rule_id, points: e.points, severity: e.severity,
@@ -1971,9 +2035,36 @@ async function handleModeration(req, env, url) {
         banned: !!(r?.meta?.changes) });
     }
     if (p === "/api/moderation/admin/restore-user" && req.method === "POST") {
-      if (!body.userId) return json({ error: "userId 必填" }, 400);
-      return json({ ok: true, userId: body.userId,
-        ...(await modRestoreUser(env, String(body.userId))) });
+      let userId = body.userId ? String(body.userId) : "";
+      if (!userId && body.email) {
+        const u = await env.DB.prepare(
+          "SELECT id FROM users WHERE lower(email)=?")
+          .bind(String(body.email).trim().toLowerCase())
+          .first().catch(() => null);
+        userId = u?.id || "";
+      }
+      if (!userId) return json({ error: "userId 或 email 必填" }, 400);
+      return json({ ok: true, userId,
+        ...(await modRestoreUser(env, userId)) });
+    }
+    if (p === "/api/moderation/admin/set-role" && req.method === "POST") {
+      const role = String(body.role || "").trim().toLowerCase();
+      if (role && !PRIVILEGED_ROLES.has(role) && role !== "user")
+        return json({ error: "role 不合法" }, 400);
+      let userId = body.userId ? String(body.userId) : "";
+      if (!userId && body.email) {
+        const u = await env.DB.prepare(
+          "SELECT id FROM users WHERE lower(email)=?")
+          .bind(String(body.email).trim().toLowerCase())
+          .first().catch(() => null);
+        userId = u?.id || "";
+      }
+      if (!userId) return json({ error: "userId 或 email 必填" }, 400);
+      const r = await env.DB.prepare("UPDATE users SET role=? WHERE id=?")
+        .bind(role === "user" ? null : (role || null), userId)
+        .run().catch(() => null);
+      return json({ ok: true, userId, role: role || null,
+        updated: !!(r?.meta?.changes) });
     }
     if (p === "/api/moderation/admin/add-term" && req.method === "POST") {
       const term = String(body.term || "").slice(0, 40).trim();
