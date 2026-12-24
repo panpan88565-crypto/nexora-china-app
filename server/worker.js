@@ -1517,7 +1517,7 @@ const json = (o, status = 200) => new Response(JSON.stringify(o), { status,
     // (init POST passed, media PUT never left the phone).
     "access-control-allow-methods": "GET,POST,PUT,OPTIONS" } });
 const pub = (u, env = {}) => ({ id: u.id, email: u.email, name: u.name, username: u.username,
-  publicId: u.public_id, avatar: u.avatar || "",
+  publicId: u.public_id, avatar: /default-avatar\./i.test(u.avatar || "") ? "" : (u.avatar || ""), // formal169 placeholder=empty
   backgroundUrl: u.background_url || "", bio: u.bio || "", points: u.points || 0,
   inviteCode: u.invite_code || u.username,
   ...verificationPublicFields(u),
@@ -1698,6 +1698,27 @@ async function syncProfile(env, user, archive) {
   if (name || bio)
     await env.DB.prepare("UPDATE users SET name=?,bio=? WHERE id=?")
       .bind(name || user.name, bio || user.bio || "", user.id).run().catch(() => {});
+  // formal169 server-authoritative privacy: toggles lived only in
+  // archive.settings (server-stored JSON, never enforced — the
+  // 私密账号 switch did not set is_private, so background/works
+  // gating read a column nobody wrote). Mirror into real columns
+  // on every archive save; dm.js enforces dm_mutual_only,
+  // profile-media/search/dm already gate background on is_private.
+  // Only mirror keys the client actually sent, so an old archive
+  // without them never flips a newer setting back.
+  const priv = [];
+  if ("privateAccount" in st) priv.push(["is_private", st.privateAccount ? 1 : 0]);
+  if ("dmMutualOnly" in st) priv.push(["dm_mutual_only", st.dmMutualOnly === false ? 0 : 1]);
+  if ("showLikes" in st) priv.push(["show_likes", st.showLikes === false ? 0 : 1]);
+  if (priv.length) {
+    for (const col of ["is_private", "dm_mutual_only", "show_likes"])
+      try { await env.DB.prepare(
+        `ALTER TABLE users ADD COLUMN ${col} INTEGER DEFAULT 0`).run(); }
+      catch {}
+    await env.DB.prepare(
+      `UPDATE users SET ${priv.map(([c]) => `${c}=?`).join(",")} WHERE id=?`)
+      .bind(...priv.map(([, v]) => v), user.id).run().catch(() => {});
+  }
 }
 async function loadArchive(env, user) {
   const row = await env.DB.prepare("SELECT archive_json FROM account_archives WHERE user_id=?").bind(user.id).first();
@@ -8964,7 +8985,7 @@ const isMinorRow = (u) => !!(u?.is_minor || u?.minor ||
 function pubSearchUser(u) {
   return { id: u.id, name: u.name || "奈索拉用户",
     username: u.username || "", publicId: u.public_id || "",
-    avatar: u.avatar || "", backgroundUrl: publicBackgroundOf(u),
+    avatar: /default-avatar\./i.test(u.avatar || "") ? "" : (u.avatar || ""), backgroundUrl: publicBackgroundOf(u),
     bio: u.bio || "", ...(u._oldHandle ? { matchedOldHandle: u._oldHandle } : {}),
     role: u.role || null, serverUser: true,
     ...verificationPublicFields(u) };
@@ -9142,6 +9163,9 @@ async function ensureDmSchema(env) {
        ON dm_messages(sender_id,peer_id,created_at DESC)`,
     `CREATE INDEX IF NOT EXISTS idx_dm_conv_user
        ON dm_conversations(user_id,last_at DESC)`,
+    // formal169: peer 私信仅互关 enforcement column (mirrored by
+    // account syncProfile from archive settings).
+    `ALTER TABLE users ADD COLUMN dm_mutual_only INTEGER DEFAULT 0`,
   ]) {
     try { await env.DB.prepare(sql).run(); } catch {}
   }
@@ -9161,7 +9185,7 @@ function dmPeerAccount(row) {
       officialBadgeLabel: null };
   return { id, name: row.name || "奈索拉用户",
     username: row.username || "", publicId: row.public_id || "",
-    avatar: row.avatar || "",
+    avatar: /default-avatar\./i.test(row.avatar || "") ? "" : (row.avatar || ""),
     backgroundUrl: (row.is_private || row.private_account ||
       row.is_minor || row.minor || row.guardian_required)
       ? "" : (row.background_url || ""),
@@ -9213,14 +9237,26 @@ async function allowed(env, me, peer) {
           AND account_id IN (?, COALESCE(
             (SELECT username FROM users WHERE id=?), ?))) follows,
        (SELECT COUNT(*) FROM dm_conversations
-         WHERE user_id=? AND peer_id=? AND last_at>0) conv`)
+         WHERE user_id=? AND peer_id=? AND last_at>0) conv,
+       (SELECT COALESCE(dm_mutual_only,0) FROM users
+         WHERE id=?) peer_mutual_only,
+       (SELECT COUNT(*) FROM user_follows
+         WHERE user_id=? AND account_id IN (?, COALESCE(
+           (SELECT username FROM users WHERE id=?), ?))) followed_by_peer`)
     .bind(me.id, base, base, me.id, peer,
-      me.id, base, base, base, me.id, peer)
+      me.id, base, base, base, me.id, peer,
+      base, base, me.id, me.id, me.id)
     .first().catch(() => null);
   if (!row) return false;
   if (row.blocked) return false;
   if (DM_OFFICIALS.includes(peer)) return true;
-  return row.official > 0 || row.follows > 0 || row.conv > 0;
+  if (row.official > 0 || row.conv > 0) return true;
+  // formal169: peer's 私信仅互关 (server column mirrored from
+  // archive settings) — following them is not enough, they must
+  // follow back. Existing conversations above stay open.
+  if (row.peer_mutual_only > 0)
+    return row.follows > 0 && row.followed_by_peer > 0;
+  return row.follows > 0;
 }
 
 async function handleDm(req, env, url) {
