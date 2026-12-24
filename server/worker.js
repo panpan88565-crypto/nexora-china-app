@@ -341,14 +341,27 @@ const uploadAuthorized = (req, env) => {
 };
 async function handleMedia(req, env, url, fetchImpl) {
   const m = url.pathname.match(/^\/media\/([a-z]+)\/(.+)$/);
-  if (!m || PROVIDERS[m[1]]?.role !== "video") return null; // b2/user data: no route
+  if (!m || !PROVIDERS[m[1]]) return null;
+  // formal193: US B2 holds user profile media. The ONLY public B2
+  // route is read-only avatar/background under users/v1/profile/;
+  // archive mirror and draft media have no public route at all
+  // (drafts go through the authenticated draft-media endpoint),
+  // no PUT/DELETE/list ever reaches B2 through the gateway.
+  const isB2Profile = m[1] === "b2";
+  if (PROVIDERS[m[1]].role !== "video" && !isB2Profile) return null;
+  if (isB2Profile && !["GET", "HEAD"].includes(req.method))
+    return new Response("method not allowed", { status: 405 });
   if (!["GET", "HEAD", "PUT", "DELETE"].includes(req.method))
     return new Response("method not allowed", { status: 405 });
   let key;
   try { key = decodeURIComponent(m[2]); }
   catch { return new Response("not found", { status: 404 }); }
-  if (!MEDIA_PREFIXES.some(p => key.startsWith(p)) || key.includes("..") ||
-      key.includes("\\") || key.endsWith("/"))
+  if (isB2Profile) {
+    if (!/^users\/v1\/profile\/[a-f0-9]{64}\/(avatar|background)-\d+-[a-f0-9]+\.(jpg|png|webp)$/
+        .test(key))
+      return new Response("not found", { status: 404 });
+  } else if (!MEDIA_PREFIXES.some(p => key.startsWith(p)) ||
+      key.includes("..") || key.includes("\\") || key.endsWith("/"))
     return new Response("not found", { status: 404 });
   try {
     if (req.method === "DELETE") {
@@ -8794,11 +8807,12 @@ async function handleSync(req, env, url) {
 // exclusive (notify.js count policy untouched); ordinary users get
 // no base and no official mark from anything here.
 //
-// Storage: profile images are small covers, so they ride the
-// existing covers warehouse path (Coritan covers-v1/profile/…, the
-// same prefix publish covers use and the media gateway serves) —
-// never a video key, never R2 (R2 takes no new uploads), never B2
-// (user-data archive only). DB fields are the single pointer owner:
+// Storage (formal193 founder ruling): user avatar/background
+// live in the US B2 warehouse under
+// users/v1/profile/{sha256(uid)}/{kind}-{now}-{rand}.{ext}
+// (no email/name/plain uid in the key); the gateway serves only
+// that prefix read-only. Seed dress-up media stays Coritan.
+// DB fields are the single pointer owner:
 // users.avatar / users.background_url (+ *_key for old-object
 // cleanup). pub/search/DM all read those columns, so 主页/搜索/消息/
 // 私信 can never disagree. Client canvas re-encode strips EXIF
@@ -8824,7 +8838,18 @@ async function handleSync(req, env, url) {
 
 
 
-const PROFILE_MEDIA_PROVIDER = "coritan";
+// formal193 founder ruling: user profile media lives in the US
+// B2 warehouse (D1 stores URL/key/version); seed dress-up media
+// stays on the Coritan covers path it already uses. Old user keys
+// (covers-v1/profile/…) keep reading via the video gateway and
+// are deleted from Coritan by prefix, never orphaned by the switch.
+const PROFILE_MEDIA_PROVIDER = "b2";
+const SEED_MEDIA_PROVIDER = "coritan";
+const userProfileKey = async (uid, kind, now, ext) =>
+  `users/v1/profile/${await sha256hex("nexora-user:" + uid)}/` +
+  `${kind}-${now}-${pmId()}.${ext}`;
+const profileKeyProvider = (key) =>
+  String(key || "").startsWith("users/v1/profile/") ? "b2" : "coritan";
 const AVATAR_MAX_BYTES = 1536 * 1024;
 const BACKGROUND_MAX_BYTES = 3072 * 1024;
 const HANDLE_COOLDOWN_MS = 30 * 864e5;
@@ -8835,6 +8860,8 @@ async function ensureProfileMediaSchema(env) {
   if (!env?.DB || pmEnsured.has(env.DB)) return;
   for (const [col, type] of [["background_url", "TEXT"],
       ["avatar_key", "TEXT"], ["background_key", "TEXT"],
+      ["avatar_updated_at", "INTEGER"],
+      ["background_updated_at", "INTEGER"],
       ["username_changed_at", "INTEGER"]]) {
     try { await env.DB.prepare(
       `ALTER TABLE users ADD COLUMN ${col} ${type}`).run(); }
@@ -9101,16 +9128,18 @@ async function handleProfileMedia(req, env, url, ctx, fetchImpl) {
     const oldKey = me[keyCol] || "";
     const clearOld = () => {
       if (!oldKey) return;
-      const del = s3Fetch(env, PROFILE_MEDIA_PROVIDER, "DELETE", oldKey,
-        { fetchImpl }).catch(() => null);
+      const del = s3Fetch(env, profileKeyProvider(oldKey), "DELETE",
+        oldKey, { fetchImpl }).catch(() => null);
       if (ctx?.waitUntil) ctx.waitUntil(del);
     };
     if (req.method === "DELETE") {
       await env.DB.prepare(
-        `UPDATE users SET ${col}='',${keyCol}='' WHERE id=?`)
-        .bind(me.id).run();
+        `UPDATE users SET ${col}='',${keyCol}='',` +
+        `${kind}_updated_at=? WHERE id=?`)
+        .bind(now, me.id).run();
       clearOld();
-      return json({ ok: true, kind, url: "" });
+      return json({ ok: true, kind, url: "", storage: "b2-us",
+        version: now });
     }
     if (pmRateLimited(`pm:${me.id}`, 10, now))
       return json({ ok: false, code: "rate_limited",
@@ -9129,18 +9158,19 @@ async function handleProfileMedia(req, env, url, ctx, fetchImpl) {
         .split(";")[0].trim().toLowerCase())
       return json({ error: "只支持 JPG / PNG / WebP 图片" }, 415);
     const clean = stripImageMetadata(buf, type);
-    const key = `covers-v1/profile/${me.id}-${kind}-${now}-${pmId()}.${EXT_OF[type]}`;
+    const key = await userProfileKey(me.id, kind, now, EXT_OF[type]);
     const res = await s3Fetch(env, PROFILE_MEDIA_PROVIDER, "PUT", key, {
       body: clean, headers: { "content-type": type }, fetchImpl });
-    if (!res) return json({ error: "图片仓未接通，稍后再试" }, 503);
+    if (!res) return json({ error: "美国仓未接通，图没同步上，稍后再试" }, 503);
     try { await res.body?.cancel(); } catch {}
     if (!res.ok)
-      return json({ error: "上传到仓失败，稍后再试",
+      return json({ error: "上传到美国仓失败，图没同步上，稍后再试",
         status: res.status }, 502);
-    const mediaUrl = `/media/${PROFILE_MEDIA_PROVIDER}/${key}`;
+    const mediaUrl = `/media/b2/${key}?v=${now}`;
     await env.DB.prepare(
-      `UPDATE users SET ${col}=?,${keyCol}=? WHERE id=?`)
-      .bind(mediaUrl, key, me.id).run();
+      `UPDATE users SET ${col}=?,${keyCol}=?,${kind}_updated_at=? ` +
+      `WHERE id=?`)
+      .bind(mediaUrl, key, now, me.id).run();
     clearOld();
     // Review queue (existing moderation owner): format machine-check
     // passed; a human/小兰 can clear a reported avatar/background.
@@ -9151,7 +9181,8 @@ async function handleProfileMedia(req, env, url, ctx, fetchImpl) {
        VALUES(?,?,?,?,?,'pending','profile_media',?)`)
       .bind("mq-" + pmId(), `profile_${kind}`, me.id, "profile_media",
         "profile-media-upload", now).run().catch(() => {});
-    return json({ ok: true, kind, url: mediaUrl }, 201);
+    return json({ ok: true, kind, url: mediaUrl, key,
+      storage: "b2-us", version: now }, 201);
   }
   return json({ error: "not found" }, 404);
 }
@@ -9173,6 +9204,156 @@ const isPrivateRow = (u) => !!(u?.is_private ||
   u?.guardian_required);
 const publicBackgroundOf = (u) =>
   isPrivateRow(u) ? "" : (u?.background_url || "");
+
+
+// ===== draft media backup (formal193) =====
+// Unpublished picked media backs up to the US B2 warehouse under
+// users/v1/drafts/{sha256(uid)}/{draftId}/{index}-{now}-{rand}.{ext}
+// with D1 draft_media metadata (key/type/size/version/status).
+// Private by construction: every route needs the owner's session,
+// the public gateway has no draft route, keys carry no email/name/
+// plain uid. Published video still goes to Coritan Singapore;
+// resource bundles still R2. Cap 32MB/item (client mirrors it) so
+// a draft backup can never eat the B2 free tier silently.
+const DRAFT_MEDIA_MAX_BYTES = 32 * 1024 * 1024;
+const DRAFT_MEDIA_TYPES = {
+  "video/mp4": "mp4", "video/quicktime": "mov",
+  "video/webm": "webm", "video/x-matroska": "mkv",
+  "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp",
+  "image/gif": "gif", "image/heic": "heic", "image/heif": "heif",
+  "image/avif": "avif", "audio/mpeg": "mp3", "audio/mp4": "m4a",
+  "audio/wav": "wav", "application/octet-stream": "bin" };
+const dmEnsured = new WeakSet();
+async function ensureDraftMediaSchema(env) {
+  if (!env?.DB || dmEnsured.has(env.DB)) return;
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS draft_media(
+    user_id TEXT NOT NULL, draft_id TEXT NOT NULL,
+    idx INTEGER NOT NULL, name TEXT, type TEXT, size INTEGER,
+    object_key TEXT NOT NULL, storage TEXT NOT NULL,
+    status TEXT NOT NULL, version INTEGER, updated_at INTEGER,
+    PRIMARY KEY(user_id,draft_id,idx))`).run().catch(() => {});
+  dmEnsured.add(env.DB);
+}
+async function handleDraftMedia(req, env, url, ctx, fetchImpl) {
+  const p = url.pathname;
+  if (p !== "/api/account/draft-media" &&
+      p !== "/api/account/draft-media/file") return null;
+  if (req.method === "OPTIONS") return json({ ok: true });
+  const me = await authUser(env, req);
+  if (!me) return json({ error: "未登录" }, 401);
+  if (me.banned) return json({ error: "账号已被限制" }, 403);
+  await ensureDraftMediaSchema(env);
+  const now = Date.now();
+  const draftId = String(url.searchParams.get("draftId") || "");
+  const idx = Number(url.searchParams.get("index"));
+  const draftIdOk = /^[A-Za-z0-9-]{4,64}$/.test(draftId);
+  const idxOk = Number.isInteger(idx) && idx >= 0 && idx <= 8;
+
+  if (p === "/api/account/draft-media/file" && req.method === "GET") {
+    if (!draftIdOk || !idxOk) return json({ error: "草稿参数不对" }, 400);
+    const row = await env.DB.prepare(
+      `SELECT * FROM draft_media WHERE user_id=? AND draft_id=?
+       AND idx=?`).bind(me.id, draftId, idx).first().catch(() => null);
+    if (!row) return json({ error: "草稿素材不存在" }, 404);
+    const res = await s3Fetch(env, "b2", "GET", row.object_key,
+      { fetchImpl });
+    if (!res) return json({ error: "美国仓未接通" }, 503);
+    if (!res.ok) return json({ error: "草稿素材读不出来" }, 502);
+    return new Response(res.body, { status: 200, headers: {
+      "content-type": row.type || "application/octet-stream",
+      "cache-control": "private, no-store",
+      "x-content-type-options": "nosniff" } });
+  }
+
+  if (p === "/api/account/draft-media" && req.method === "GET") {
+    const rows = (await env.DB.prepare(
+      `SELECT * FROM draft_media WHERE user_id=?
+       ORDER BY updated_at DESC, idx ASC LIMIT 90`)
+      .bind(me.id).all().catch(() => ({ results: [] }))).results || [];
+    const byDraft = new Map();
+    for (const r of rows) {
+      if (!byDraft.has(r.draft_id))
+        byDraft.set(r.draft_id, { draftId: r.draft_id, items: [],
+          updatedAt: r.updated_at || 0, version: r.version || 1 });
+      const d = byDraft.get(r.draft_id);
+      d.updatedAt = Math.max(d.updatedAt, r.updated_at || 0);
+      d.items.push({ index: r.idx, name: r.name || "",
+        type: r.type || "", size: r.size || 0, key: r.object_key,
+        storage: r.storage, status: r.status });
+    }
+    return json({ ok: true, drafts: [...byDraft.values()]
+      .sort((a, b) => b.updatedAt - a.updatedAt) });
+  }
+
+  if (p === "/api/account/draft-media" && req.method === "PUT") {
+    if (!draftIdOk || !idxOk) return json({ error: "草稿参数不对" }, 400);
+    if (pmRateLimited(`dm:${me.id}`, 30, now))
+      return json({ ok: false, code: "rate_limited",
+        error: "草稿备份太频繁了，稍后再试" }, 429);
+    const type = (req.headers.get("content-type") || "")
+      .split(";")[0].trim().toLowerCase();
+    const ext = DRAFT_MEDIA_TYPES[type];
+    if (!ext) return json({ error: "这种素材不能备份为草稿" }, 415);
+    const buf = new Uint8Array(await req.arrayBuffer().catch(() =>
+      new ArrayBuffer(0)));
+    if (!buf.length) return json({ error: "空文件" }, 400);
+    if (buf.length > DRAFT_MEDIA_MAX_BYTES)
+      return json({ error: "超过草稿备份上限32MB，先存本机，发布时直传视频仓" },
+        413);
+    const name = String(url.searchParams.get("name") || `draft-${idx}`)
+      .slice(0, 120);
+    const uidHash = await sha256hex("nexora-user:" + me.id);
+    const key = `users/v1/drafts/${uidHash}/${draftId}/` +
+      `${idx}-${now}-${pmId()}.${ext}`;
+    const res = await s3Fetch(env, "b2", "PUT", key,
+      { body: buf, headers: { "content-type": type }, fetchImpl });
+    if (!res) return json({ error: "美国仓未接通，草稿没备份上" }, 503);
+    try { await res.body?.cancel(); } catch {}
+    if (!res.ok) return json({ error: "草稿备份到美国仓失败，稍后再试",
+      status: res.status }, 502);
+    const old = await env.DB.prepare(
+      `SELECT object_key,version FROM draft_media
+       WHERE user_id=? AND draft_id=? AND idx=?`)
+      .bind(me.id, draftId, idx).first().catch(() => null);
+    const version = (old?.version || 0) + 1;
+    await env.DB.prepare(
+      `INSERT INTO draft_media(user_id,draft_id,idx,name,type,size,
+       object_key,storage,status,version,updated_at)
+       VALUES(?,?,?,?,?,?,?,'b2-us','synced',?,?)
+       ON CONFLICT(user_id,draft_id,idx) DO UPDATE SET
+       name=excluded.name,type=excluded.type,size=excluded.size,
+       object_key=excluded.object_key,storage='b2-us',
+       status='synced',version=excluded.version,
+       updated_at=excluded.updated_at`)
+      .bind(me.id, draftId, idx, name, type, buf.length, key,
+        version, now).run();
+    if (old?.object_key && old.object_key !== key) {
+      const del = s3Fetch(env, "b2", "DELETE", old.object_key,
+        { fetchImpl }).catch(() => null);
+      if (ctx?.waitUntil) ctx.waitUntil(del);
+    }
+    return json({ ok: true, draftId, index: idx, key,
+      storage: "b2-us", version, size: buf.length }, 201);
+  }
+
+  if (p === "/api/account/draft-media" && req.method === "DELETE") {
+    if (!draftIdOk) return json({ error: "草稿参数不对" }, 400);
+    const rows = (await env.DB.prepare(
+      `SELECT object_key FROM draft_media
+       WHERE user_id=? AND draft_id=?`).bind(me.id, draftId)
+      .all().catch(() => ({ results: [] }))).results || [];
+    await env.DB.prepare(
+      `DELETE FROM draft_media WHERE user_id=? AND draft_id=?`)
+      .bind(me.id, draftId).run().catch(() => {});
+    for (const r of rows) {
+      const del = s3Fetch(env, "b2", "DELETE", r.object_key,
+        { fetchImpl }).catch(() => null);
+      if (ctx?.waitUntil) ctx.waitUntil(del);
+    }
+    return json({ ok: true, draftId, deleted: rows.length });
+  }
+  return json({ error: "not found" }, 404);
+}
 
 // ===== src/seed-media.js =====
 // Seed profile media + bio: sole server owner (formal158).
@@ -9387,14 +9568,14 @@ async function handleSeedMedia(req, env, url, ctx, fetchImpl) {
       return json({ error: "只支持 JPG / PNG / WebP 图片" }, 415);
     const clean = stripImageMetadata(buf, type);
     const key = `covers-v1/profile/seed-pool-${kind}-${now}-${smId("")}.${SEED_EXT_OF[type]}`;
-    const res = await s3Fetch(env, PROFILE_MEDIA_PROVIDER, "PUT", key,
+    const res = await s3Fetch(env, SEED_MEDIA_PROVIDER, "PUT", key,
       { body: clean, headers: { "content-type": type }, fetchImpl });
     if (!res) return json({ error: "图片仓未接通，稍后再试" }, 503);
     try { await res.body?.cancel(); } catch {}
     if (!res.ok)
       return json({ error: "上传到仓失败，稍后再试",
         status: res.status }, 502);
-    const mediaUrl = `/media/${PROFILE_MEDIA_PROVIDER}/${key}`;
+    const mediaUrl = `/media/${SEED_MEDIA_PROVIDER}/${key}`;
     const assetId = smId("smp-");
     await env.DB.prepare(
       `INSERT INTO seed_media_assets(id,kind,url,key,text,created_by,created_at)
@@ -10084,6 +10265,14 @@ async function handleDm(req, env, url) {
     if (!text || text.length > DM_MAX_TEXT)
       return json({ error: "text required, max 1000 chars" }, 400);
     if (isSeedPeer(peer)) return seedDemoRefusal();
+    // formal193 idempotent retry wins first: a send that landed
+    // but whose ack was lost must answer duplicate-ok on retry,
+    // never re-hit rate-limit/moderation and read as 发送失败.
+    const prior = await env.DB.prepare(
+      "SELECT created_at FROM dm_messages WHERE sender_id=? AND client_id=?")
+      .bind(me.id, clientId).first().catch(() => null);
+    if (prior) return json({ ok: true, id: clientId,
+      at: prior.created_at, duplicate: true });
     const gate = emailGateBlocked(env, me, "dm",
       { privileged: await isPrivilegedAccount(env, me.id).catch(() => false) });
     if (gate) return json(gate, 403);
@@ -10394,6 +10583,11 @@ const workRow = (r) => {
     id: r.id, title: r.title, desc: r.desc, topic: r.topic,
     tags: safeJsonArr(r.tags), author: r.author,
     authorId: r.author_id, authorUserId: r.author_user_id || r.user_id || null,
+    // formal193: rail/profile/search/DM read the same server
+    // avatar/background pointers — carry them on every work row.
+    authorAvatar: r.author_avatar || "",
+    authorBackgroundUrl: r.author_background_url || "",
+    authorBio: r.author_bio || "",
     provider: r.provider,
     authorVerification: verificationPublicFields({
       verified_at: r.author_selfie_at,
@@ -10448,7 +10642,7 @@ const WORK_COLS = `w.id,w.title,w.desc,w.topic,w.tags,w.media_key,
   s.follows_gained stats_follows,s.heat stats_heat,
   s.level stats_level,s.state stats_state,
   u.name author,u.username author_id,u.id author_user_id,
-  u.verified_at author_selfie_at,
+  u.verified_at author_selfie_at, u.avatar author_avatar, u.background_url author_background_url, u.bio author_bio,
   u.official_verified_at author_official_at,
   u.official_badge_label author_official_label,
   w.ip_country work_ip_country,w.ip_region work_ip_region,
@@ -10507,7 +10701,7 @@ async function handlePublish(req, env, url, fetchImpl, ctx) {
         ? url.searchParams.get("status") : "review";
       const rows = await env.DB.prepare(
         `SELECT w.*,u.name author,u.username author_id,
-         u.verified_at author_selfie_at,
+         u.verified_at author_selfie_at, u.avatar author_avatar, u.background_url author_background_url, u.bio author_bio,
          u.official_verified_at author_official_at,
          u.official_badge_label author_official_label
          FROM user_works w
@@ -12784,6 +12978,7 @@ export default { async fetch(req, env, ctx) {
     (await handleModeration(req, env, url)) ||
     (await handleSync(req, env, url)) ||
     (await handleProfileMedia(req, env, url, ctx)) ||
+    (await handleDraftMedia(req, env, url, ctx)) ||
     (await handleSeedMedia(req, env, url, ctx)) ||
     (await handleOwnBio(req, env, url)) ||
     (await handleDm(req, env, url)) ||
