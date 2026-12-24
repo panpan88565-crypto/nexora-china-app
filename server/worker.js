@@ -6632,7 +6632,10 @@ const NOTIFY_TAB_TYPES = {
 };
 const TAB_TYPES = NOTIFY_TAB_TYPES;
 const notifRow = (r) => ({ id: r.id, type: r.type,
-  actorId: r.actor_id, actorName: r.actor_name,
+  // formal168: legacy follow rows stored actor_id=username; the
+  // list join resolves the canonical users.id so row tap opens
+  // the real profile and follow-back lands on the same person.
+  actorId: r.actor_canon || r.actor_id, actorName: r.actor_name,
   actorAvatar: r.actor_avatar || "",
   actorUsername: r.actor_username || "",
   actorRegion: r.actor_region || "", isSeed: !!r.is_seed,
@@ -6780,8 +6783,10 @@ async function handleNotify(req, env, url, ctx) {
        n.is_seed,n.work_id,n.work_title,n.work_thumb,n.work_kind,
        n.comment_id,n.text,n.agg_key,n.agg_count,n.read_at,
        n.created_at,n.updated_at,
-       u.avatar actor_avatar,u.username actor_username
-       FROM notifications n LEFT JOIN users u ON u.id=n.actor_id
+       u.avatar actor_avatar,u.username actor_username,
+       COALESCE(u.id,n.actor_id) actor_canon
+       FROM notifications n LEFT JOIN users u
+         ON u.id=n.actor_id OR u.username=n.actor_id
        WHERE n.user_id=?
        AND n.type IN (${types.map(() => "?").join(",")})
        ${before ? "AND n.updated_at<?" : ""}
@@ -7486,6 +7491,8 @@ async function handleMusic(req, env, url, fetchImpl = fetch) {
 
 
 
+
+
 const POST_KINDS = new Set(["comment", "danmaku"]);
 const REACT_KINDS = new Set(["like", "collect", "heat", "share"]);
 const SYNC_MAX_TEXT = 500, MAX_BATCH = 50, PUSH_PER_MIN = 30;
@@ -7965,6 +7972,100 @@ async function handleSync(req, env, url) {
     await normalizeFollowAliases(env);
     return json({ ok: true,
       relation: await relationFor(env, me, accountId) });
+  }
+
+  // formal168: profile 粉丝/关注 list (device: stats row was dead
+  // text, no way to open the list or tap a person to follow back).
+  // Real rows join users (public view only, banned/minor hidden);
+  // seed fans resolve through seedPersona and stay labelled seed.
+  // Viewer-relative flags drive +回关/互关 without a second call.
+  if (p === "/api/sync/relations" && req.method === "GET") {
+    const me = await authUser(env, req);
+    if (!me) return json({ error: "未登录" }, 401);
+    const accountId = url.searchParams.get("accountId") || me.id;
+    const kind = url.searchParams.get("kind") === "following"
+      ? "following" : "fans";
+    if (!syncIdOk(accountId)) return json({ error: "accountId invalid" }, 400);
+    await ensureNotify(env).catch(() => {});
+    await normalizeFollowAliases(env).catch(() => {});
+    const target = await env.DB.prepare(
+      "SELECT * FROM users WHERE id=? OR username=?")
+      .bind(accountId, accountId).first().catch(() => null);
+    const tid = target?.id || accountId;
+    const aliases = [...new Set([tid, target?.username].filter(Boolean))];
+    const ph = aliases.map(() => "?").join(",");
+    const mine = new Set(((await env.DB.prepare(
+      "SELECT account_id FROM user_follows WHERE user_id=?")
+      .bind(me.id).all().catch(() => ({ results: [] }))).results || [])
+      .map((r) => r.account_id));
+    const seedFansMe = new Set(((await env.DB.prepare(
+      "SELECT seed_id FROM seed_follows WHERE user_id=?")
+      .bind(me.id).all().catch(() => ({ results: [] }))).results || [])
+      .map((r) => r.seed_id));
+    const flag = (row) => {
+      const iFollow = mine.has(row.id) || (row.username && mine.has(row.username));
+      const followsMe = row.seed ? seedFansMe.has(row.id) : false;
+      return { ...row, iFollow: !!iFollow,
+        followsMe: !!followsMe, mutual: !!(iFollow && followsMe) };
+    };
+    const theyFollowMe = new Set(((await env.DB.prepare(
+      `SELECT user_id FROM user_follows WHERE account_id IN (?,?)`)
+      .bind(me.id, me.username || "").all()
+      .catch(() => ({ results: [] }))).results || []).map((r) => r.user_id));
+    const flagReal = (row) => {
+      const iFollow = mine.has(row.id) || (row.username && mine.has(row.username));
+      const followsMe = theyFollowMe.has(row.id);
+      return { ...row, iFollow: !!iFollow, followsMe,
+        mutual: !!(iFollow && followsMe), isMe: row.id === me.id };
+    };
+    let users = [];
+    if (kind === "fans") {
+      const rows = (await env.DB.prepare(
+        `SELECT u.*, f.created_at AS rel_at FROM user_follows f
+           JOIN users u ON u.id=f.user_id
+          WHERE f.account_id IN (${ph})
+          ORDER BY f.created_at DESC LIMIT 200`)
+        .bind(...aliases).all().catch(() => ({ results: [] }))).results || [];
+      users = rows.filter((u) => !u.banned && !u.is_minor)
+        .map((u) => flagReal(pubSearchUser(u)));
+      const seeds = (await env.DB.prepare(
+        `SELECT seed_id, created_at FROM seed_follows WHERE user_id=?
+          ORDER BY created_at DESC LIMIT 200`)
+        .bind(tid).all().catch(() => ({ results: [] }))).results || [];
+      for (const sf of seeds) {
+        const idx = Number(String(sf.seed_id).replace(/^seed-/, ""));
+        if (!Number.isFinite(idx)) continue;
+        const persona = seedPersona(idx);
+        users.push(flag({ id: sf.seed_id, name: persona.name,
+          username: "", publicId: "", avatar: "", bio: "",
+          seed: true, serverUser: false, region: persona.region }));
+      }
+    } else {
+      const rows = (await env.DB.prepare(
+        `SELECT u.*, f.created_at AS rel_at FROM user_follows f
+           JOIN users u ON u.id=f.account_id OR u.username=f.account_id
+          WHERE f.user_id=?
+          ORDER BY f.created_at DESC LIMIT 200`)
+        .bind(tid).all().catch(() => ({ results: [] }))).results || [];
+      const seen = new Set();
+      users = rows.filter((u) => !u.banned && !u.is_minor &&
+        !seen.has(u.id) && seen.add(u.id))
+        .map((u) => flagReal(pubSearchUser(u)));
+      const seedRows = (await env.DB.prepare(
+        `SELECT account_id FROM user_follows WHERE user_id=?
+           AND account_id LIKE 'seed-%' LIMIT 200`)
+        .bind(tid).all().catch(() => ({ results: [] }))).results || [];
+      for (const sr of seedRows) {
+        const idx = Number(String(sr.account_id).replace(/^seed-/, ""));
+        if (!Number.isFinite(idx)) continue;
+        const persona = seedPersona(idx);
+        users.push(flag({ id: sr.account_id, name: persona.name,
+          username: "", publicId: "", avatar: "", bio: "",
+          seed: true, serverUser: false, region: persona.region }));
+      }
+    }
+    return json({ ok: true, kind, accountId: tid,
+      name: target?.name || "", users });
   }
 
   if (p === "/api/sync/state" && req.method === "GET") {
@@ -8835,6 +8936,7 @@ async function handleOwnBio(req, env, url) {
 
 
 
+
 const searchJson = (o, status = 200) => new Response(JSON.stringify(o),
   { status, headers: { "content-type": "application/json",
     "access-control-allow-origin": "*",
@@ -8960,6 +9062,28 @@ async function handleUserSearch(req, env, url) {
     if (st) { u.followers = st.followers; u.following = st.following;
       u.likedTotal = st.likedTotal; }
   }));
+  // formal168: viewer-relative flags so the exact card can say
+  // +回关 / ⇄互关 (founder followed 小兰； her search card only
+  // said 关注）. Optional auth: guests get no flags, never an error.
+  const viewer = req.headers.get("authorization")
+    ? await authUser(env, req).catch(() => null) : null;
+  if (viewer && users.length) {
+    const [mine, theirs] = await Promise.all([
+      env.DB.prepare("SELECT account_id FROM user_follows WHERE user_id=?")
+        .bind(viewer.id).all().catch(() => ({ results: [] })),
+      env.DB.prepare(`SELECT user_id FROM user_follows
+        WHERE account_id IN (?,?)`)
+        .bind(viewer.id, viewer.username || "").all()
+        .catch(() => ({ results: [] }))]);
+    const iFollow = new Set((mine.results || []).map((r) => r.account_id));
+    const followsMe = new Set((theirs.results || []).map((r) => r.user_id));
+    for (const u of users) {
+      u.iFollow = iFollow.has(u.id) || iFollow.has(u.username);
+      u.followsMe = followsMe.has(u.id);
+      u.mutual = !!(u.iFollow && u.followsMe);
+      u.isMe = u.id === viewer.id;
+    }
+  }
   return searchJson({ ok: true, query: q, users });
 }
 
