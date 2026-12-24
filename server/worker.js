@@ -328,10 +328,421 @@ async function handleMedia(req, env, url, fetchImpl) {
   }
 }
 
+// ===== src/email-validation.js =====
+// Email validation single owner (formal139): strict format, typo
+// suggestion, disposable domains, DNS MX/A/AAAA deliverability via
+// DoH, ownership code issue/verify, new-password strength.
+// No secret is hardcoded; mail sending needs env configuration
+// (RESEND_API_KEY+EMAIL_FROM, or EMAIL_SEND_WEBHOOK_URL[+SECRET],
+// or injected EMAIL_SEND_IMPL in tests). Unconfigured sender fails
+// closed with email_sender_not_configured — never fakes a send.
+const EMAIL_VALIDATION_VERSION = "139.1";
+const DISPOSABLE_EMAIL_DOMAINS_VERSION = "2026-12-24.1";
+const DISPOSABLE_EMAIL_DOMAINS = new Set([
+  "10minutemail.com","10minutemail.net","20minutemail.com",
+  "33mail.com","anonaddy.me","burnermail.io","dispostable.com",
+  "dropmail.me","emailondeck.com","fakeinbox.com","getairmail.com",
+  "getnada.com","guerrillamail.com","guerrillamail.info",
+  "guerrillamail.net","guerrillamail.org","guerrillamailblock.com",
+  "harakirimail.com","inboxbear.com","jetable.org","mail.tm",
+  "mailcatch.com","maildrop.cc","mailinator.com","mailnesia.com",
+  "mailsac.com","mintemail.com","minuteinbox.com","moakt.com",
+  "mytemp.email","nada.email","sharklasers.com","spam4.me",
+  "spamgourmet.com","temp-mail.org","tempinbox.com","tempmail.com",
+  "tempmail.net","tempmailo.com","throwawaymail.com","trashmail.com",
+  "trashmail.de","trashmail.net","yopmail.com","yopmail.fr",
+  "yopmail.net"," guerrillamail.biz".trim(),
+]);
+const ROLE_LOCAL_PARTS = new Set([
+  "abuse","admin","administrator","billing","compliance","contact",
+  "hello","help","hostmaster","info","legal","mailer-daemon","noc",
+  "noreply","no-reply","office","postmaster","privacy","root",
+  "sales","security","support","team","webmaster",
+]);
+const KNOWN_EMAIL_DOMAINS = [
+  "gmail.com","googlemail.com","qq.com","163.com","126.com",
+  "yeah.net","foxmail.com","outlook.com","hotmail.com","live.com",
+  "msn.com","yahoo.com","yahoo.com.tw","yahoo.co.jp","icloud.com",
+  "me.com","mac.com","proton.me","protonmail.com","aol.com",
+  "gmx.com","mail.com","zoho.com","yandex.com","sina.com",
+  "sina.cn","sohu.com","139.com","189.cn","aliyun.com",
+  "naver.com","daum.net","web.de","t-online.de","orange.fr",
+  "free.fr","libero.it","uol.com.br","bol.com.br","rediffmail.com",
+];
+const TYPO_DOMAIN_MAP = new Map(Object.entries({
+  "gmial.com":"gmail.com","gamil.com":"gmail.com","gmai.com":"gmail.com",
+  "gmail.co":"gmail.com","gmail.con":"gmail.com","gmail.cm":"gmail.com",
+  "gmal.com":"gmail.com","gmaill.com":"gmail.com","gnail.com":"gmail.com",
+  "hotmial.com":"hotmail.com","hotmai.com":"hotmail.com",
+  "outlok.com":"outlook.com","outllook.com":"outlook.com",
+  "yaho.com":"yahoo.com","yahooo.com":"yahoo.com","qq.co":"qq.com",
+  "qq.con":"qq.com","163.co":"163.com","126.co":"126.com",
+  "iclod.com":"icloud.com","icloud.co":"icloud.com",
+  "foxmial.com":"foxmail.com","protn.me":"proton.me",
+}));
+function emailEditDistance(a, b) {
+  const dp = Array.from({ length: a.length + 1 },
+    (_, i) => [i, ...Array(b.length).fill(0)]);
+  for (let j = 0; j <= b.length; j++) dp[0][j] = j;
+  for (let i = 1; i <= a.length; i++)
+    for (let j = 1; j <= b.length; j++)
+      dp[i][j] = Math.min(dp[i-1][j] + 1, dp[i][j-1] + 1,
+        dp[i-1][j-1] + (a[i-1] === b[j-1] ? 0 : 1));
+  return dp[a.length][b.length];
+}
+function suggestEmailDomain(domain) {
+  const d = String(domain || "").toLowerCase();
+  if (TYPO_DOMAIN_MAP.has(d)) return TYPO_DOMAIN_MAP.get(d);
+  if (KNOWN_EMAIL_DOMAINS.includes(d)) return null;
+  let best = null, bestDist = 3;
+  for (const known of KNOWN_EMAIL_DOMAINS) {
+    if (Math.abs(known.length - d.length) > 2) continue;
+    const dist = emailEditDistance(d, known);
+    if (dist < bestDist) { bestDist = dist; best = known; }
+  }
+  return bestDist <= 2 ? best : null;
+}
+// Strict format. Returns {ok,email,local,domain(ascii),role,
+// suggestion} or {ok:false,code,error}. Normalization: trim,
+// domain lowercased + IDN->punycode; local part case preserved
+// in `email` display form but account key uses full lowercase
+// (existing behaviour, avoids duplicate accounts by case).
+function validateEmailFormat(raw) {
+  const fail = (error) => ({ ok: false, code: "email_format", error });
+  const input = String(raw ?? "").trim();
+  if (!input) return fail("邮箱不能为空");
+  if (input.length > 254) return fail("邮箱太长了，检查一下");
+  if (/[\s<>()[\]\\,;:"\u0000-\u001f\u007f]/.test(input))
+    return fail("邮箱里有空格或特殊符号，检查一下");
+  const parts = input.split("@");
+  if (parts.length !== 2) return fail("邮箱格式不对，应是 名字@域名");
+  const [local, rawDomain] = parts;
+  if (!local || local.length > 64) return fail("邮箱 @ 前面部分不对");
+  if (local.startsWith(".") || local.endsWith(".") ||
+      local.includes(".."))
+    return fail("邮箱 @ 前面不能以点开头结尾或连续两个点");
+  if (!/^[A-Za-z0-9!#$%&'*+\-/=?^_`{|}~.]+$/.test(local))
+    return fail("邮箱 @ 前面有不支持的符号");
+  if (!rawDomain || rawDomain.length > 253)
+    return fail("邮箱域名不对");
+  if (rawDomain.startsWith(".") || rawDomain.endsWith(".") ||
+      rawDomain.includes("..") || rawDomain.includes("_"))
+    return fail("邮箱域名格式不对");
+  let domain;
+  try { domain = new URL("http://" + rawDomain.toLowerCase()).hostname; }
+  catch { return fail("邮箱域名格式不对"); }
+  const labels = domain.split(".");
+  if (labels.length < 2) return fail("邮箱域名要带后缀，如 gmail.com");
+  for (const label of labels) {
+    if (!label || label.length > 63 ||
+        !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(label))
+      return fail("邮箱域名格式不对");
+  }
+  const tld = labels.at(-1);
+  if (!(/^[a-z]{2,}$/.test(tld) || /^xn--[a-z0-9-]{2,}$/.test(tld)))
+    return fail("邮箱域名后缀不对");
+  if (["invalid","test","example","localhost","local","internal",
+       "onion"].includes(tld))
+    return fail("这个邮箱域名不能用于注册");
+  const email = `${local.toLowerCase()}@${domain}`;
+  const suggestionDomain = suggestEmailDomain(domain);
+  return { ok: true, email, local: local.toLowerCase(), domain,
+    role: ROLE_LOCAL_PARTS.has(local.toLowerCase().split("+")[0]),
+    disposable: DISPOSABLE_EMAIL_DOMAINS.has(domain),
+    suggestion: suggestionDomain
+      ? `${local.toLowerCase()}@${suggestionDomain}` : null };
+}
+const isDisposableEmailDomain = (domain) =>
+  DISPOSABLE_EMAIL_DOMAINS.has(String(domain || "").toLowerCase());
+
+// ---- DNS deliverability (DoH JSON, cached in-isolate) ----------
+const emailDnsCache = new Map();
+const emailCheckBuckets = new Map();
+function emailCheckRateLimited(ip, now = Date.now()) {
+  const key = String(ip || "unknown");
+  const hits = (emailCheckBuckets.get(key) || [])
+    .filter(t => now - t < 3600e3);
+  hits.push(now);
+  emailCheckBuckets.set(key, hits);
+  if (emailCheckBuckets.size > 5000) emailCheckBuckets.clear();
+  return hits.length > 60;
+}
+async function emailDohQuery(env, domain, type) {
+  const fetchImpl = env?.EMAIL_DOH_FETCH || fetch;
+  const base = env?.EMAIL_DOH_URL ||
+    "https://cloudflare-dns.com/dns-query";
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 3500);
+  try {
+    const r = await fetchImpl(
+      `${base}?name=${encodeURIComponent(domain)}&type=${type}`,
+      { headers: { accept: "application/dns-json" },
+        signal: ctrl.signal });
+    if (!r.ok) return { error: "dns_unavailable" };
+    const j = await r.json();
+    if (j.Status === 3) return { nxdomain: true };
+    if (j.Status !== 0) return { error: "dns_unavailable" };
+    return { answers: (j.Answer || []).filter(a =>
+      a.type === ({ MX: 15, A: 1, AAAA: 28 })[type]),
+      ttl: Math.min(...(j.Answer || []).map(a => a.TTL || 300), 3600) };
+  } catch { return { error: "dns_unavailable" }; }
+  finally { clearTimeout(timer); }
+}
+// {ok:true,via:'mx'|'a'|'aaaa'} | {ok:false,code,error,retryable}
+async function checkEmailDomainDeliverable(env, domain,
+    now = Date.now()) {
+  const cached = emailDnsCache.get(domain);
+  if (cached && cached.exp > now) return cached.result;
+  let result;
+  const mx = await emailDohQuery(env, domain, "MX");
+  if (mx.nxdomain)
+    result = { ok: false, code: "email_domain_not_found",
+      error: "这个邮箱域名不存在，检查一下拼写" };
+  else if (mx.error)
+    result = { ok: false, code: "email_dns_unavailable", retryable: true,
+      error: "邮箱域名暂时查不了，稍后再试" };
+  else if (mx.answers.length) {
+    const nullMx = mx.answers.every(a =>
+      /^0\s+\.?$/.test(String(a.data || "").trim()));
+    result = nullMx
+      ? { ok: false, code: "email_no_mail_route",
+          error: "这个域名不接收邮件，换一个邮箱" }
+      : { ok: true, via: "mx" };
+  } else {
+    const a = await emailDohQuery(env, domain, "A");
+    if (a.nxdomain)
+      result = { ok: false, code: "email_domain_not_found",
+        error: "这个邮箱域名不存在，检查一下拼写" };
+    else if (a.error)
+      result = { ok: false, code: "email_dns_unavailable",
+        retryable: true, error: "邮箱域名暂时查不了，稍后再试" };
+    else if (a.answers.length) result = { ok: true, via: "a" };
+    else {
+      const aaaa = await emailDohQuery(env, domain, "AAAA");
+      if (aaaa.error)
+        result = { ok: false, code: "email_dns_unavailable",
+          retryable: true, error: "邮箱域名暂时查不了，稍后再试" };
+      else if (aaaa.answers?.length) result = { ok: true, via: "aaaa" };
+      else result = { ok: false, code: "email_no_mail_route",
+        error: "这个域名没有邮件服务，换一个邮箱" };
+    }
+  }
+  const ttlMs = (result.ok ? 3600 : result.retryable ? 30 : 300) * 1000;
+  emailDnsCache.set(domain, { exp: now + ttlMs, result });
+  if (emailDnsCache.size > 2000) emailDnsCache.clear();
+  return result;
+}
+// Full new-registration gate. opts.confirmSuggestion=true means the
+// user saw the typo suggestion and insists on the typed address.
+async function validateEmailForRegistration(env, raw,
+    opts = {}) {
+  const fmt = validateEmailFormat(raw);
+  if (!fmt.ok) return fmt;
+  if (fmt.disposable)
+    return { ok: false, code: "email_disposable",
+      error: "临时邮箱不支持注册，换一个常用邮箱" };
+  if (fmt.suggestion && !opts.confirmSuggestion)
+    return { ok: false, code: "email_typo_suggestion",
+      suggestion: fmt.suggestion,
+      error: `邮箱域名好像拼错了，你是不是想填 ${fmt.suggestion}？` };
+  const dns = await checkEmailDomainDeliverable(env, fmt.domain);
+  if (!dns.ok) return { ...dns, suggestion: fmt.suggestion };
+  return { ok: true, email: fmt.email, local: fmt.local,
+    domain: fmt.domain, role: fmt.role, via: dns.via,
+    suggestion: fmt.suggestion };
+}
+// ---- New-password strength (existing passwords untouched) ------
+const WEAK_PASSWORDS = new Set([
+  "admin","admin123","admin888","administrator","password",
+  "password1","password123","passw0rd","qwerty","qwerty123",
+  "12345678","123456789","11111111","00000000","abc12345",
+  "iloveyou","letmein123","welcome123","nexora123","xiaolan123",
+]);
+function validateNewPassword(pw, email = "") {
+  const s = String(pw || "");
+  if (s.length < 8)
+    return { ok: false, code: "password_weak",
+      error: "新注册密码至少8位，含字母和数字" };
+  if (s.length > 128)
+    return { ok: false, code: "password_weak", error: "密码太长了" };
+  if (!/[A-Za-z]/.test(s) || !/[0-9]/.test(s))
+    return { ok: false, code: "password_weak",
+      error: "新注册密码要同时含字母和数字" };
+  const lower = s.toLowerCase();
+  const local = String(email).split("@")[0].toLowerCase();
+  if (WEAK_PASSWORDS.has(lower) || (local && lower === local) ||
+      /^(.)\1+$/.test(s) || "0123456789".includes(s) ||
+      "9876543210".includes(s))
+    return { ok: false, code: "password_weak",
+      error: "这个密码太常见了，换一个不容易猜的" };
+  return { ok: true };
+}
+// ---- Ownership verification codes ------------------------------
+const emailEnc = new TextEncoder();
+const emailHex = b => [...new Uint8Array(b)]
+  .map(x => x.toString(16).padStart(2, "0")).join("");
+const emailSha256 = async s => emailHex(
+  await crypto.subtle.digest("SHA-256", emailEnc.encode(s)));
+let emailSchemaReady = false;
+async function ensureEmailVerification(env) {
+  if (emailSchemaReady) return;
+  for (const sql of [
+    "ALTER TABLE users ADD COLUMN email_verified_at INTEGER",
+    "ALTER TABLE users ADD COLUMN email_verification_required INTEGER DEFAULT 0",
+  ]) { try { await env.DB.prepare(sql).run(); } catch {} }
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS
+    email_verification_codes(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,
+    email TEXT NOT NULL,code_hash TEXT NOT NULL,purpose TEXT NOT NULL,
+    expires_at INTEGER NOT NULL,attempts INTEGER DEFAULT 0,
+    consumed_at INTEGER,ip_hash TEXT,created_at INTEGER NOT NULL)`)
+    .run().catch(() => {});
+  await env.DB.prepare(`CREATE INDEX IF NOT EXISTS
+    idx_email_codes_user ON email_verification_codes(user_id,created_at)`)
+    .run().catch(() => {});
+  emailSchemaReady = true;
+}
+function emailGateState(user) {
+  if (!user) return { verified: false, required: false,
+    grandfathered: false };
+  const verified = !!user.email_verified_at;
+  const required = !!user.email_verification_required && !verified;
+  return { verified, required, grandfathered: !verified && !required };
+}
+function emailSenderConfigured(env) {
+  return !!(env?.EMAIL_SEND_IMPL ||
+    (env?.RESEND_API_KEY && env?.EMAIL_FROM) ||
+    env?.EMAIL_SEND_WEBHOOK_URL);
+}
+async function emailSendCodeMail(env, email, code) {
+  const subject = "奈索拉邮箱验证码";
+  const text = `你的奈索拉邮箱验证码是 ${code}，10分钟内有效。` +
+    "不是你本人操作请忽略，不要把验证码告诉任何人。";
+  if (env?.EMAIL_SEND_IMPL)
+    return env.EMAIL_SEND_IMPL({ to: email, subject, text, code });
+  if (env?.RESEND_API_KEY && env?.EMAIL_FROM) {
+    const r = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: { authorization: `Bearer ${env.RESEND_API_KEY}`,
+        "content-type": "application/json" },
+      body: JSON.stringify({ from: env.EMAIL_FROM, to: [email],
+        subject, text }) });
+    if (!r.ok) throw new Error("resend_send_failed");
+    return true;
+  }
+  if (env?.EMAIL_SEND_WEBHOOK_URL) {
+    const r = await fetch(env.EMAIL_SEND_WEBHOOK_URL, {
+      method: "POST",
+      headers: { "content-type": "application/json",
+        ...(env.EMAIL_SEND_WEBHOOK_SECRET
+          ? { authorization: `Bearer ${env.EMAIL_SEND_WEBHOOK_SECRET}` }
+          : {}) },
+      body: JSON.stringify({ to: email, subject, text }) });
+    if (!r.ok) throw new Error("webhook_send_failed");
+    return true;
+  }
+  throw new Error("email_sender_not_configured");
+}
+// Issue a code for an authenticated user. Never returns the code.
+async function issueEmailVerificationCode(env, user, ip = "",
+    now = Date.now()) {
+  await ensureEmailVerification(env);
+  if (user.email_verified_at)
+    return { ok: true, alreadyVerified: true };
+  if (!emailSenderConfigured(env))
+    return { ok: false, code: "email_sender_not_configured",
+      status: 503, error: "邮箱验证发信通道还没配置好，稍后再试" };
+  const ipHash = ip ? await emailSha256("ip:" + ip) : null;
+  const recent = (await env.DB.prepare(
+    `SELECT created_at,ip_hash FROM email_verification_codes
+     WHERE (user_id=? OR email=? OR ip_hash=?) AND created_at>?
+     ORDER BY created_at DESC`)
+    .bind(user.id, user.email, ipHash, now - 3600e3).all()
+    .catch(() => ({ results: [] }))).results || [];
+  const last = (await env.DB.prepare(
+    `SELECT created_at FROM email_verification_codes WHERE user_id=?
+     ORDER BY created_at DESC LIMIT 1`).bind(user.id).first()
+    .catch(() => null));
+  if (last && now - last.created_at < 60e3)
+    return { ok: false, code: "email_code_cooldown", status: 429,
+      retryAfterSec: Math.ceil((60e3 - (now - last.created_at)) / 1000),
+      error: "验证码刚发过，1分钟后再试" };
+  const byEmail = recent.length;
+  const byIp = ipHash
+    ? recent.filter(r => r.ip_hash === ipHash).length : 0;
+  if (byEmail >= 5 || byIp >= 10)
+    return { ok: false, code: "email_code_rate_limited", status: 429,
+      error: "验证码发太多次了，1小时后再试" };
+  const code = String(
+    crypto.getRandomValues(new Uint32Array(1))[0] % 1000000)
+    .padStart(6, "0");
+  const pepper = env.EMAIL_CODE_PEPPER || env.MEDIA_UPLOAD_SECRET ||
+    "nexora-email-code";
+  const codeHash = await emailSha256(
+    `${pepper}:${user.id}:${user.email}:${code}`);
+  const id = "evc-" + emailHex(crypto.getRandomValues(new Uint8Array(8)));
+  await env.DB.prepare(`INSERT INTO email_verification_codes
+    (id,user_id,email,code_hash,purpose,expires_at,attempts,ip_hash,
+     created_at) VALUES(?,?,?,?,?,?,?,?,?)`)
+    .bind(id, user.id, user.email, codeHash, "verify_email",
+      now + 600e3, 0, ipHash, now).run();
+  try { await emailSendCodeMail(env, user.email, code); }
+  catch {
+    await env.DB.prepare(
+      "UPDATE email_verification_codes SET consumed_at=? WHERE id=?")
+      .bind(now, id).run().catch(() => {});
+    return { ok: false, code: "email_send_failed", status: 502,
+      error: "验证码邮件没发出去，稍后再试" };
+  }
+  return { ok: true, expiresInSec: 600, cooldownSec: 60 };
+}
+async function verifyEmailVerificationCode(env, user, code,
+    now = Date.now()) {
+  await ensureEmailVerification(env);
+  if (user.email_verified_at)
+    return { ok: true, alreadyVerified: true };
+  const row = await env.DB.prepare(
+    `SELECT * FROM email_verification_codes WHERE user_id=?
+     AND consumed_at IS NULL ORDER BY created_at DESC LIMIT 1`)
+    .bind(user.id).first().catch(() => null);
+  if (!row)
+    return { ok: false, code: "email_code_missing", status: 400,
+      error: "先获取验证码" };
+  if (row.expires_at <= now) {
+    await env.DB.prepare(
+      "UPDATE email_verification_codes SET consumed_at=? WHERE id=?")
+      .bind(now, row.id).run().catch(() => {});
+    return { ok: false, code: "email_code_expired", status: 400,
+      error: "验证码过期了，重新获取" };
+  }
+  if ((row.attempts || 0) >= 5)
+    return { ok: false, code: "email_code_locked", status: 429,
+      error: "验证码试太多次了，重新获取" };
+  const pepper = env.EMAIL_CODE_PEPPER || env.MEDIA_UPLOAD_SECRET ||
+    "nexora-email-code";
+  const hash = await emailSha256(
+    `${pepper}:${user.id}:${user.email}:${String(code || "").trim()}`);
+  if (hash !== row.code_hash) {
+    await env.DB.prepare(
+      "UPDATE email_verification_codes SET attempts=attempts+1 WHERE id=?")
+      .bind(row.id).run().catch(() => {});
+    return { ok: false, code: "email_code_wrong", status: 400,
+      error: "验证码不对，检查一下" };
+  }
+  await env.DB.prepare(
+    "UPDATE email_verification_codes SET consumed_at=? WHERE id=?")
+    .bind(now, row.id).run();
+  await env.DB.prepare(
+    `UPDATE users SET email_verified_at=?,
+     email_verification_required=0 WHERE id=?`)
+    .bind(now, user.id).run();
+  return { ok: true, verifiedAt: now };
+}
+
 // ===== src/account.js =====
 // Account server: single owner for register/login-sync/session/archive.
 // Compatible with existing D1 users/sessions/refresh_tokens/account_archives
 // and PBKDF2-SHA256 100k password hashes. No per-request DDL.
+
 
 const enc = new TextEncoder();
 const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, "0")).join("");
@@ -350,7 +761,11 @@ const json = (o, status = 200) => new Response(JSON.stringify(o), { status,
     "access-control-allow-methods": "GET,POST,PUT,OPTIONS" } });
 const pub = u => ({ id: u.id, email: u.email, name: u.name, username: u.username,
   publicId: u.public_id, avatar: u.avatar || "", bio: u.bio || "", points: u.points || 0,
-  inviteCode: u.invite_code || u.username, verified: !!u.verified_at });
+  inviteCode: u.invite_code || u.username, verified: !!u.verified_at,
+  role: u.role || null,
+  emailVerified: !!u.email_verified_at,
+  emailVerificationRequired: emailGateState(u).required,
+  emailGrandfathered: emailGateState(u).grandfathered });
 async function issue(env, uid) {
   const token = hex(crypto.getRandomValues(new Uint8Array(32)));
   const refreshToken = hex(crypto.getRandomValues(new Uint8Array(32)));
@@ -519,20 +934,72 @@ async function handleAccount(req, env, url) {
   const p = url.pathname;
   const body = req.method === "POST" ? await req.json().catch(() => ({})) : {};
   // /api/health is owned by maintenance.js (live shape preserved).
+  if (p === "/api/account/email/check" && req.method === "POST") {
+    const ip = req.headers.get("cf-connecting-ip") ||
+      req.headers.get("x-forwarded-for") || "";
+    if (emailCheckRateLimited(ip))
+      return json({ ok: false, code: "email_check_rate_limited",
+        error: "查太多次了，稍后再试" }, 429);
+    const fmt = validateEmailFormat(body.email);
+    if (!fmt.ok) return json({ ok: false, ...fmt }, 400);
+    const existing = await env.DB.prepare(
+      "SELECT id FROM users WHERE email=?").bind(fmt.email).first()
+      .catch(() => null);
+    if (existing) return json({ ok: true, email: fmt.email,
+      existing: true, role: fmt.role });
+    const v = await validateEmailForRegistration(env, body.email,
+      { confirmSuggestion: !!body.confirmSuggestion });
+    return json(v.ok ? { ok: true, email: v.email, role: v.role,
+        via: v.via, suggestion: v.suggestion }
+      : { ok: false, ...v }, v.ok ? 200 : (v.retryable ? 503 : 400));
+  }
+  if (p === "/api/account/email/send-code" && req.method === "POST") {
+    const me = await auth(env, req);
+    if (!me) return json({ error: "未登录" }, 401);
+    const ip = req.headers.get("cf-connecting-ip") ||
+      req.headers.get("x-forwarded-for") || "";
+    const r = await issueEmailVerificationCode(env, me, ip);
+    return json(r, r.ok ? 200 : (r.status || 400));
+  }
+  if (p === "/api/account/email/verify" && req.method === "POST") {
+    const me = await auth(env, req);
+    if (!me) return json({ error: "未登录" }, 401);
+    const r = await verifyEmailVerificationCode(env, me, body.code);
+    if (!r.ok) return json(r, r.status || 400);
+    const fresh = await env.DB.prepare("SELECT * FROM users WHERE id=?")
+      .bind(me.id).first();
+    return json({ ...r, user: pub(fresh || me) });
+  }
   if (p === "/api/account/login-sync" && req.method === "POST") {
-    const email = String(body.email || "").trim().toLowerCase();
+    const fmt = validateEmailFormat(body.email);
     const pw = String(body.password || "");
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || pw.length < 6)
-      return json({ error: "邮箱格式不对或密码少于6位" }, 400);
+    // Existing accounts are grandfathered: strict format only as a
+    // lookup key shape, no MX/disposable/password-strength gate on
+    // login, so DNS faults or old weak passwords never lock owners
+    // out. New registration gets the full formal139 gate below.
+    const email = fmt.ok ? fmt.email
+      : String(body.email || "").trim().toLowerCase();
+    if (!email || !pw)
+      return json({ error: "邮箱和密码都要填", code: "email_format" }, 400);
+    await ensureEmailVerification(env).catch(() => {});
     let u = await env.DB.prepare("SELECT * FROM users WHERE email=?").bind(email).first();
     let created = false;
     if (!u) {
+      const v = await validateEmailForRegistration(env, body.email,
+        { confirmSuggestion: !!body.confirmSuggestion });
+      if (!v.ok)
+        return json({ error: v.error, code: v.code,
+          suggestion: v.suggestion || null },
+          v.retryable ? 503 : 400);
+      const pwCheck = validateNewPassword(pw, v.email);
+      if (!pwCheck.ok)
+        return json({ error: pwCheck.error, code: pwCheck.code }, 400);
       const salt = hex(crypto.getRandomValues(new Uint8Array(16)));
       const id = "u-" + hex(crypto.getRandomValues(new Uint8Array(6)));
       const username = "user" + hex(crypto.getRandomValues(new Uint8Array(4)));
       try {
-        await env.DB.prepare(`INSERT INTO users(id,email,name,username,public_id,pw_salt,pw_hash,created_at,invite_code)
-          VALUES(?,?,?,?,?,?,?,?,?)`).bind(id, email, "奈索拉用户", username,
+        await env.DB.prepare(`INSERT INTO users(id,email,name,username,public_id,pw_salt,pw_hash,created_at,invite_code,email_verification_required)
+          VALUES(?,?,?,?,?,?,?,?,?,1)`).bind(id, email, "奈索拉用户", username,
           String(Date.now()).slice(-8), salt, await hashPw(pw, salt), Date.now(), username).run();
         created = true;
       } catch { /* concurrent first login: fall through to verify */ }
@@ -627,6 +1094,7 @@ const authUser = auth;
 // Versioned: bump LEXICON_VERSION on any lexicon change; precheck
 // carries it so clients can roll back to a known pack. Admin
 // add/remove-term writes lexicon_custom, merged into checkText.
+
 
 
 const LEXICON_VERSION = "113.2"; // formal138: founder/admin test exemption (block unchanged, no points)
@@ -1522,6 +1990,11 @@ async function ensureModeration(env) {
     `CREATE TABLE IF NOT EXISTS lexicon_custom(
       term TEXT PRIMARY KEY,category TEXT,verdict TEXT,
       active INTEGER DEFAULT 1,created_at INTEGER)`,
+    // formal139: every admin disposition is audit-logged (actor is
+    // the secret-gated admin channel or an explicit actorUserId).
+    `CREATE TABLE IF NOT EXISTS admin_audit_log(
+      id TEXT PRIMARY KEY,actor TEXT,action TEXT,target TEXT,
+      detail TEXT,created_at INTEGER)`,
   ];
   for (const sql of stmts)
     try { await env.DB.prepare(sql).run(); } catch {}
@@ -1539,6 +2012,15 @@ async function ensureModeration(env) {
 const modId = (prefix) => prefix + "-" +
   [...crypto.getRandomValues(new Uint8Array(9))]
     .map((x) => x.toString(16).padStart(2, "0")).join("");
+async function modAudit(env, action, target, detail = "", actor = "admin-secret") {
+  try {
+    await env.DB.prepare(`INSERT INTO admin_audit_log
+      (id,actor,action,target,detail,created_at) VALUES(?,?,?,?,?,?)`)
+      .bind(modId("aud"), String(actor).slice(0, 128), action,
+        String(target || "").slice(0, 256),
+        String(detail || "").slice(0, 500), Date.now()).run();
+  } catch {}
+}
 let modCustomLoadedAt = 0;
 async function refreshCustomLexicon(env, force = false) {
   if (!env?.DB) return;
@@ -1938,7 +2420,7 @@ async function handleModeration(req, env, url) {
     const me = await authUser(env, req).catch(() => null);
     const email = String(body.email || me?.email || "").trim().toLowerCase();
     const message = String(body.message || "").slice(0, 1000).trim();
-    if (!me && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email))
+    if (!me && !validateEmailFormat(email).ok)
       return json({ error: "登录或填写邮箱后申诉" }, 400);
     if (!message) return json({ error: "申诉内容不能为空" }, 400);
     await ensureModeration(env);
@@ -1981,9 +2463,13 @@ async function handleModeration(req, env, url) {
     const body = req.method === "POST"
       ? await req.json().catch(() => ({})) : {};
     await ensureModeration(env);
-    if (p === "/api/moderation/admin/scan" && req.method === "POST")
-      return json({ ok: true,
-        ...(await modScan(env, { apply: !!body.apply, limit: body.limit })) });
+    if (p === "/api/moderation/admin/scan" && req.method === "POST") {
+      const report = await modScan(env,
+        { apply: !!body.apply, limit: body.limit });
+      await modAudit(env, "scan", "", `apply=${!!body.apply}`,
+        body.actorUserId || "admin-secret");
+      return json({ ok: true, ...report });
+    }
     if (p === "/api/moderation/admin/restore-hidden" && req.method === "POST") {
       const ids = (Array.isArray(body.ids) ? body.ids : [])
         .map((x) => String(x).slice(0, 128)).filter(Boolean).slice(0, 500);
@@ -2029,8 +2515,15 @@ async function handleModeration(req, env, url) {
     }
     if (p === "/api/moderation/admin/confirm-ban" && req.method === "POST") {
       if (!body.userId) return json({ error: "userId 必填" }, 400);
+      // formal139: founder/admin accounts can never be banned via
+      // this route (assistant 小兰 admin + founder protection).
+      if (await isPrivilegedAccount(env, String(body.userId)))
+        return json({ error: "创始人/管理员账号不能封禁",
+          code: "privileged_protected" }, 403);
       const r = await env.DB.prepare("UPDATE users SET banned=1 WHERE id=?")
         .bind(String(body.userId)).run().catch(() => null);
+      await modAudit(env, "confirm-ban", body.userId, "",
+        body.actorUserId || "admin-secret");
       return json({ ok: true, userId: body.userId,
         banned: !!(r?.meta?.changes) });
     }
@@ -2044,8 +2537,10 @@ async function handleModeration(req, env, url) {
         userId = u?.id || "";
       }
       if (!userId) return json({ error: "userId 或 email 必填" }, 400);
-      return json({ ok: true, userId,
-        ...(await modRestoreUser(env, userId)) });
+      const restored = await modRestoreUser(env, userId);
+      await modAudit(env, "restore-user", userId, "",
+        body.actorUserId || "admin-secret");
+      return json({ ok: true, userId, ...restored });
     }
     if (p === "/api/moderation/admin/set-role" && req.method === "POST") {
       const role = String(body.role || "").trim().toLowerCase();
@@ -2060,9 +2555,31 @@ async function handleModeration(req, env, url) {
         userId = u?.id || "";
       }
       if (!userId) return json({ error: "userId 或 email 必填" }, 400);
+      // formal139 admin-account rules: nobody changes their own
+      // role; founder role is immutable via API; granting any
+      // privileged role requires a verified email first (no admin
+      // account on an unverified mailbox, no admin/admin).
+      if (body.actorUserId && String(body.actorUserId) === userId)
+        return json({ error: "不能修改自己的角色",
+          code: "role_self_change_forbidden" }, 403);
+      await ensureEmailVerification(env).catch(() => {});
+      const target = await env.DB.prepare(
+        "SELECT id,email,role,email_verified_at FROM users WHERE id=?")
+        .bind(userId).first().catch(() => null);
+      if (!target) return json({ error: "用户不存在" }, 404);
+      const curRole = String(target.role || "").toLowerCase();
+      if (curRole === "founder" && role !== "founder")
+        return json({ error: "创始人角色不能通过接口变更",
+          code: "founder_role_immutable" }, 403);
+      if (PRIVILEGED_ROLES.has(role) && !target.email_verified_at)
+        return json({ error: "邮箱未验证，不能授予管理员权限",
+          code: "email_not_verified" }, 403);
       const r = await env.DB.prepare("UPDATE users SET role=? WHERE id=?")
         .bind(role === "user" ? null : (role || null), userId)
         .run().catch(() => null);
+      await modAudit(env, "set-role", userId,
+        `${curRole || "user"}->${role || "user"}`,
+        body.actorUserId || "admin-secret");
       return json({ ok: true, userId, role: role || null,
         updated: !!(r?.meta?.changes) });
     }
@@ -2077,6 +2594,8 @@ async function handleModeration(req, env, url) {
           ["block", "suspect", "review"].includes(body.verdict)
             ? body.verdict : "block", Date.now()).run();
       await refreshCustomLexicon(env, true);
+      await modAudit(env, "add-term", term, body.category || "",
+        body.actorUserId || "admin-secret");
       return json({ ok: true, term, version: LEXICON_VERSION });
     }
     if (p === "/api/moderation/admin/remove-term" && req.method === "POST") {
@@ -2086,6 +2605,8 @@ async function handleModeration(req, env, url) {
         "UPDATE lexicon_custom SET active=0 WHERE term=?")
         .bind(term).run().catch(() => {});
       await refreshCustomLexicon(env, true);
+      await modAudit(env, "remove-term", term, "",
+        body.actorUserId || "admin-secret");
       return json({ ok: true, term });
     }
     return json({ error: "not found" }, 404);
