@@ -151,11 +151,11 @@ const PROVIDERS = {
              region: "ap-southeast-1", style: "path",
              idVar: "IDRIVE_KEY_ID", secretVar: "IDRIVE_SECRET_KEY" },
   internetport: { role: "video", bucket: "nexora-media7",
-             endpoint: "", region: "auto", style: "path",
+             endpoint: "", region: "garage", style: "path",
              endpointVar: "INTERNETPORT_ENDPOINT", bucketVar: "INTERNETPORT_BUCKET",
              idVar: "INTERNETPORT_KEY_ID", secretVar: "INTERNETPORT_SECRET_KEY" },
   edge:    { role: "video", bucket: "nexora-media6",
-             endpoint: "", region: "auto", style: "path",
+             endpoint: "", region: "us-east-1", style: "path",
              endpointVar: "EDGE_ENDPOINT", bucketVar: "EDGE_BUCKET",
              idVar: "EDGE_KEY_ID", secretVar: "EDGE_SECRET_KEY" },
   // SUFY Singapore private bucket, endpoint/region verified in
@@ -178,13 +178,12 @@ const PROVIDERS = {
              regionVar: "NEON_REGION",
              idVar: "NEON_KEY_ID", secretVar: "NEON_SECRET_KEY" },
   // CDNShark private bucket (region cdnshark-sto-hdd-01, NOT
-  // Singapore), 5GB free, path-style. Signing region not shown in
-  // console yet: CDNSHARK_REGION overrides the us-east-1 default
-  // after console verification; test object must pass before any
-  // segment is assigned here.
+  // Singapore), 5GB free, path-style. Signing region verified by
+  // upstream AuthorizationHeaderMalformed probe 2026-12-25:
+  // expected scope cdnshark-sto-hdd-01. CDNSHARK_REGION may override.
   cdnshark:{ role: "video", bucket: "user-115-lingyou-wang-ixbtkp",
              endpoint: "https://s3-sto-hdd-01.cdnshark.com",
-             region: "us-east-1", style: "path",
+             region: "cdnshark-sto-hdd-01", style: "path",
              endpointVar: "CDNSHARK_ENDPOINT", bucketVar: "CDNSHARK_BUCKET",
              regionVar: "CDNSHARK_REGION",
              idVar: "CDNSHARK_KEY_ID", secretVar: "CDNSHARK_SECRET_KEY" },
