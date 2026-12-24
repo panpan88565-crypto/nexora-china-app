@@ -7989,7 +7989,19 @@ class PlazaRoom {
     let data;
     try { data = JSON.parse(String(raw)); } catch { return; }
     const text = String(data?.text || "").trim().slice(0, PLAZA_MAX_TEXT);
-    if (!text) return;
+    // formal228 plaza sticker from the same 200 formal library
+    // (bundle GIF path / rendered original dataURL / personal
+    // favourite dataURL under the sender's rights declaration).
+    const rawSticker = data?.sticker && typeof data.sticker === "object"
+      ? data.sticker : null;
+    const stickerSrc = String(rawSticker?.src || "");
+    const sticker = rawSticker &&
+      /^(data:image\/(gif|png|jpeg|webp);base64,|https:\/\/|src\/assets\/gif(-original)?\/)/
+        .test(stickerSrc) && stickerSrc.length <= 950000
+      ? { src: stickerSrc,
+          name: String(rawSticker.name || "表情包").slice(0, 40),
+          id: String(rawSticker.id || "").slice(0, 64) } : null;
+    if (!text && !sticker) return;
     if (["block","suspect"].includes(checkText({ surface: "plaza", text })?.verdict)) {
       try { ws.send(JSON.stringify({ type: "blocked",
         message: "这条含违禁内容，没发出去" })); } catch {}
@@ -8003,7 +8015,7 @@ class PlazaRoom {
     // never client-sent — no impersonating founder/小兰 in plaza.
     const msg = { type: "msg",
       name: String(att.name || "奈索拉用户").slice(0, MAX_NAME),
-      text, at: now };
+      text, ...(sticker ? { sticker } : {}), at: now };
     const history = (await this.state.storage.get("history")) || [];
     history.push(msg);
     await this.state.storage.put("history", history.slice(-HISTORY));
@@ -11085,6 +11097,12 @@ async function ensureDmSchema(env) {
        resolved_at INTEGER)`,
     `CREATE INDEX IF NOT EXISTS idx_gif_reports_hash
        ON gif_reports(src_hash,status)`,
+    // formal228 sticker centre real-send counts: only logged-in
+    // real accounts can POST /api/stickers/use; seed/community
+    // sends never count toward 热门排行.
+    `CREATE TABLE IF NOT EXISTS sticker_uses(
+       id TEXT PRIMARY KEY,count INTEGER DEFAULT 0,
+       updated_at INTEGER)`,
   ]) {
     try { await env.DB.prepare(sql).run(); } catch {}
   }
@@ -11182,6 +11200,68 @@ async function allowed(env, me, peer) {
 // formal221 user sticker favourites: account server sync.
 // src = data:image (<=700KB upload) or https/asset path (official
 // pack / long-press collect). Dedupe by src per user.
+
+// formal228 sticker centre API (expression-pack /meta + /img/{id}
+// shape, self-implemented; no third-party material):
+// GET /api/stickers/meta -> index summary (200 formal library)
+// GET /api/stickers/img/{id} -> per-id record (bundle src for
+// GIFs, procedural render marker for original variants)
+// GET /api/stickers/hot -> real send counts (empty = no data)
+// POST /api/stickers/use {id} -> +1, logged-in real account only
+const STICKER_ID_RE = /^(orig|orig2|gif)-[a-z0-9][a-z0-9-]{0,60}$/;
+async function handleStickerCentre(req, env, url) {
+  const p = url.pathname;
+  if (!p.startsWith("/api/stickers/") || req.method === "OPTIONS")
+    return null;
+  if (p === "/api/stickers/meta" && req.method === "GET")
+    return json({ ok: true, version: 172, count: 200,
+      curatedCount: 60, formats: { gif: 90, static: 110 },
+      sources: { original: 170, ccBy: 30, newVariants: 110 },
+      categories: ["hot","latest","gif","cn","intl","animal",
+        "film","reaction","funny","fav","recent","upload"] });
+  if (p.startsWith("/api/stickers/img/") && req.method === "GET") {
+    const id = decodeURIComponent(p.slice("/api/stickers/img/".length));
+    if (!STICKER_ID_RE.test(id))
+      return json({ error: "sticker not found" }, 404);
+    if (id.startsWith("orig2-"))
+      return json({ ok: true, id, format: "png", render: "procedural",
+        license: "平台自有", author: "奈索拉原创",
+        reviewStatus: "approved" });
+    const slug = id.replace(/^(orig|gif)-/, "");
+    const dir = id.startsWith("orig-") ? "gif-original" : "gif";
+    return json({ ok: true, id, format: "gif",
+      src: `src/assets/${dir}/${slug}.gif`,
+      license: dir === "gif" ? "CC BY 4.0" : "平台自有",
+      author: dir === "gif"
+        ? "Google (Animated Noto Emoji)" : "奈索拉原创",
+      reviewStatus: "approved" });
+  }
+  if (p === "/api/stickers/hot" && req.method === "GET") {
+    await ensureDmSchema(env);
+    const rows = (await env.DB.prepare(
+      "SELECT id,count FROM sticker_uses WHERE count>0 ORDER BY count DESC LIMIT 200")
+      .all().catch(() => ({ results: [] }))).results || [];
+    const counts = {};
+    for (const r of rows) counts[r.id] = r.count;
+    return json({ ok: true, counts });
+  }
+  if (p === "/api/stickers/use" && req.method === "POST") {
+    const me = await authUser(env, req);
+    if (!me) return json({ error: "未登录" }, 401);
+    if (me.banned) return json({ error: "账号已被限制" }, 403);
+    const body = await req.json().catch(() => ({}));
+    const id = String(body.id || "");
+    if (!STICKER_ID_RE.test(id))
+      return json({ error: "sticker not found" }, 404);
+    await ensureDmSchema(env);
+    await env.DB.prepare(
+      `INSERT INTO sticker_uses(id,count,updated_at) VALUES(?,1,?)
+       ON CONFLICT(id) DO UPDATE SET count=count+1,updated_at=?`)
+      .bind(id, Date.now(), Date.now()).run();
+    return json({ ok: true, id });
+  }
+  return null;
+}
 async function handleStickers(req, env, url) {
   if (url.pathname !== "/api/stickers" || req.method === "OPTIONS")
     return null;
@@ -14175,6 +14255,7 @@ export default { async fetch(req, env, ctx) {
     (await handleDraftMedia(req, env, url, ctx)) ||
     (await handleSeedMedia(req, env, url, ctx)) ||
     (await handleOwnBio(req, env, url)) ||
+    (await handleStickerCentre(req, env, url)) ||
     (await handleStickers(req, env, url)) ||
     (await handleDm(req, env, url)) ||
     (await handleUserSearch(req, env, url)) ||
