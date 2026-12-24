@@ -2012,7 +2012,13 @@ async function syncProfile(env, user, archive) {
   const rawSt = archive?.settings;
   const st = rawSt && typeof rawSt === "object" &&
     !Array.isArray(rawSt) ? rawSt : {};
-  const name = String(st.name || "").slice(0, 24);
+  let name = String(st.name || "").slice(0, 24);
+  // formal229: archive name mirror must not bypass checkText —
+  // a blocked archive nickname never overwrites the server name.
+  if (name) {
+    const v = checkText({ surface: "profile", text: name });
+    if (v.verdict === "block" || v.verdict === "suspect") name = "";
+  }
   // formal158: bio single rule with seeds (validateBio in
   // moderation.js: <=120 chars, <=2 breaks, no contact diversion,
   // no impersonation). An invalid archive bio never overwrites
@@ -2159,6 +2165,15 @@ function validateProfile(body, email) {
   if (!name || name.length > 24 || /[\u0000-\u001f\u007f]/.test(name))
     return { ok: false, code: "nickname_invalid", status: 400,
       error: "昵称1-24个字" };
+  // formal229: nickname/username pass the same checkText as
+  // comments (was format-only — a blocked nickname could register).
+  for (const [surface, value] of [["username", username],
+      ["profile", name]]) {
+    const v = checkText({ surface, text: value });
+    if (v.verdict === "block" || v.verdict === "suspect")
+      return { ok: false, code: "profile_blocked", status: 400,
+        error: "这个名字含违规表达，换一个吧" };
+  }
   if (password !== String(body.passwordConfirm ?? password))
     return { ok: false, code: "password_mismatch", status: 400,
       error: "两次输入的密码不一致" };
@@ -3073,6 +3088,15 @@ async function handleAccount(req, env, url, ctx) {
     if (!name || name.length > 24)
       return json({ ok: false, code: "nickname_invalid",
         error: "昵称1-24个字" }, 400);
+    // formal229: admin-created accounts pass checkText too.
+    for (const [surface, value] of [["username", username],
+        ["profile", name], ["bio", bio]]) {
+      if (!value) continue;
+      const v = checkText({ surface, text: value });
+      if (v.verdict === "block" || v.verdict === "suspect")
+        return json({ ok: false, code: "profile_blocked",
+          error: "名字或签名含违规表达，换一个吧" }, 400);
+    }
     if (role && !["admin", "founder"].includes(role))
       return json({ ok: false, code: "role_invalid" }, 400);
     if (label && !OFFICIAL_LABELS.includes(label))
@@ -3537,7 +3561,7 @@ const activateExisting = activateExistingUser;
 
 
 
-const LEXICON_VERSION = "113.3"; // formal142: context-composition layer (directed insinuation); 138 exemption unchanged
+const LEXICON_VERSION = "113.4"; // formal142: context-composition layer (directed insinuation); 138 exemption unchanged
 
 // ---- Category scoring (founder table) ---------------------------
 const MOD_POINTS = { profanity: 2, sensitive: 2, danger: 2,
@@ -3601,7 +3625,11 @@ const EN_TERMS = [ // nyvorin/badwords MIT, strong subset only
   ["discrimination","faggot"],["discrimination","retard"],
   ["gambling","gambling"],["gambling","online casino betting"],
   ["sex","porn"],["sex","pornhub"],["sex","sex chat"],["sex","nude chat"],
-  ["sex","prostitute"],["illegal","drug dealer"],["illegal","sell drugs"],
+  ["sex","prostitute"],["sex","dick"],["sex","cock"],["sex","pussy"],
+  ["sex","clit"],["sex","tits"],["sex","boobs"],["sex","cum"],
+  ["sex","blowjob"],["sex","handjob"],["sex","cocksucker"],
+  ["sex","fucker"],["sex","suck my dick"],["sex","big dick"],
+  ["sex","wet pussy"],["sex","masturbate"],["sex","jerk off"],["illegal","drug dealer"],["illegal","sell drugs"],
   ["illegal","buy a gun"],["illegal","sell guns"],["illegal","fake id"],
   ["illegal","fake diploma"],["illegal","money laundering"],
   ["fraud","pyramid scheme"],["ad","add my wechat"],["ad","add wechat"],
@@ -3637,6 +3665,36 @@ const MOD_GROUPS = [
   "成人网站","色情网站","黄网","看黄片","18禁视频","成人色情","色情小说",
   "色情图片","色情电影","a片","仓井空","人兽","性交图片","淫电影","淫兽",
   "裸聊网","美女裸体","强奸处女","集体淫","妈了个逼"]],
+["sex","block","genital-male-slang",["鸡巴","屌毛","吊毛","雕毛","鸡鸡","小鸡鸡",
+  "雀雀","雀儿","牛子","卵蛋","鸡巴毛","龟头","阳具","鸡吧","鸡八","机巴",
+  "基巴","积巴","鸡掰","机掰","機掰","懒趴","卵子","锤子哦","屌丝","吊丝",
+  "屌样","撚样","撚毛","𡳞毛","鸡儿","小鸡儿","老二下面","下面那根",
+  "裤裆里那根","裆里那根","硬邦邦那根","撸管","撸屌","含屌","吸屌",
+  "舔屌","摸屌","抓屌","打飞机","口爆","颜射","内射","中出","射里面",
+  "射脸上","精液","射精","阳痿男","早泄男","短小男","牙签男","针男"]],
+["sex","block","genital-female-slang",["骚逼","臭逼","烂逼","逼毛","阴毛",
+  "屄毛","閪毛","逼样","批样","批话","批事","装逼","二逼","逗逼","苦逼",
+  "逼崽子","逼养的","不要逼脸","没逼脸","逼脸","逼嘴","卖逼","买逼",
+  "浪逼","贱逼","骚屄","臭屄","烂屄","小逼","大逼","黑逼","粉逼",
+  "逼水","屄水","淫逼","操屄","干屄","插屄","舔屄","日逼","肏逼",
+  "舔阴","吸阴","插阴","摸逼","抓逼","抠逼","逼痒","屄痒","下面痒",
+  "妹妹痒","鲍鱼逼","木耳逼","黑木耳女","馒头逼","一线天逼"]],
+["sex","block","genital-body-slang",["奶子","屁眼","奶头","大奶","奶罩子","波霸奶",
+  "揉奶","舔奶","吸奶头","摸奶头","抓奶头","奶子大","大奶子","小奶子",
+  "屁眼子","菊花眼","后庭花","爆菊","开菊","插屁眼","舔屁眼","摸屁眼",
+  "肛门痒","屁股痒死了","脱裤子看","扒裤子","裤子脱了看","露屌","露逼",
+  "露奶","露阴","露屁眼","光屁股扭","扭屁股勾引","发骚","骚浪","淫叫",
+  "叫床","床叫","骚叫","浪叫","潮吹","喷水潮吹","高潮脸","做爱视频",
+  "做爱直播","性交直播","床上视频","床戏真做","真做爱","干炮","打炮",
+  "约炮神器","炮友","床伴招募","一夜情炮"]],
+["sex","block","genital-insult-combo",["你个屌","你这屌","屌你","屌他",
+  "屌她","逼你妈","逼你娘","操你逼","干你逼","日你逼","你妈的逼",
+  "你娘的逼","妈的逼","娘的逼","狗逼","狗屄","猪逼","驴屌","马屌",
+  "狗屌","屌爆了你","逼爆了你","没屌用","没逼用","屌用没有",
+  "逼用没有","卵用没有","有个卵用","有个屌用","有个逼用","关你屌事",
+  "关你逼事","关你卵事","屌事","逼事一堆","卵事一堆","锤子事",
+  "你个锤子","锤子哦你","批话连篇","批话多","少说批话","说个锤子",
+  "懂个锤子","晓得个锤子","卵子哦","你个卵子"]],
 ["gambling","block","gambling",["赌博","网赌","博彩","赌球","赌马","地下赌场",
   "赌场招募","线上赌场","网络赌博","赌博网站","博彩网站","赌博平台","博彩平台",
   "百家乐赌","老虎机赌博","六合彩投注","私彩","时时彩投注","赌资","开赌场",
@@ -3776,12 +3834,17 @@ const MOD_WHITELIST = ["哈哈你个小傻瓜","哈哈你个傻瓜","你个小�
   "举报诈骗","举报刷单","举报传销","反邪教宣传","抵制法轮功","打击法轮功",
   "法轮功是邪教","抵制辱华","反对辱华","国家主席发表新年贺词","新闻联播报道了会议",
   "历史课讲近代史","性教育","生殖健康","妇科检查","男科检查","卖淫案件","嫖娼案件",
-  "打击卖淫嫖娼","新闻报道卖淫","警方通报卖淫","卖淫嫖娼案件","卖身契","旧制度","你妈喊你回家吃饭"];
+  "逼迫","逼近","被逼","逼真","逼不得已","迫不得已","鸡蛋","鸡胸肉",
+  "菊花茶","木耳炒肉","凉拌木耳","鲍鱼饭","锤子工具","用锤子","鸭子汤",
+  "乳腺检查","乳腺癌筛查","子宫颈筛查","宫颈筛查","阴道炎治疗",
+  "阴道健康","生殖器检查","生殖健康检查","阴茎癌科普","睾丸疼痛就医",
+  "前列腺检查","乳房检查","肛门疼痛就医","性教育课程","哺乳喂奶",
+  "母乳喂养","吸奶器","打击卖淫嫖娼","新闻报道卖淫","警方通报卖淫","卖淫嫖娼案件","卖身契","旧制度","你妈喊你回家吃饭"];
 
 // ---- Normalization ----------------------------------------------
 // Traditional -> simplified (common chars appearing in lexicon).
 const MOD_TRAD = Object.fromEntries(
-("賭赌單单麼么這这們们個个來来時时還还進进過过國国槍枪彈弹藥药賣卖買买錢钱婦妇兒儿學学試试證证歷历網网線线媽妈幹干廢废賤贱龜龟頭头陰阴莖茎亂乱倫伦獸兽雞鸡黃黄視视圖图務务寫写強强姦奸處处騙骗詐诈傳传銷销資资盤盘殺杀豬猪盜盗號号現现貸贷黑黑發发辦办販贩搖摇場场馬马穩稳賺赚領领掃扫碼码點点擊击鏈链載载價价絲丝讚赞關关紅红結结鄉乡農农窮穷東东亞亚華华與与滿满鞑鞑蠻蛮倭倭麗丽猶犹維维爾尔漢汉數数國国韓韩賓宾綠绿權权園园齡龄騷骚聾聋啞哑殘残瘋疯經经獨独龍龙賣卖員员遞递門门築筑潔洁碼码師师醫医貪贪務务訟讼記记磚砖獸兽塗涂廣广擾扰膩腻獨独藏藏獨独疆疆習习澤泽連连")
+("賭赌單单麼么這这們们個个來来時时還还進进過过國国槍枪彈弹藥药賣卖買买錢钱婦妇兒儿學学試试證证歷历網网線线媽妈幹干廢废賤贱龜龟頭头陰阴莖茎亂乱倫伦獸兽雞鸡黃黄視视圖图務务寫写騷骚裝装睪睾門门機机掰掰閪閪強强姦奸處处騙骗詐诈傳传銷销資资盤盘殺杀豬猪盜盗號号現现貸贷黑黑發发辦办販贩搖摇場场馬马穩稳賺赚領领掃扫碼码點点擊击鏈链載载價价絲丝讚赞關关紅红結结鄉乡農农窮穷東东亞亚華华與与滿满鞑鞑蠻蛮倭倭麗丽猶犹維维爾尔漢汉數数國国韓韩賓宾綠绿權权園园齡龄騷骚聾聋啞哑殘残瘋疯經经獨独龍龙賣卖員员遞递門门築筑潔洁碼码師师醫医貪贪務务訟讼記记磚砖獸兽塗涂廣广擾扰膩腻獨独藏藏獨独疆疆習习澤泽連连")
 .match(/../g).map((p) => [p[0], p[1]]));
 // Homophone / shape-similar canonical map (bypass variants fold
 // onto the lexicon char; applied to BOTH text and terms, whitelist
@@ -3791,7 +3854,8 @@ const MOD_CANON = Object.fromEntries(
 .match(/../g).map((p) => [p[0], p[1]]));
 // Split-char (拆字) small table, applied on compact text.
 const MOD_SPLIT = [["弓虽","强"],["贝者","赌"],["尸巾","刷"],["彳山攵","微"],
-["女马","妈"],["口阿","啊"],["氵去","法"],["车仑","轮"],["弓长","张"]];
+["女马","妈"],["口阿","啊"],["氵去","法"],["车仑","轮"],["弓长","张"],
+["尸吊","屌"],["女比","婊"],["月巴","肥"],["口比","逼"]];
 const MOD_HOMOGLYPH = { "а":"a","е":"e","о":"o","р":"p","с":"c","х":"x",
 "у":"y","к":"k","м":"m","н":"h","т":"t","в":"b" };
 function normalizeText(text) {
@@ -3843,7 +3907,7 @@ return s;
 // Terms whose chars are all mapped get a pinyin index entry, so
 // du bo / jiaweixin / shabi / taidu style bypasses hit as suspect.
 const MOD_PINYIN = Object.fromEntries([...(
-"赌du博bo加jia微wei信xin傻sha逼bi操cao你ni妈ma刷shua单dan返fan利li色se情qing裸luo聊liao乡xiang巴ba佬lao娘niang炮pao黑hei鬼gui支zhi那na人ren老lao不bu死si的de砖zhuan家jia妓ji者zhe瘸que子zi残can废fei台tai独du藏zang疆jiang港gang法fa轮lun功gong李li洪hong志zhi六liu四si事shi件jian惨can运yun动dong天tian安an门men打da倒dao共gong产chan党dang中zhong国guo政zheng府fu推tui翻fan分fen裂lie国guo家jia颠dian覆fu权quan煽shan动dong暴bao动dong毒du品pin枪qiang支zhi弹dan药yao炸zha雷lei管guan假jia证zheng代dai考kao替ti盗dao号hao洗xi钱qian跑pao分fen套tao现xian高gao利li贷dai传chuan销xiao杀sha猪zhu盘pan网wang彩cai球qiu马ma地di下xia场chang百bai乐le虎hu机ji六liu合he私si时shi注zhu赚zhuan钱qian代dai理li棋qi牌pai德de州zhou扑pu克ke刷shua返fan兼jian职zhi垫dian付fu任ren务wu投tou资zi稳wen保bao本ben息xi内nei部bu股gu荐jian电dian诈zha骗pian话hua术shu冒mao充chong客ke服fu退tui款kuan公gong检jian法fa流liu水shui虚xu拉la头tou数shu字zi货huo币bi挖wa矿kuang套tao日ri入ru万wan躺tang项xiang目mu副fu业ye领ling下xia引yin群qun站zhan外wai付fu私si扫sao码ma点dian击ji链lian接jie招zhao微wei商shang加jia盟meng低di价jia售shou粉fen丝si播bo放fang量liang赞zan关guan红hong包bao结jie约yue嫖piao娼chang卖mai淫yin招zhao夜ye援yuan交jiao楼lou凤feng找zhao小xiao姐jie叫jiao上shang门men直zhi播bo偷tou拍pai裙qun底di照zhao迷mi奸jian听ting话hua乖guai春chun一yi情qing性xing务wu肉rou偿chang黄huang片pian成cheng人ren视shi频pin出chu口kou交jiao肛gang群qun乱luan伦lun兽shou鸡ji荡dang秽hui魔mo自zi慰wei手shou奶nai屁pi眼yan插cha摸mo抓zhua爆bao巨ju乳ru女nv优you苍cang井jing空kong网wang看kan贱jian货huo臭chou婊biao狗gou东dong西xi王wang八ba蛋dan去qu死si活huo该gai弄nong打da砍kan全quan光guang断duan绝jue孙sun得de好hao长zhang真zhen丑chou怪guai没mei要yao废fei物wu垃la圾ji蠢chun白bai痴chi弱ruo智zhi脑nao残can骨gu头tou脸lian滚gun蛋dan渣zha败bai类lei窝wo囊nang骚sao浪lang绿lv茶cha心xin圣sheng母mu畜chu生sheng神shen经jing疯feng胖pang肥fei猪zhu矮ai瞎xia卧wo槽cao他ta尼ni妹mei蛋dan疼teng靠kao北bei翻fan墙qiang教jiao程cheng梯ti破po解jie软ruan件jian盗dao版ban资zi源yuan外wai挂gua作zuo弊bi器qi透tou视shi瞄miao节jie点dian人ren肉rou搜sou索suo开kai盒he曝pu光guang址zhi电dian话hua身shen份fen证zheng挂gua网wang暴bao查cha住zhu骚sao扰rao短duan轰hong炸zha跟gen踪zong堵du家jia门men口kou学xue校xiao公gong布bu手shou机ji号hao土tu包bao河he南nan偷tou井jing盖gai地di漂piao沪hu深shen打da工gong穷qiong农nong民min工gong东dong北bei黑hei社she会hui广guang东dong上shang海hai排pai京jing贪tan官guan新xin疆jiang小xiao偷tou藏zang野ye蛮man香xiang港gang台tai湾wan亚ya病bing夫fu华hua与yu满man洲zhou鞑da回hui南nan蛮man北bei狄di夷yi日ri本ben高gao丽li棒bang朝chao鲜xian越yue南nan猴hou印yin度du阿a三san白bai皮pi洋yang韩han国guo菲fei律lv宾bin印yin尼ni垃la圾ji毒du贩fan殖zhi民min美mei英ying法fa德de俄e毛mao变bian态tai文wen化hua强qiang奸jian犯fan佣yong泰tai妖yao穆mu斯si林lin伊yi兰lan教jiao徒tu恐kong怖bu分fen基ji督du佛fo和he尚shang骗pian尼ni姑gu道dao士shi神shen棍gun秃tu驴lv犹you太tai天tian主zhu清qing特te权quan信xin傻sha女nv拜bai金jin司si马ma路lu杀sha手shou头tou发fa见jian识shi短duan男nan婆po田tian园yuan直zhi癌ai剩sheng龄ling生sheng孩hai渣zha绿lv舔tian骚sao臭chou凤feng凰huang吸xi血xue孔kong雀que宝bao拳quan师shi花hua瓶ping生sheng死si聋long哑ya精jing神shen病bing疯feng侏zhu儒ru瘦shou独du眼yan龙long保bao安an看kan门men服fu务wu员yuan清qing洁jie扫sao大da街jie等deng打da工gong外wai卖mai素su质zhi快kuai递di主zhu播bo卖mai肉rou整zheng容rong老lao师shi禽qin兽shou医yi黑hei心xin警jing察cha城cheng管guan匪fei公gong务wu销xiao售shou中zhong介jie律lv讼song记ji者zhe叫jiao兽shou糊hu涂tu屁pi孩hai兔tu崽zai色se狼lang碰peng瓷ci妈ma扰rao民min油you腻ni大da叔shu年nian学xue熊xiong孩hai冰bing海hai洛luo因yin鸦ya麻ma古gu摇yao丸wan大da麻ma器qi官guan买mai卖mai人ren口kou贩fan拐guai妇fu儿er童tong雇gu凶xiong自zi方fang法fa如ru何he怎zen教jiao程cheng式shi无wu痛tong上shang吊diao割ge腕wan跳tiao楼lou安an眠mian儿er童tong未wei成cheng幼you萝luo莉li诱you导dao恋lian童tong资zi源yuan加jia入ru恐kong怖bu组zu织zhi发fa圣sheng战zhan招zhao募mu自zi制zhi体ti炸zha策ce划hua高gao空kong挑tiao危wei险xian窒zhi息xi吞tun食shi飙biao酒jiu驾jia活huo物wu整zheng蛊gu路lu人ren动dong作zuo模mo仿fang小xiao学xue初chu中zhong未wei成cheng儿er童tong不bu宜yi未wei成cheng年nian出chu镜jing朋peng友you点dian击ji购gou买mai限xian时shi秒miao杀sha全quan网wang最zui低di价jia扫sao码ma厂chang家jia直zhi销xiao清qing仓cang处chu理li优you惠hui立li即ji下xia单dan折zhe扣kou甩shuai卖mai默mo茨ci施shi泰tai因yin迈mai尔er朗lang克ke塔ta市shi早zao苗miao迪di尼ni卡ka梅mei洛luo桑sang切qie霍huo瑞rui挪nuo丹dan麦mai芬fen波bo乌wu土tu耳er沙sha伊yi列lie埃ai及ji南nan非fei亚ya墨mo哥ge根gen廷ting越yue菲fei宾bin坡po坦tan泽ze连lian基ji多duo安an萨sa勒le曼man穆mu罕han德de佩pei希xi齐qi扬yang哈ha内nei胡hu赫he佐zuo格ge塞sai拉la福fu提ti努nu布bu卢lu辛xin鲍bao姆mu米mi莱lai沃wo努nu苏su林lin梁liang强qiang科ke瓦wa黄huang循xun财cai尚shang达da夏xia兹zi谢xie里li扎zha克ke森sen图tu纳na夫fu罗luo奥ao斯si布bu弗fu雷lei松song特te哈ha古gu威wei廉lian历li山shan大da理li查cha三san世shi京jing铺pu浪lang墨mo词ci诗shi太tai音yin包bao建jian懂dong没mei谱pu帝di仙xian圣sheng苏su丹dan疯feng总zong统tong庆qing丰feng维wei尼ni熊xiong加jia速su师shi金jin毛mao秃tu铁tie娘niang帅shuai哥ge博bo姐jie将jiang军jun电dian锯ju男nan邦bang华hua"
+"赌du博bo加jia微wei信xin傻sha逼bi操cao你ni妈ma刷shua单dan返fan利li色se情qing裸luo聊liao乡xiang巴ba佬lao娘niang炮pao黑hei鬼gui支zhi那na人ren老lao不bu死si的de砖zhuan家jia妓ji者zhe瘸que子zi残can废fei台tai独du藏zang疆jiang港gang法fa轮lun功gong李li洪hong志zhi六liu四si事shi件jian惨can运yun动dong天tian安an门men打da倒dao共gong产chan党dang中zhong国guo政zheng府fu推tui翻fan分fen裂lie国guo家jia颠dian覆fu权quan煽shan动dong暴bao动dong毒du品pin枪qiang支zhi弹dan药yao炸zha雷lei管guan假jia证zheng代dai考kao替ti盗dao号hao洗xi钱qian跑pao分fen套tao现xian高gao利li贷dai传chuan销xiao杀sha猪zhu盘pan网wang彩cai球qiu马ma地di下xia场chang百bai乐le虎hu机ji六liu合he私si时shi注zhu赚zhuan钱qian代dai理li棋qi牌pai德de州zhou扑pu克ke刷shua返fan兼jian职zhi垫dian付fu任ren务wu投tou资zi稳wen保bao本ben息xi内nei部bu股gu荐jian电dian诈zha骗pian话hua术shu冒mao充chong客ke服fu退tui款kuan公gong检jian法fa流liu水shui虚xu拉la头tou数shu字zi货huo币bi挖wa矿kuang套tao日ri入ru万wan躺tang项xiang目mu副fu业ye领ling下xia引yin群qun站zhan外wai付fu私si扫sao码ma点dian击ji链lian接jie招zhao微wei商shang加jia盟meng低di价jia售shou粉fen丝si播bo放fang量liang赞zan关guan红hong包bao结jie约yue嫖piao娼chang卖mai淫yin招zhao夜ye援yuan交jiao楼lou凤feng找zhao小xiao姐jie叫jiao上shang门men直zhi播bo偷tou拍pai裙qun底di照zhao迷mi奸jian听ting话hua乖guai春chun一yi情qing性xing务wu肉rou偿chang黄huang片pian成cheng人ren视shi频pin出chu口kou交jiao肛gang群qun乱luan伦lun兽shou鸡ji荡dang秽hui魔mo自zi慰wei手shou奶nai屁pi眼yan插cha摸mo抓zhua爆bao巨ju乳ru女nv优you苍cang井jing空kong网wang看kan贱jian货huo臭chou婊biao狗gou东dong西xi王wang八ba蛋dan去qu死si活huo该gai弄nong打da砍kan全quan光guang断duan绝jue孙sun得de好hao长zhang真zhen丑chou怪guai没mei要yao废fei物wu垃la圾ji蠢chun白bai痴chi弱ruo智zhi脑nao残can骨gu头tou脸lian滚gun蛋dan渣zha败bai类lei窝wo囊nang骚sao浪lang绿lv茶cha心xin圣sheng母mu畜chu生sheng神shen经jing疯feng胖pang肥fei猪zhu矮ai瞎xia卧wo槽cao他ta尼ni妹mei蛋dan疼teng靠kao北bei翻fan墙qiang教jiao程cheng梯ti破po解jie软ruan件jian盗dao版ban资zi源yuan外wai挂gua作zuo弊bi器qi透tou视shi瞄miao节jie点dian人ren肉rou搜sou索suo开kai盒he曝pu光guang址zhi电dian话hua身shen份fen证zheng挂gua网wang暴bao查cha住zhu骚sao扰rao短duan轰hong炸zha跟gen踪zong堵du家jia门men口kou学xue校xiao公gong布bu手shou机ji号hao土tu包bao河he南nan偷tou井jing盖gai地di漂piao沪hu深shen打da工gong穷qiong农nong民min工gong东dong北bei黑hei社she会hui广guang东dong上shang海hai排pai京jing贪tan官guan新xin疆jiang小xiao偷tou藏zang野ye蛮man香xiang港gang台tai湾wan亚ya病bing夫fu华hua与yu满man洲zhou鞑da回hui南nan蛮man北bei狄di夷yi日ri本ben高gao丽li棒bang朝chao鲜xian越yue南nan猴hou印yin度du阿a三san白bai皮pi洋yang韩han国guo菲fei律lv宾bin印yin尼ni垃la圾ji毒du贩fan殖zhi民min美mei英ying法fa德de俄e毛mao变bian态tai文wen化hua强qiang奸jian犯fan佣yong泰tai妖yao穆mu斯si林lin伊yi兰lan教jiao徒tu恐kong怖bu分fen基ji督du佛fo和he尚shang骗pian尼ni姑gu道dao士shi神shen棍gun秃tu驴lv犹you太tai天tian主zhu清qing特te权quan信xin傻sha女nv拜bai金jin司si马ma路lu杀sha手shou头tou发fa见jian识shi短duan男nan婆po田tian园yuan直zhi癌ai剩sheng龄ling生sheng孩hai渣zha绿lv舔tian骚sao臭chou凤feng凰huang吸xi血xue孔kong雀que宝bao拳quan师shi花hua瓶ping生sheng死si聋long哑ya精jing神shen病bing疯feng侏zhu儒ru瘦shou独du眼yan龙long保bao安an看kan门men服fu务wu员yuan清qing洁jie扫sao大da街jie等deng打da工gong外wai卖mai素su质zhi快kuai递di主zhu播bo卖mai肉rou整zheng容rong老lao师shi禽qin兽shou医yi黑hei心xin警jing察cha城cheng管guan匪fei公gong务wu销xiao售shou中zhong介jie律lv讼song记ji者zhe叫jiao兽shou糊hu涂tu屁pi孩hai兔tu崽zai色se狼lang碰peng瓷ci妈ma扰rao民min油you腻ni大da叔shu年nian学xue熊xiong孩hai冰bing海hai洛luo因yin鸦ya麻ma古gu摇yao丸wan大da麻ma器qi官guan买mai卖mai人ren口kou贩fan拐guai妇fu儿er童tong雇gu凶xiong自zi方fang法fa如ru何he怎zen教jiao程cheng式shi无wu痛tong上shang吊diao割ge腕wan跳tiao楼lou安an眠mian儿er童tong未wei成cheng幼you萝luo莉li诱you导dao恋lian童tong资zi源yuan加jia入ru恐kong怖bu组zu织zhi发fa圣sheng战zhan招zhao募mu自zi制zhi体ti炸zha策ce划hua高gao空kong挑tiao危wei险xian窒zhi息xi吞tun食shi飙biao酒jiu驾jia活huo物wu整zheng蛊gu路lu人ren动dong作zuo模mo仿fang小xiao学xue初chu中zhong未wei成cheng儿er童tong不bu宜yi未wei成cheng年nian出chu镜jing朋peng友you点dian击ji购gou买mai限xian时shi秒miao杀sha全quan网wang最zui低di价jia扫sao码ma厂chang家jia直zhi销xiao清qing仓cang处chu理li优you惠hui立li即ji下xia单dan折zhe扣kou甩shuai卖mai默mo茨ci施shi泰tai因yin迈mai尔er朗lang克ke塔ta市shi早zao苗miao迪di尼ni卡ka梅mei洛luo桑sang切qie霍huo瑞rui挪nuo丹dan麦mai芬fen波bo乌wu土tu耳er沙sha伊yi列lie埃ai及ji南nan非fei亚ya墨mo哥ge根gen廷ting越yue菲fei宾bin坡po坦tan泽ze连lian基ji多duo安an萨sa勒le曼man穆mu罕han德de佩pei希xi齐qi扬yang哈ha内nei胡hu赫he佐zuo格ge塞sai拉la福fu提ti努nu布bu卢lu辛xin鲍bao姆mu米mi莱lai沃wo努nu苏su林lin梁liang强qiang科ke瓦wa黄huang循xun财cai尚shang达da夏xia兹zi谢xie里li扎zha克ke森sen图tu纳na夫fu罗luo奥ao斯si布bu弗fu雷lei松song特te哈ha古gu威wei廉lian历li山shan大da理li查cha三san世shi京jing铺pu浪lang墨mo词ci诗shi太tai音yin包bao建jian懂dong没mei谱pu帝di仙xian圣sheng苏su丹dan疯feng总zong统tong庆qing丰feng维wei尼ni熊xiong加jia速su师shi金jin毛mao秃tu铁tie娘niang帅shuai哥ge博bo姐jie将jiang军jun电dian锯ju男nan邦bang华hua鸡ji巴ba屌diao毛mao逼bi骚sao臭chou烂lan阴yin龟gui头tou阳yang具ju雀que牛niu子zi卵luan蛋dan奶nai乳ru屁pi眼yan撸lu管guan口kou爆bao颜yan射she内nei中zhong出chu潮chao吹chui叫jiao床chuang装zhuang二er逗dou苦ku批pi话hua事shi锤chui掰bai吊diao雕diao装zhuang痒yang舔tian插cha干gan日ri肏cao摸mo抓zha抠kou露lu脱tu裤ku裆dang根gen硬ying精jing液ye阳yang痿wei泄xie短duan小xiao牙ya签qian针zhen波bo霸ba罩zhao菊ju花hua后hou庭ting开kai扒ba光guang扭niu勾gou引yin浪lang淫yin高gao潮chao做zuo爱ai炮pao友you床chuang伴ban招zhao募mu狗gou猪zhu驴lv马ma关guan懂dong晓xiao得de连lian篇pian少shao说shuo个ge你ni妈ma娘niang屄bi閪hai"
 ).matchAll(/([\u4e00-\u9fff])([a-z]+)/g)].map((m) => [m[1], m[2]]));
 // ---- Lexicon entries + Aho-Corasick ------------------------------
 // Multilingual core layer (founder 2026-12-24): platform UI 37
@@ -3857,39 +3921,39 @@ const MOD_PINYIN = Object.fromEntries([...(
 // not included alone, only "sale con"/connard).
 // Shape: lang: [depth, [[category, term], ...]]
 const MULTILINGUAL = {
-ja: ["core", [["attack","バカ"],["attack","アホ"],["attack","死ね"],["profanity","クソ"],["sex","セックス"],["sex","エロ動画"],["gambling","カジノ"],["gambling","ギャンブル"],["fraud","詐欺"],["ad","副業で稼ぐ"],["ad","簡単に稼げる"]]],
-ko: ["core", [["attack","시발"],["attack","개새끼"],["attack","병신"],["attack","죽어"],["sex","섹스"],["sex","야동"],["gambling","카지노"],["gambling","도박"],["fraud","사기꾼"],["ad","쉽게 돈벌기"],["ad","부업으로 돈벌기"]]],
-es: ["core", [["sex","puta"],["attack","puto"],["attack","cabrón"],["profanity","mierda"],["attack","imbécil"],["gambling","casino"],["gambling","apuestas"],["fraud","estafa"],["ad","gana dinero"],["sex","porno"]]],
-pt: ["core", [["sex","puta"],["profanity","caralho"],["profanity","merda"],["gambling","cassino"],["gambling","apostas"],["fraud","fraude"],["ad","ganhe dinheiro"],["sex","porno"]]],
-fr: ["core", [["profanity","putain"],["attack","connard"],["attack","sale con"],["profanity","merde"],["gambling","casino"],["gambling","paris sportifs"],["fraud","arnaque"],["ad","gagnez de l'argent"],["sex","porno"]]],
-de: ["core", [["attack","Hurensohn"],["attack","Arschloch"],["attack","fick dich"],["profanity","Scheiße"],["gambling","Casino"],["gambling","Glücksspiel"],["gambling","Gluecksspiel"],["fraud","Betrug"],["ad","Geld verdienen"],["sex","Porno"]]],
-it: ["core", [["attack","stronzo"],["profanity","cazzo"],["sex","puttana"],["gambling","casinò"],["gambling","scommesse"],["fraud","truffa"],["ad","guadagna soldi"],["sex","porno"]]],
-ru: ["core", [["attack","дурак"],["attack","сука"],["profanity","блядь"],["profanity","хуй"],["profanity","пиздец"],["gambling","казино"],["gambling","ставки на спорт"],["fraud","мошенничество"],["ad","заработай деньги"],["sex","порно"],["sex","секс"]]],
-ar: ["core", [["attack","يا كلب"],["attack","يا خنزير"],["sex","عاهرة"],["gambling","قمار"],["fraud","احتيال"],["ad","اربح المال"],["sex","بورنو"],["sex","سكس"]]],
-hi: ["core", [["attack","कमीना"],["attack","हरामी"],["attack","kameena"],["sex","सेक्स"],["gambling","जुआ"],["fraud","धोखाधड़ी"],["ad","पैसे कमाओ"],["sex","पोर्न"]]],
-id: ["core", [["attack","dasar anjing"],["attack","bangsat"],["profanity","kontol"],["gambling","kasino"],["gambling","judi"],["fraud","penipuan"],["ad","dapatkan uang"],["sex","porno"],["sex","seks"]]],
-vi: ["core", [["attack","đồ ngu"],["attack","chó đẻ"],["profanity","đéo"],["gambling","casino"],["gambling","cờ bạc"],["fraud","lừa đảo"],["ad","kiếm tiền online"],["sex","khiêu dâm"]]],
-th: ["core", [["attack","ไอ้สัตว์"],["profanity","เหี้ย"],["gambling","คาสิโน"],["gambling","การพนัน"],["fraud","ฉ้อโกง"],["ad","หาเงินออนไลน์"],["sex","เซ็กส์"],["sex","หนังโป๊"]]],
-ms: ["core", [["attack","bodoh"],["attack","bangsat"],["gambling","kasino"],["gambling","judi"],["fraud","penipuan"],["ad","dapatkan wang"],["sex","porno"],["sex","seks"]]],
+ja: ["core", [["attack","バカ"],["attack","アホ"],["attack","死ね"],["profanity","クソ"],["sex","セックス"],["sex","エロ動画"],["gambling","カジノ"],["gambling","ギャンブル"],["fraud","詐欺"],["ad","副業で稼ぐ"],["ad","簡単に稼げる"],["sex","ちんこ"],["sex","まんこ"],["sex","ちんぽ"],["sex","おっぱい"]]],
+ko: ["core", [["attack","시발"],["attack","개새끼"],["attack","병신"],["attack","죽어"],["sex","섹스"],["sex","야동"],["gambling","카지노"],["gambling","도박"],["fraud","사기꾼"],["ad","쉽게 돈벌기"],["ad","부업으로 돈벌기"],["sex","자지"],["sex","보지"],["sex","젖통"]]],
+es: ["core", [["sex","puta"],["attack","puto"],["attack","cabrón"],["profanity","mierda"],["attack","imbécil"],["gambling","casino"],["gambling","apuestas"],["fraud","estafa"],["ad","gana dinero"],["sex","porno"],["sex","polla"],["sex","coño"],["sex","tetas"],["sex","culo"]]],
+pt: ["core", [["sex","puta"],["profanity","caralho"],["profanity","merda"],["gambling","cassino"],["gambling","apostas"],["fraud","fraude"],["ad","ganhe dinheiro"],["sex","porno"],["sex","piroca"],["sex","buceta"],["sex","tetas"]]],
+fr: ["core", [["profanity","putain"],["attack","connard"],["attack","sale con"],["profanity","merde"],["gambling","casino"],["gambling","paris sportifs"],["fraud","arnaque"],["ad","gagnez de l'argent"],["sex","porno"],["sex","bite"],["sex","nichons"],["sex","chatte mouillée"]]],
+de: ["core", [["attack","Hurensohn"],["attack","Arschloch"],["attack","fick dich"],["profanity","Scheiße"],["gambling","Casino"],["gambling","Glücksspiel"],["gambling","Gluecksspiel"],["fraud","Betrug"],["ad","Geld verdienen"],["sex","Porno"],["sex","Fotze"],["sex","Titten"],["sex","Schwanzlutscher"]]],
+it: ["core", [["attack","stronzo"],["profanity","cazzo"],["sex","puttana"],["gambling","casinò"],["gambling","scommesse"],["fraud","truffa"],["ad","guadagna soldi"],["sex","porno"],["sex","fica"],["sex","tette"],["sex","pompino"]]],
+ru: ["core", [["attack","дурак"],["attack","сука"],["profanity","блядь"],["profanity","хуй"],["profanity","пиздец"],["gambling","казино"],["gambling","ставки на спорт"],["fraud","мошенничество"],["ad","заработай деньги"],["sex","порно"],["sex","секс"],["sex","пизда"],["sex","сиськи"],["sex","жопа"],["sex","хуесос"]]],
+ar: ["core", [["attack","يا كلب"],["attack","يا خنزير"],["sex","عاهرة"],["gambling","قمار"],["fraud","احتيال"],["ad","اربح المال"],["sex","بورنو"],["sex","سكس"],["sex","زب"],["sex","كس"],["sex","طيز"]]],
+hi: ["core", [["attack","कमीना"],["attack","हरामी"],["attack","kameena"],["sex","सेक्स"],["gambling","जुआ"],["fraud","धोखाधड़ी"],["ad","पैसे कमाओ"],["sex","पोर्न"],["sex","लंड"],["sex","चूत"],["sex","lund"],["sex","choot"]]],
+id: ["core", [["attack","dasar anjing"],["attack","bangsat"],["profanity","kontol"],["gambling","kasino"],["gambling","judi"],["fraud","penipuan"],["ad","dapatkan uang"],["sex","porno"],["sex","seks"],["sex","memek"],["sex","tetek"],["sex","ngentot"]]],
+vi: ["core", [["attack","đồ ngu"],["attack","chó đẻ"],["profanity","đéo"],["gambling","casino"],["gambling","cờ bạc"],["fraud","lừa đảo"],["ad","kiếm tiền online"],["sex","khiêu dâm"],["sex","cặc"],["sex","lồn"],["sex","vú"]]],
+th: ["core", [["attack","ไอ้สัตว์"],["profanity","เหี้ย"],["gambling","คาสิโน"],["gambling","การพนัน"],["fraud","ฉ้อโกง"],["ad","หาเงินออนไลน์"],["sex","เซ็กส์"],["sex","หนังโป๊"],["sex","ควย"],["sex","หี"],["sex","นมใหญ่"]]],
+ms: ["core", [["attack","bodoh"],["attack","bangsat"],["gambling","kasino"],["gambling","judi"],["fraud","penipuan"],["ad","dapatkan wang"],["sex","porno"],["sex","seks"],["sex","konek"],["sex","pukimak"],["sex","tetek"]]],
 fil: ["core", [["attack","putang ina"],["attack","gago"],["gambling","casino"],["gambling","sugal"],["fraud","panloloko"],["ad","kumita ng pera"],["sex","porno"]]],
-tr: ["core", [["sex","orospu"],["attack","piç"],["profanity","siktir"],["gambling","kumar"],["fraud","dolandırıcılık"],["ad","para kazan"],["sex","porno"],["sex","seks"]]],
-nl: ["core", [["attack","klootzak"],["sex","hoer"],["gambling","casino"],["gambling","gokken"],["fraud","oplichting"],["ad","geld verdienen"],["sex","porno"],["sex","seks"]]],
-pl: ["core", [["profanity","kurwa"],["profanity","chuj"],["gambling","kasyno"],["gambling","hazard"],["fraud","oszustwo"],["ad","zarabiaj pieniądze"],["sex","porno"],["sex","seks"]]],
-uk: ["core", [["attack","дурень"],["attack","сука"],["profanity","блядь"],["gambling","казино"],["gambling","ставки на спорт"],["fraud","шахрайство"],["ad","зароби гроші"],["sex","порно"],["sex","секс"]]],
-sv: ["core", [["attack","idiot"],["sex","hora"],["gambling","casino"],["gambling","spel om pengar"],["fraud","bedrägeri"],["ad","tjäna pengar"],["sex","porr"]]],
-da: ["core", [["attack","idiot"],["sex","luder"],["gambling","casino"],["fraud","bedrageri"],["ad","tjen penge"],["sex","porno"]]],
-no: ["core", [["attack","idiot"],["sex","hore"],["gambling","casino"],["fraud","bedrageri"],["ad","tjen penger"],["sex","porno"]]],
-fi: ["core", [["profanity","vittu"],["sex","huora"],["gambling","kasino"],["gambling","uhkapeli"],["fraud","petoshuijaus"],["ad","ansaitse rahaa"],["sex","porno"],["sex","seksi"]]],
-cs: ["core", [["sex","kurva"],["attack","hajzl"],["gambling","kasino"],["gambling","hazard"],["fraud","podvodník"],["ad","vydělej peníze"],["sex","porno"]]],
-el: ["core", [["attack","μαλάκας"],["sex","πουτάνα"],["gambling","καζίνο"],["gambling","τζόγος"],["fraud","απάτη"],["ad","κέρδισε χρήματα"],["sex","πορνό"]]],
-he: ["strong-only", [["attack","בן זונה"],["sex","זונה"],["gambling","קזינו"],["gambling","הימורים"],["fraud","הונאה"],["ad","הרוויח כסף"],["sex","פורנו"]]],
-fa: ["strong-only", [["attack","کثافت"],["sex","جنده"],["gambling","قمار"],["fraud","کلاهبرداری"],["ad","کسب درآمد اینترنتی"],["sex","پورنو"],["sex","سکس"]]],
-ur: ["strong-only", [["attack","کمینہ"],["attack","حرامی"],["gambling","جوا"],["fraud","دھوکہ"],["ad","پیسے کماؤ"],["sex","پورن"]]],
-bn: ["strong-only", [["attack","শুয়োরের বাচ্চা"],["sex","খানকি"],["gambling","জুয়া"],["fraud","প্রতারণা"],["ad","টাকা আয় করুন"],["sex","পর্ন"]]],
-ta: ["strong-only", [["attack","நாயே"],["sex","தேவடியா"],["gambling","சூதாட்டம்"],["fraud","மோசடி"],["ad","பணம் சம்பாதி"],["sex","போர்னோ"]]],
-te: ["strong-only", [["attack","వెధవ"],["sex","వేశ్య"],["gambling","జూదం"],["fraud","మోసం"],["ad","డబ్బు సంపాదించు"],["sex","పోర్న్"]]],
-mr: ["strong-only", [["attack","हरामी"],["gambling","जुगार"],["fraud","फसवणूक"],["ad","पैसे कमवा"],["sex","पोर्न"]]],
-sw: ["strong-only", [["attack","mjinga"],["sex","kahaba"],["gambling","kasino"],["gambling","kamari"],["fraud","utapeli"],["ad","pata pesa"],["sex","ponografia"]]],
+tr: ["core", [["sex","orospu"],["attack","piç"],["profanity","siktir"],["gambling","kumar"],["fraud","dolandırıcılık"],["ad","para kazan"],["sex","porno"],["sex","seks"],["sex","sik"],["sex","amcık"],["sex","göt"]]],
+nl: ["core", [["attack","klootzak"],["sex","hoer"],["gambling","casino"],["gambling","gokken"],["fraud","oplichting"],["ad","geld verdienen"],["sex","porno"],["sex","seks"],["sex","lul"],["sex","kut"],["sex","tieten"]]],
+pl: ["core", [["profanity","kurwa"],["profanity","chuj"],["gambling","kasyno"],["gambling","hazard"],["fraud","oszustwo"],["ad","zarabiaj pieniądze"],["sex","porno"],["sex","seks"],["sex","pizda"],["sex","cycki"],["sex","cipa"]]],
+uk: ["core", [["attack","дурень"],["attack","сука"],["profanity","блядь"],["gambling","казино"],["gambling","ставки на спорт"],["fraud","шахрайство"],["ad","зароби гроші"],["sex","порно"],["sex","секс"],["sex","пізда"],["sex","цицьки"],["sex","хуй"]]],
+sv: ["core", [["attack","idiot"],["sex","hora"],["gambling","casino"],["gambling","spel om pengar"],["fraud","bedrägeri"],["ad","tjäna pengar"],["sex","porr"],["sex","kuk"],["sex","fitta"],["sex","tuttar"]]],
+da: ["core", [["attack","idiot"],["sex","luder"],["gambling","casino"],["fraud","bedrageri"],["ad","tjen penge"],["sex","porno"],["sex","pik"],["sex","kusse"],["sex","patter"]]],
+no: ["core", [["attack","idiot"],["sex","hore"],["gambling","casino"],["fraud","bedrageri"],["ad","tjen penger"],["sex","porno"],["sex","kuk"],["sex","fitte"],["sex","pupper"]]],
+fi: ["core", [["profanity","vittu"],["sex","huora"],["gambling","kasino"],["gambling","uhkapeli"],["fraud","petoshuijaus"],["ad","ansaitse rahaa"],["sex","porno"],["sex","seksi"],["sex","kyrpä"],["sex","tissit"],["sex","pillu"]]],
+cs: ["core", [["sex","kurva"],["attack","hajzl"],["gambling","kasino"],["gambling","hazard"],["fraud","podvodník"],["ad","vydělej peníze"],["sex","porno"],["sex","kokot"],["sex","piča"],["sex","kozy"]]],
+el: ["core", [["attack","μαλάκας"],["sex","πουτάνα"],["gambling","καζίνο"],["gambling","τζόγος"],["fraud","απάτη"],["ad","κέρδισε χρήματα"],["sex","πορνό"],["sex","πούτσα"],["sex","μουνί"],["sex","βυζιά"]]],
+he: ["strong-only", [["attack","בן זונה"],["sex","זונה"],["gambling","קזינו"],["gambling","הימורים"],["fraud","הונאה"],["ad","הרוויח כסף"],["sex","פורנו"],["sex","זין"],["sex","כוס"],["sex","ציצים"]]],
+fa: ["strong-only", [["attack","کثافت"],["sex","جنده"],["gambling","قمار"],["fraud","کلاهبرداری"],["ad","کسب درآمد اینترنتی"],["sex","پورنو"],["sex","سکس"],["sex","کیر"],["sex","کس"],["sex","ممه"]]],
+ur: ["strong-only", [["attack","کمینہ"],["attack","حرامی"],["gambling","جوا"],["fraud","دھوکہ"],["ad","پیسے کماؤ"],["sex","پورن"],["sex","لن"],["sex","پھدی"]]],
+bn: ["strong-only", [["attack","শুয়োরের বাচ্চা"],["sex","খানকি"],["gambling","জুয়া"],["fraud","প্রতারণা"],["ad","টাকা আয় করুন"],["sex","পর্ন"],["sex","ধন"],["sex","গুদ"]]],
+ta: ["strong-only", [["attack","நாயே"],["sex","தேவடியா"],["gambling","சூதாட்டம்"],["fraud","மோசடி"],["ad","பணம் சம்பாதி"],["sex","போர்னோ"],["sex","சுன்னி"],["sex","புண்டை"]]],
+te: ["strong-only", [["attack","వెధవ"],["sex","వేశ్య"],["gambling","జూదం"],["fraud","మోసం"],["ad","డబ్బు సంపాదించు"],["sex","పోర్న్"],["sex","మొడ్డ"],["sex","పూకు"]]],
+mr: ["strong-only", [["attack","हरामी"],["gambling","जुगार"],["fraud","फसवणूक"],["ad","पैसे कमवा"],["sex","पोर्न"],["sex","लंड"],["sex","पुच्ची"]]],
+sw: ["strong-only", [["attack","mjinga"],["sex","kahaba"],["gambling","kasino"],["gambling","kamari"],["fraud","utapeli"],["ad","pata pesa"],["sex","ponografia"],["sex","mboo"],["sex","kuma"],["sex","matiti"]]],
 am: ["strong-only", [["attack","ደደብ"],["sex","ሴተኛ አዳሪ"],["gambling","ቁማር"],["fraud","ማጭበርበር"],["ad","ገንዘብ አግኝ"],["sex","ፖርኖ"]]],
 };
 const MOD_MULTI_TOKENS = [];
@@ -4173,7 +4237,8 @@ return null;
 }
 // Directed phrases added to Bloom pack (hashed, no plaintext) so
 // client precheck can hint before send; server verdict authoritative.
-const MOD_CONTEXT_BLOOM = ["你是卖的","他是卖的","她是卖的","出来卖的",
+const MOD_CONTEXT_BLOOM = ["鸡巴","骚逼","屌毛","逼毛","奶头","屁眼",
+"阴茎","阴道","龟头","装逼","撸管","口爆","你是卖的","他是卖的","她是卖的","出来卖的",
 "卖身的","卖笑的","你全家都是卖的","你有病吧","脑子有病","问候你全家"];
 const MOD_CARE_RE = /(我想自杀|我想死|我想去死|不想活了|我不想活|活不下去|活着没意思|想结束生命|结束自己的生命|自杀的念头|有自杀想法|想自残|我自残了|撑不下去想死|活不下去了)/;
 const MOD_METHOD_RE = /(自杀方法|如何自杀|怎么自杀|自杀教程|自杀方式|无痛自杀|上吊方法|割腕方法|跳楼方法|自杀工具|买安眠药自杀)/;
@@ -4331,6 +4396,61 @@ return null;
 const MOD_EN_RES = EN_TERMS.map(([category, term]) => ({
 category, term, compact: term.replace(/ /g, ""),
 re: new RegExp(`(^|[^a-z])${term.replace(/ /g, "[^a-z]+")}([^a-z]|$)`) }));
+
+// formal229 genital/anatomy context layer (113.4): direct slang
+// lives in MOD_GROUPS genital-* above; this layer owns formal
+// anatomy names, single-char 屌/逼/屄, ambiguous food/animal
+// words and pinyin initials. Medical/health/education context
+// allows formal names; bare, directed, sexual or identity-surface
+// use blocks. Points are always 0 (checkText) — block this item
+// only, never punish the account, never echo the term.
+const MOD_ANATOMY_RE = /(阴茎|阴道|阴唇|阴蒂|外阴|子宫|卵巢|输卵管|睾丸|阴囊|前列腺|龟头|乳头|乳房|肛门|生殖器|包皮|处女膜|精囊|尿道口|penis|vagina|clitoris|testicle|scrotum|prostate|nipple|anus)/;
+const MOD_MEDICAL_CTX_RE = /(医生|医院|检查|科普|健康|疾病|炎症|癌|筛查|手术|治疗|诊断|症状|疼痛|妇科|男科|泌尿|生殖健康|性教育|教材|解剖|生理|怀孕|分娩|哺乳|喂奶|乳腺|就医|门诊|体检|报告|发育|青春期|月经|避孕|妇产|儿科|护理|术后|感染|出血|肿块|囊肿|增生|萎缩|功能障碍)/;
+const MOD_SEXUAL_CTX_RE = /(摸|舔|插|吸|含|撸|揉|抓|抠|硬了|湿了|好湿|湿润|好痒|流水|发痒|好痒|想看|给我看|脱裤|露出来|大不大|小不小|爽|高潮|射|喷|叫床|做爱|性交|口交|肛交|自慰|手淫|勃起|充血)/;
+const MOD_PERSON_CTX_RE = /(你|他|她|你们|他们|她们|楼主|作者|主播|这女的|那女的|这男的|那男的|小姐姐|小哥哥|美女|帅哥|老婆|女朋友|男朋友)/;
+function genitalHit(compact, canon, rawLower, surface) {
+  const hit = (ruleId) => ({ term: "", category: "sex",
+    verdict: "block", ruleId, variant: "context" });
+  const identity = ["username", "profile", "bio", "search"]
+    .includes(surface);
+  for (const view of [compact, canon]) {
+    // Formal anatomy: medical context passes; directed/sexual/
+    // bare/identity use blocks.
+    if (MOD_ANATOMY_RE.test(view)) {
+      const medical = MOD_MEDICAL_CTX_RE.test(view);
+      const directed = !medical && MOD_PERSON_CTX_RE.test(view) &&
+        MOD_SEXUAL_CTX_RE.test(view);
+      if (directed || MOD_SEXUAL_CTX_RE.test(view) &&
+          !medical) return hit("genital-anatomy-context");
+      if (!medical && (identity ||
+          view.replace(MOD_ANATOMY_RE, "").length <= 2))
+        return hit("genital-anatomy-bare");
+    }
+    // Single-char organ profanity: standalone/repeated/directed/
+    // sexual/identity blocks; 逼迫/逼近/被逼/逼真 are whitelisted
+    // upstream and never reach here as a lone 逼.
+    if (/[屌屄]/.test(view)) return hit("genital-single-char");
+    if (/逼/.test(view) && (identity || view.length <= 3 ||
+        MOD_PERSON_CTX_RE.test(view) || MOD_SEXUAL_CTX_RE.test(view) ||
+        /(逼逼|逼了|逼啊|逼吧|逼呢|逼的|逼死|逼疯)/.test(view)))
+      return hit("genital-single-char");
+    // Ambiguous food/animal/tool words: only directed/sexual.
+    if (/(蛋蛋|菊花|木耳|鲍鱼|鸭子|锤子|桃子|馒头)/.test(view) &&
+        MOD_PERSON_CTX_RE.test(view) && MOD_SEXUAL_CTX_RE.test(view))
+      return hit("genital-ambiguous-context");
+    // Pinyin full forms of direct slang (also via pinyin AC).
+    if (/(jiba|caobi|ganbi|chabi|tianbi|naizi|piyan|guitou|yinmao|diaomao|saobi|chou bi)/.test(view.replace(/ /g, "")))
+      return hit("genital-pinyin");
+  }
+  // Initials jb/jj: exact or directed/sexual token only, so
+  // names/brands/models containing the letters pass.
+  if (/(^|[^a-z])(jb|jj)([^a-z]|$)/.test(rawLower) &&
+      (identity || rawLower.trim().length <= 4 ||
+       /(你|他|她|摸|舔|插|看|大|小|硬|爽)/.test(compact)))
+    return hit("genital-initials");
+  return null;
+}
+
 // ---- checkText: the one verdict function -------------------------
 function checkText({ surface = "comment", text = ""} = {}) {
 const raw = String(text?? "");
@@ -4370,7 +4490,10 @@ for (const [category, term] of EN_TERMS) {
 const re = new RegExp(`(^|[^a-z])${term.replace(/ /g, "[^a-z]+")}([^a-z]|$)`);
 if (re.test(rawLower) || compact === term.replace(/ /g, ""))
 hits.push({ term, category, verdict: "block",
-ruleId: category + "-en", variant: "en"});
+ruleId: ["dick","cock","pussy","clit","tits","boobs","cum",
+    "blowjob","handjob","cocksucker","suck my dick","big dick",
+    "wet pussy","masturbate","jerk off"].includes(term)
+    ? "genital-en" : category + "-en", variant: "en"});
 }
 const rawNorm = rawLower.normalize("NFD")
 .replace(/[\u0300-\u036f]/g, "").replace(/ß/g, "ss").replace(/ı/g, "i");
@@ -4423,6 +4546,8 @@ if (needle && (compact.includes(needle) ||
 canon.includes(modCanon(needle))))
 hits.push({...t, variant: "custom"});
 }
+const gHit = genitalHit(compact, canon, rawLower, surface);
+if (gHit) hits.push(gHit);
 const leaderHit = modLeaderHit(compact, canon, rawLower, pyStream);
 if (leaderHit) hits.push(leaderHit);
 const rank = (h) => (h.verdict === "block"? 3
@@ -4441,7 +4566,10 @@ return modResult("care", "care", "care-selfharm", 0);
 if (!top) return modResult("allow", "none", "allow", 0);
 const r = modResult(top.verdict, top.category,
 top.variant && top.variant!== "exact" &&!top.ruleId.endsWith(top.variant)
-? `${top.ruleId}-${top.variant}`: top.ruleId);
+? `${top.ruleId}-${top.variant}`: top.ruleId,
+// formal229: genital/anatomy hits block this item only —
+// 0 points, no discipline, whatever the surface.
+String(top.ruleId || "").startsWith("genital-") ? 0 : undefined);
 return r;
 }
 // ---- Bio / 个性签名 validation (formal158, sole owner) -----------
@@ -7989,7 +8117,7 @@ class PlazaRoom {
     let data;
     try { data = JSON.parse(String(raw)); } catch { return; }
     const text = String(data?.text || "").trim().slice(0, PLAZA_MAX_TEXT);
-    // formal228 plaza sticker from the same 200 formal library
+    // formal228 plaza sticker from the same 500 formal library
     // (bundle GIF path / rendered original dataURL / personal
     // favourite dataURL under the sender's rights declaration).
     const rawSticker = data?.sticker && typeof data.sticker === "object"
@@ -11485,7 +11613,7 @@ async function handleDm(req, env, url) {
       return json({ error: "关注后才能私信", code: "follow-first" }, 403);
     const cdDm = await moderationCooldown(env, me.id);
     if (cdDm.cooled) return cooldownJson(cdDm);
-    // Same moderation single owner as publish/comment (113.3).
+    // Same moderation single owner as publish/comment (113.4).
     // Founder/admin test hits are recorded 0-point exempt by
     // recordBlock — content still blocked, account never banned.
     let verdict;
@@ -14149,6 +14277,14 @@ async function handleOAuth(req, env, url, deps) {
     if (!name || name.length > 24)
       return json({ ok: false, code: "nickname_invalid",
         error: "昵称1-24个字" }, 400);
+    // formal229: claims-fallback nickname also passes checkText.
+    for (const [surface, value] of [["username", username],
+        ["profile", name]]) {
+      const v = checkText({ surface, text: value });
+      if (v.verdict === "block" || v.verdict === "suspect")
+        return json({ ok: false, code: "profile_blocked",
+          error: "这个名字含违规表达，换一个吧" }, 400);
+    }
     if (await deps.usernameTaken(env, username))
       return json({ ok: false, code: "username_taken",
         error: "这个用户名被占用了，换一个" }, 409);
