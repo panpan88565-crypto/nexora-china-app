@@ -5497,6 +5497,52 @@ function profileCountsFromRow(user, r = {}) {
     seedFollowers: pol.exempt ? 0 : seedFans,
     following: r.following || 0, mutual: r.mutual || 0 };
 }
+// formal234 P0 全站主页0000: local official/content accounts
+// （精选/市井/美食局/商城/团购/官方号/旅行号/公益/小助手） are
+// NOT DB users — /api/notify/stats used to 404 their ids and
+// 177 clients that entered via a search-history snapshot
+// (serverUser:true) painted liked 0 / following 0 / fans 1.
+// Server now derives their three counts itself, same formula
+// and scale snapshot as client counts.js officialProfileCounts
+// (bundled library 1532 audit formal234; keep the two in sync):
+// 获赞 = displayed-works like-sum (uncapped, 精选76266),
+// 粉丝 = scale-derived community base (<=2850 cap, 精选2742,
+// 市井2064) + real user_follows rows, 关注 = derived rows
+// count (<=2850). Community base is never claimed as real
+// people; realFollowers split stays explicit. Founder/小兰 DB
+// accounts never touch this table (2314/56, 51 unchanged).
+const OFFICIAL_PROFILE_STATS = {
+  "nexora-official": { username: "nexora", works: 83, likedTotal: 10822, fanBase: 1298, following: 29 },
+  "bot-lily": { username: "lilyShanhai", works: 17, likedTotal: 1104, fanBase: 170, following: 20 },
+  "bot-jingxuan": { username: "nexoraJingxuan", works: 136, likedTotal: 76266, fanBase: 2742, following: 30 },
+  "bot-shanhai": { username: "shanhaiTrip", works: 16, likedTotal: 2847, fanBase: 392, following: 17 },
+  "bot-shijing": { username: "shijingYanhuo", works: 206, likedTotal: 23433, fanBase: 2064, following: 38 },
+  "bot-yuanshan": { username: "yuanshanLetter", works: 22, likedTotal: 2633, fanBase: 372, following: 8 },
+  "nexora-meishi": { username: "nexoraMeishi", works: 46, likedTotal: 28628, fanBase: 2217, following: 33 },
+  "nexora-mall": { username: "nexoraMall", works: 122, likedTotal: 19224, fanBase: 1877, following: 36 },
+  "nexora-groupbuy": { username: "nexoraGroupbuy", works: 794, likedTotal: 130073, fanBase: 2850, following: 147 },
+  "assistant": { username: "nexoraAssistant", works: 0, likedTotal: 0, fanBase: 62, following: 9 },
+  "nexora-psa": { username: "nexoraGongyi", works: 15, likedTotal: 18528, fanBase: 1707, following: 28 },
+};
+const OFFICIAL_STATS_BY_ALIAS = Object.fromEntries(
+  Object.entries(OFFICIAL_PROFILE_STATS).flatMap(([id, v]) =>
+    [[id, { id, ...v }], [v.username, { id, ...v }]]));
+async function localOfficialStats(env, authorId) {
+  const row = OFFICIAL_STATS_BY_ALIAS[String(authorId || "")];
+  if (!row) return null;
+  let realFollowers = 0;
+  try {
+    const r = await env.DB.prepare(
+      "SELECT COUNT(*) n FROM user_follows WHERE account_id IN (?,?)")
+      .bind(row.id, row.username).first();
+    realFollowers = r?.n || 0;
+  } catch { /* table may not exist yet; base still answers */ }
+  return { likedTotal: row.likedTotal, views: 0,
+    followers: Math.min(2850, row.fanBase + realFollowers),
+    fanBase: row.fanBase, realFollowers, seedFollowers: 0,
+    following: Math.min(2850, row.following), mutual: 0,
+    works: row.works, officialLocal: true };
+}
 async function ownerCountPolicy(env, ownerId) {
   const u = await env.DB.prepare(
     "SELECT id,role,official_verified_at,official_badge_label FROM users WHERE id=?")
@@ -7173,16 +7219,24 @@ async function relationFor(env, me, accountId) {
       seedFollowingReal?.n || 0);
     out.seedFollowingReal = seedFollowingReal?.n || 0;
   } else if (!target) {
-    // formal218 local official/content account （精选 bot-jingxuan
-    // etc., not a DB user): 粉丝 = real user_follows rows only,
-    // 关注 = 0 (it follows nobody). 获赞 is the client's exact
-    // works like-sum. No hash popularity, no dash.
+    // formal231 v175 local official/content account （精选
+    // bot-jingxuan etc., not a DB user): formal218/219 zeroed
+    // display （粉丝只剩真实1/关注0/获赞0, founder真机174
+    // 怎么啥都又没了） — no rows were deleted. Restore the
+    // ORIGINAL deterministic base (seedDisplayCounts hash,
+    // pre-formal218 formula): 粉丝 = base + real user_follows
+    // rows （真实1叠加不覆盖基底， base never claimed as real
+    // people), 关注 = base (client generates exactly that
+    // many official/seed relation rows), 获赞 = client exact
+    // displayed-works like-sum.
     const realFans = await env.DB.prepare(
       "SELECT COUNT(DISTINCT user_id) n FROM user_follows WHERE account_id IN (?,?)")
       .bind(id, username || id).first().catch(() => ({ n: 0 }));
-    out.followers = realFans?.n || 0;
+    const base = seedDisplayCounts(id);
+    out.followers = base.followers + (realFans?.n || 0);
     out.realFollowers = realFans?.n || 0;
-    out.followingCount = 0;
+    out.fanBase = base.followers;
+    out.followingCount = base.following;
     out.localOfficial = true;
   }
   return out;
@@ -7448,7 +7502,18 @@ const notifRow = (r) => ({ id: r.id, type: r.type,
 
 async function handleNotify(req, env, url, ctx) {
   const p = url.pathname;
-  if (!p.startsWith("/api/notify/") || req.method === "OPTIONS") return null;
+  if (req.method === "OPTIONS") return null;
+  // formal234 public read-only profile stats for LOCAL official
+  // accounts only (derived counts, no personal data) so the
+  // three numbers are publicly verifiable; DB users still go
+  // through the authed /api/notify/stats path unchanged.
+  if (p === "/api/profile/stats" && req.method === "GET") {
+    const authorId = nclean(url.searchParams.get("authorId"), 64);
+    const stats = await localOfficialStats(env, authorId);
+    if (!stats) return json({ error: "用户不存在" }, 404);
+    return json({ ok: true, authorId, stats });
+  }
+  if (!p.startsWith("/api/notify/")) return null;
   await ensureNotify(env);
   // One-time stock alignment (secret-guarded, idempotent). Also
   // happens lazily on owner pulls; this is the explicit trigger.
@@ -7609,6 +7674,13 @@ async function handleNotify(req, env, url, ctx) {
   }
   if (p === "/api/notify/stats" && req.method === "GET") {
     const authorId = nclean(url.searchParams.get("authorId"), 64);
+    // formal234: local official id/username answers derived
+    // stats instead of 404 — restores 177 snapshot-path
+    // profiles （精选0/0/1 -> 76266/30/2742+real) pre-178.
+    if (authorId) {
+      const local = await localOfficialStats(env, authorId);
+      if (local) return json({ ok: true, stats: local });
+    }
     let user = me;
     if (authorId && authorId !== me.id && authorId !== me.username) {
       user = await env.DB.prepare(
@@ -7631,14 +7703,16 @@ async function handleNotify(req, env, url, ctx) {
         const realFans = await env.DB.prepare(
           "SELECT COUNT(DISTINCT user_id) n FROM user_follows WHERE account_id=?")
           .bind(authorId).first().catch(() => ({ n: 0 }));
-        const base = seed ? seedDisplayCounts(authorId)
-          : { followers: 0, following: 0 };
+        // formal231: local official base restored (same hash as
+        // client counts.js); 获赞 null = client displayed-works
+        // like-sum owns it (showcase-zero retired, founder v175).
+        const base = seedDisplayCounts(authorId);
         return json({ ok: true, stats: {
-          // formal219 showcase 获赞 = own works only = 0;
-          // creator official/seed null = client own-works sum.
-          likedTotal: SHOWCASE_OFFICIAL_IDS.has(authorId) ? 0 : null,
+          likedTotal: null,
           views: 0,
           followers: base.followers + (realFans?.n || 0),
+          realFollowers: realFans?.n || 0,
+          fanBase: base.followers,
           following: base.following, mutual: 0,
           seed, localOfficial } });
       }
