@@ -7248,14 +7248,57 @@ async function handleUserSearch(req, env, url) {
 // no users row and never fake a reply here — the assistant's labelled
 // AI reply stays a client concern until an AI wiring is approved.
 // A real-user peer gets a mirrored conversation row + unread count.
-//   GET  /api/dm/conversations -> {conversations:[{peer,lastText,lastAt,unread}]}
-//   GET  /api/dm/thread?peer=&limit=&before= -> {messages:[{id,mine,text,at}]}
-//   POST /api/dm/send {peer,text,clientId}   -> {ok,id,at} (idempotent)
-//   POST /api/dm/read {peer}                 -> {ok}
+//   GET  /api/dm/conversations -> {conversations:[{peer,peerAccount,
+//        lastText,lastAt,unread,pinned}], unreadTotal}
+//        (formal153: peerAccount is the whitelisted public view —
+//        name/avatar/badge, never email; the official AI assistant
+//        row is always present for every other user, pinned, so
+//        创始人/用户消息列表常驻小兰；she herself never sees herself)
+//   GET  /api/dm/thread?peer=&limit=&before= -> {messages:[{id,mine,
+//        text,at}], peerAccount, peerReadAt}
+//        (peerReadAt = when the peer last opened this thread;
+//        own messages with at<=peerReadAt render 对方已读）
+//   POST /api/dm/send {peer,text,clientId}   -> {ok,id,at,duplicate}
+//        (ok = 已送达服务端并落库；duplicate=true 是同 clientId
+//        重试命中既有行，不重复落库、不重复计未读）
+//   POST /api/dm/read {peer}                 -> {ok, readAt}
 
 
 
 
+
+
+// formal153: read_at is additive (migration 0007); the lazy ALTER
+// keeps an unmigrated D1 working, same pattern as verified_at.
+const dmSchemaDbs = new WeakSet();
+async function ensureDmSchema(env) {
+  if (!env?.DB || dmSchemaDbs.has(env.DB)) return;
+  try {
+    await env.DB.prepare(
+      "ALTER TABLE dm_conversations ADD COLUMN read_at INTEGER").run();
+  } catch {}
+  dmSchemaDbs.add(env.DB);
+}
+
+// DM peer public view, sole owner here: whitelisted fields only.
+// Never email / invite / gate state (account pub() carries email
+// for the owner session and must not leak to a DM peer).
+function dmPeerAccount(row) {
+  const id = row?.peer_id || row?.id || "";
+  if (!id) return null;
+  if (!row.name && !row.username)
+    return { id, name: "奈索拉用户", username: "", publicId: "",
+      avatar: "", bio: "", role: null, serverUser: true,
+      verified: false, selfieVerified: false, officialVerified: false,
+      officialBadgeLabel: null };
+  return { id, name: row.name || "奈索拉用户",
+    username: row.username || "", publicId: row.public_id || "",
+    avatar: row.avatar || "", bio: row.bio || "",
+    role: row.role || null, serverUser: true,
+    ...verificationPublicFields(row) };
+}
+const PEER_COLS = `u.name, u.username, u.public_id, u.avatar, u.bio,
+  u.role, u.official_verified_at, u.official_badge_label, u.verified_at`;
 
 const DM_OFFICIALS = ["assistant", "nexora-official", "bot-jingxuan"];
 const DM_MAX_TEXT = 1000, SEND_PER_MIN = 20;
@@ -7274,7 +7317,7 @@ async function allowed(env, me, peer) {
   const base = peer.startsWith("room-") ? peer.slice(5) : peer;
   const row = await env.DB.prepare(
     `SELECT (SELECT COUNT(*) FROM user_follows WHERE user_id=? AND account_id=?) f,
-            (SELECT COUNT(*) FROM dm_conversations WHERE user_id=? AND peer_id=?) c`)
+            (SELECT COUNT(*) FROM dm_conversations WHERE user_id=? AND peer_id=? AND last_at>0) c`)
     .bind(me.id, base, me.id, peer).first();
   return row.f > 0 || row.c > 0;
 }
@@ -7286,13 +7329,55 @@ async function handleDm(req, env, url) {
   if (!me) return json({ error: "未登录" }, 401);
   if (me.banned) return json({ error: "账号已被限制" }, 403);
 
+  await ensureDmSchema(env);
   if (p === "/api/dm/conversations" && req.method === "GET") {
     const rows = (await env.DB.prepare(
-      `SELECT peer_id peer, last_text lastText, last_at lastAt,
-              unread_count unread FROM dm_conversations
-       WHERE user_id=? ORDER BY last_at DESC LIMIT 200`)
+      `SELECT c.peer_id, c.last_text lastText, c.last_at lastAt,
+              c.unread_count unread,
+              (SELECT sender_id FROM dm_messages
+                WHERE (sender_id=c.user_id AND peer_id=c.peer_id)
+                   OR (sender_id=c.peer_id AND peer_id=c.user_id)
+                ORDER BY created_at DESC LIMIT 1) lastSender,
+              ${PEER_COLS}
+       FROM dm_conversations c LEFT JOIN users u ON u.id = c.peer_id
+       WHERE c.user_id=? AND (c.last_at>0 OR c.unread_count>0)
+       ORDER BY c.last_at DESC LIMIT 200`)
       .bind(me.id).all()).results;
-    return json({ ok: true, conversations: rows });
+    const conversations = rows.map((r) => ({
+      peer: r.peer_id, peerAccount: dmPeerAccount(r),
+      lastText: r.lastText || "", lastAt: r.lastAt || 0,
+      lastMine: r.lastSender === me.id,
+      unread: r.unread || 0, pinned: false }));
+    // formal153: the official AI assistant （小兰） is a permanent
+    // pinned row in every other user's message list — founder and
+    // ordinary users alike — even before the first message, so
+    // bug/maintenance DM has a visible door. An existing real
+    // conversation with her is pinned in place, never duplicated;
+    // she never gets a row pointing at herself. Ordinary-user
+    // follow-first rules are unchanged (she is official-verified,
+    // already DM-able before following).
+    const ai = await env.DB.prepare(
+      `SELECT id AS peer_id, name, username, public_id, avatar, bio,
+              role, official_verified_at, official_badge_label,
+              verified_at FROM users
+       WHERE official_verified_at IS NOT NULL
+         AND COALESCE(official_badge_label,'官方AI助手')='官方AI助手'
+       ORDER BY created_at ASC LIMIT 1`).first().catch(() => null);
+    if (ai && ai.peer_id !== me.id) {
+      const mine = conversations.find((c) => c.peer === ai.peer_id);
+      if (mine) {
+        mine.pinned = true;
+        conversations.splice(conversations.indexOf(mine), 1);
+        conversations.unshift(mine);
+      } else {
+        conversations.unshift({ peer: ai.peer_id,
+          peerAccount: dmPeerAccount(ai),
+          lastText: "审核、申诉、版本与 bug 问题都可以发给我。",
+          lastAt: 0, unread: 0, pinned: true });
+      }
+    }
+    return json({ ok: true, conversations,
+      unreadTotal: conversations.reduce((a, c) => a + (c.unread || 0), 0) });
   }
 
   if (p === "/api/dm/thread" && req.method === "GET") {
@@ -7312,7 +7397,22 @@ async function handleDm(req, env, url) {
       .all()).results;
     const messages = rows.reverse().map((r) => (
       { id: r.id, mine: r.sender === me.id, text: r.text, at: r.at }));
-    return json({ ok: true, peer, messages });
+    // formal153: fresh peer profile (real avatar/name/badge — the
+    // thread header and bubbles must not sit on a stale search
+    // payload or the default face) + peerReadAt for 对方已读.
+    // Seed/official peers have no users row: peerAccount null and
+    // the client keeps the account object it opened with.
+    const peerRow = await env.DB.prepare(
+      `SELECT id AS peer_id, name, username, public_id, avatar, bio,
+              role, official_verified_at, official_badge_label,
+              verified_at FROM users WHERE id=?`)
+      .bind(peer).first().catch(() => null);
+    const peerConv = await env.DB.prepare(
+      "SELECT read_at FROM dm_conversations WHERE user_id=? AND peer_id=?")
+      .bind(peer, me.id).first().catch(() => null);
+    return json({ ok: true, peer, messages,
+      peerAccount: peerRow ? dmPeerAccount(peerRow) : null,
+      peerReadAt: peerConv?.read_at || 0 });
   }
 
   if (p === "/api/dm/send" && req.method === "POST") {
@@ -7362,10 +7462,16 @@ async function handleDm(req, env, url) {
   if (p === "/api/dm/read" && req.method === "POST") {
     const body = await req.json().catch(() => ({}));
     if (!dmIdOk(body.peer)) return json({ error: "peer required" }, 400);
+    const readAt = Date.now();
+    // Upsert: opening a pinned row with no conversation row yet
+    // still records the read time the peer's 已读 state reads.
     await env.DB.prepare(
-      "UPDATE dm_conversations SET unread_count=0 WHERE user_id=? AND peer_id=?")
-      .bind(me.id, body.peer).run();
-    return json({ ok: true });
+      `INSERT INTO dm_conversations(user_id,peer_id,last_text,last_at,
+         unread_count,read_at) VALUES(?,?,NULL,0,0,?)
+       ON CONFLICT(user_id,peer_id) DO UPDATE SET
+         unread_count=0, read_at=excluded.read_at`)
+      .bind(me.id, body.peer, readAt).run();
+    return json({ ok: true, readAt });
   }
 
   return json({ error: "not found" }, 404);
