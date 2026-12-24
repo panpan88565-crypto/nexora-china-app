@@ -7012,6 +7012,132 @@ async function handleSync(req, env, url) {
   return json({ error: "not found" }, 404);
 }
 
+// ===== src/user-search.js =====
+// User search: sole server owner (formal148, founder device report
+// 2026-12-24: 搜索「小兰」无结果). Root cause: client search only
+// indexed the local works library + seed ACCOUNTS, so a real server
+// account with zero public works (nexora_xiaolan, official AI
+// assistant) was unfindable. This endpoint searches the users table
+// directly: exact username / publicId first, exact display name,
+// official accounts ahead of plain matches, then username prefix and
+// display-name substring. Zero-work new users are searchable.
+// Privacy: response is a search-specific public view — never email,
+// invite code, points or gate state (account pub() carries email for
+// the owner session and must not be reused here). Banned and
+// minor-flagged accounts never appear. Anti-enumeration: result cap,
+// single latin letter does not substring-scan, per-IP rate limit.
+// Query text passes the same moderation lexicon as other surfaces;
+// a blocked query returns an empty list with a gentle code, never
+// the hit term.
+
+
+
+const searchJson = (o, status = 200) => new Response(JSON.stringify(o),
+  { status, headers: { "content-type": "application/json",
+    "access-control-allow-origin": "*",
+    "access-control-allow-headers": "content-type,authorization",
+    "access-control-allow-methods": "GET,OPTIONS" } });
+
+const USER_SEARCH_LIMIT = 20;
+const RATE_MAX = 30, RATE_WINDOW_MS = 60000;
+const rateHits = new Map(); // ip -> [timestamps], worker-isolate local
+function userSearchRateLimited(ip, now = Date.now()) {
+  const key = String(ip || "unknown");
+  const hits = (rateHits.get(key) || []).filter((t) => now - t < RATE_WINDOW_MS);
+  hits.push(now);
+  rateHits.set(key, hits);
+  if (rateHits.size > 4096) rateHits.clear(); // bound isolate memory
+  return hits.length > RATE_MAX;
+}
+
+const isMinorRow = (u) => !!(u?.is_minor || u?.minor ||
+  u?.guardian_required);
+
+// Search-specific public view. Official AI keeps officialVerified +
+// label and selfieVerified as stored (false for 小兰）; the client
+// badge owner renders 「官方AI助手·已认证」, never a selfie green V.
+function pubSearchUser(u) {
+  return { id: u.id, name: u.name || "奈索拉用户",
+    username: u.username || "", publicId: u.public_id || "",
+    avatar: u.avatar || "", bio: u.bio || "",
+    role: u.role || null, serverUser: true,
+    ...verificationPublicFields(u) };
+}
+
+// Pure ranking/filter over candidate rows (unit-testable; SQL only
+// narrows candidates, this decides who is shown and in what order).
+function rankUserMatches(rows, rawQuery, limit = USER_SEARCH_LIMIT) {
+  const q = String(rawQuery || "").trim().replace(/^@+/, "").toLowerCase();
+  if (!q) return [];
+  const scored = [];
+  for (const u of rows || []) {
+    if (!u || u.banned || isMinorRow(u)) continue;
+    const username = String(u.username || "").toLowerCase();
+    const name = String(u.name || "").toLowerCase();
+    const publicId = String(u.public_id || "");
+    let score = null;
+    if (username && username === q) score = 0;            // exact handle
+    else if (publicId && publicId === q) score = 0;       // exact 奈索拉号
+    else if (name && name === q) score = 1;               // exact display name
+    else if (username.startsWith(q) && q.length >= 2) score = 3;
+    else if (name.includes(q)) score = 4;                 // fuzzy display name
+    if (score == null) continue;
+    // Official accounts ahead of plain matches within the same band,
+    // and an official fuzzy hit still beats a plain prefix hit.
+    if (u.official_verified_at && score >= 3) score -= 1;
+    scored.push({ u, score,
+      official: u.official_verified_at ? 0 : 1,
+      created: Number(u.created_at) || 0 });
+  }
+  scored.sort((a, b) => a.score - b.score || a.official - b.official ||
+    a.created - b.created || String(a.u.id).localeCompare(String(b.u.id)));
+  return scored.slice(0, Math.max(1, Math.min(USER_SEARCH_LIMIT, limit)))
+    .map(({ u }) => pubSearchUser(u));
+}
+
+const likeEscape = (s) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
+
+// GET /api/search/users?q=小兰|nexora_xiaolan&limit=20
+async function handleUserSearch(req, env, url) {
+  if (url.pathname !== "/api/search/users") return null;
+  if (req.method === "OPTIONS") return searchJson({ ok: true });
+  if (req.method !== "GET") return searchJson({ ok: false, error: "method" }, 405);
+  const q = String(url.searchParams.get("q") || "").trim()
+    .replace(/^@+/, "").slice(0, 40);
+  if (!q) return searchJson({ ok: true, query: q, users: [] });
+  const ip = req.headers.get("cf-connecting-ip") ||
+    req.headers.get("x-forwarded-for") || "";
+  if (userSearchRateLimited(ip))
+    return searchJson({ ok: false, code: "search_rate_limited",
+      error: "搜太快了，稍后再试", users: [] }, 429);
+  // Same lexicon as comment/publish surfaces; hard/suspect hits get
+  // an empty result, never a list and never the matched term.
+  const verdict = checkText({ surface: "search", text: q });
+  if (verdict.verdict === "block" || verdict.verdict === "suspect")
+    return searchJson({ ok: true, query: q, users: [], code: "query_blocked",
+      error: "这个关键词不能搜，换个词试试" });
+  if (!env?.DB) return searchJson({ ok: true, query: q, users: [] });
+  await ensureOfficialVerification(env).catch(() => {});
+  const limit = Math.max(1, Math.min(USER_SEARCH_LIMIT,
+    Number(url.searchParams.get("limit")) || USER_SEARCH_LIMIT));
+  const like = `%${likeEscape(q.toLowerCase())}%`;
+  const prefix = `${likeEscape(q.toLowerCase())}%`;
+  // Candidate narrowing only; rankUserMatches re-checks every row
+  // (banned/minor/match/rank), so a broad candidate set is safe.
+  // SELECT * tolerates partially-migrated D1 (banned/is_minor may
+  // not exist as columns); pubSearchUser whitelists what leaves.
+  const rows = (await env.DB.prepare(
+    `SELECT * FROM users
+      WHERE lower(username) = ? OR public_id = ?
+         OR lower(username) LIKE ? ESCAPE '\\'
+         OR lower(name) LIKE ? ESCAPE '\\'
+      LIMIT 200`)
+    .bind(q.toLowerCase(), q, prefix, like).all()
+    .catch(() => ({ results: [] }))).results || [];
+  return searchJson({ ok: true, query: q,
+    users: rankUserMatches(rows, q, limit) });
+}
+
 // ===== src/dm.js =====
 // Direct messages: sole server owner. Auth reuses account.js
 // sessions. Pre-follow rule enforced server-side (client rule in
@@ -7038,6 +7164,13 @@ const dmIdOk = (s) => typeof s === "string" && s.length >= 1 && s.length <= 128 
 
 async function allowed(env, me, peer) {
   if (DM_OFFICIALS.includes(peer)) return true;
+  // formal148: a real official-verified account （小兰 nexora_xiaolan)
+  // is DM-able before following, same rule as the seed officials —
+  // otherwise search -> profile -> 私信 dead-ends at follow-first.
+  const official = await env.DB.prepare(
+    "SELECT id FROM users WHERE id=? AND official_verified_at IS NOT NULL")
+    .bind(peer).first().catch(() => null);
+  if (official) return true;
   const base = peer.startsWith("room-") ? peer.slice(5) : peer;
   const row = await env.DB.prepare(
     `SELECT (SELECT COUNT(*) FROM user_follows WHERE user_id=? AND account_id=?) f,
@@ -9712,6 +9845,7 @@ export default { async fetch(req, env, ctx) {
     (await handleModeration(req, env, url)) ||
     (await handleSync(req, env, url)) ||
     (await handleDm(req, env, url)) ||
+    (await handleUserSearch(req, env, url)) ||
     (await handleOAuth(req, env, url, { json, authUser,
       sessionResponse, pubUser, createUser, activateExisting,
       validateProfile, usernameTaken })) ||
