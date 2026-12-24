@@ -5799,21 +5799,18 @@ async function applyBatch(env, work, s, now) {
       aggKey: `${owner}:${type}:${work.id}:b${s.batch_no}`, at: now });
   }
   // Follows: rarest conversion, real seed_follows rows so the
-  // follower count and the fans tab always agree.
-  let followsMade = 0, lastFollower = null;
+  // follower count and the fans tab always agree. formal165:
+  // EVERY new seed follower gets its own notification row (was:
+  // one aggregated row naming only the last actor, so the other
+  // seed followers had a relation but no clickable fans-tab row
+  // and follow-back could never show mutual for them).
+  let followsMade = 0;
   for (let i = 0; i < plan.follows; i++) {
     const actor = seedActorFor(work, "follow",
       (s.follows_gained || 0) + i * 13);
-    const ins = await env.DB.prepare(
-      `INSERT OR IGNORE INTO seed_follows(seed_id,user_id,work_id,created_at)
-       VALUES(?,?,?,?)`).bind(actor.id, owner, work.id, now)
-      .run();
-    if (dbChanged(ins)) { followsMade++; lastFollower = actor; }
+    if (await recordSeedFollow(env, { actor, ownerId: owner,
+      work, at: now })) followsMade++;
   }
-  if (followsMade && lastFollower) await notify(env, { userId: owner,
-    type: "follow", actor: { ...lastFollower, isSeed: true }, work,
-    aggCount: followsMade,
-    aggKey: `${owner}:follow:${work.id}:b${s.batch_no}`, at: now });
   const after = await bumpStats(env, work, {
     exposures: plan.exposures, views: plan.views,
     completes: plan.completes, likes: likeInc,
@@ -6329,6 +6326,98 @@ async function isBlocked(env, blockerId, blockedId) {
     return !!r;
   } catch { return false; }
 }
+// ---- formal165 seed mutual semantics (sole owner) -------------
+// Seed audience personas (seed-<idx>, server seedPersona) follow
+// real users via seed_follows; real users follow them back via
+// user_follows(account_id=seed-<idx>). The two directions live in
+// two tables, so the old mutual JOIN (user_follows self-join)
+// could never see a seed mutual: founder followed 阿哲凉3 back,
+// button said 已关注, mutual stayed 0 everywhere. Relation truth
+// is computed HERE once: following = my user_follows row,
+// followsMe = their user_follows row (real) or seed_follows row
+// (seed), mutual = both. Seeds are internal demo accounts
+// (seed:true); the client labels them 演示账号 and never lets
+// them fake a DM reply (dm.js seed_demo gate).
+function isSeedAccountId(id) {
+  const s = String(id || "");
+  const m = /^seed-(\d{1,4})$/.exec(s);
+  if (m) return Number(m[1]) < 3000;
+  const u = /^seeduser-(\d{1,4})$/.exec(s);
+  if (u) return Number(u[1]) < 3000;
+  return /^seed-[^\s/]{1,60}$/.test(s);
+}
+// Display base for seed profiles, byte-identical hash to client
+// counts.js seedProfileCounts. It is a demo popularity base, not
+// people: relationFor adds the EXACT real-user delta on top, so
+// follow-back moves 粉丝 by exactly +1 and unfollow by -1.
+function seedDisplayCounts(id) {
+  const h = nhash(String(id || ""));
+  return { followers: 120 + (h % 2200),
+    following: 3 + ((h >>> 7) % 60) };
+}
+async function relationFor(env, me, accountId) {
+  await ensureNotify(env);
+  const { id, username, target } = await resolveAccount(env, accountId);
+  const seed = !target && isSeedAccountId(id);
+  const aliases = [...new Set([id, username].filter(Boolean))];
+  const mine = await env.DB.prepare(
+    `SELECT COUNT(*) n FROM user_follows WHERE user_id=?
+     AND account_id IN (${aliases.map(() => "?").join(",")})`)
+    .bind(me.id, ...aliases).first().catch(() => ({ n: 0 }));
+  let followsMe = false;
+  if (target) {
+    const theirs = await env.DB.prepare(
+      `SELECT COUNT(*) n FROM user_follows WHERE user_id=?
+       AND account_id IN (?,?)`)
+      .bind(target.id, me.id, me.username || me.id)
+      .first().catch(() => ({ n: 0 }));
+    followsMe = (theirs?.n || 0) > 0;
+  } else if (seed) {
+    const theirs = await env.DB.prepare(
+      "SELECT COUNT(*) n FROM seed_follows WHERE seed_id=? AND user_id=?")
+      .bind(id, me.id).first().catch(() => ({ n: 0 }));
+    followsMe = (theirs?.n || 0) > 0;
+  }
+  const following = (mine?.n || 0) > 0;
+  const out = { accountId: id, seed, following, followsMe,
+    mutual: following && followsMe };
+  if (seed) {
+    const base = seedDisplayCounts(id);
+    const realFans = await env.DB.prepare(
+      "SELECT COUNT(DISTINCT user_id) n FROM user_follows WHERE account_id=?")
+      .bind(id).first().catch(() => ({ n: 0 }));
+    const seedFollowingReal = await env.DB.prepare(
+      "SELECT COUNT(*) n FROM seed_follows WHERE seed_id=?")
+      .bind(id).first().catch(() => ({ n: 0 }));
+    out.followers = base.followers + (realFans?.n || 0);
+    out.realFollowers = realFans?.n || 0;
+    // Following display never undercounts the real relations the
+    // seed actually holds; the hash base covers seed-seed follows.
+    out.followingCount = Math.max(base.following,
+      seedFollowingReal?.n || 0);
+    out.seedFollowingReal = seedFollowingReal?.n || 0;
+  }
+  return out;
+}
+// One seed->real follow: relation row + its OWN notification row
+// in the same step (never a notification without a relation, and
+// never a relation the fans tab cannot click). Idempotent: an
+// existing relation writes nothing and notifies nobody again.
+async function recordSeedFollow(env, { actor, ownerId,
+    work = null, at = Date.now(), initial = 0 } = {}) {
+  if (!actor?.id || !ownerId) return false;
+  await ensureNotify(env);
+  const ins = await env.DB.prepare(
+    `INSERT OR IGNORE INTO seed_follows(seed_id,user_id,work_id,
+     created_at,initial) VALUES(?,?,?,?,?)`)
+    .bind(actor.id, ownerId, work?.id || null, at, initial ? 1 : 0)
+    .run();
+  if (!dbChanged(ins)) return false;
+  await notify(env, { userId: ownerId, type: "follow",
+    actor: { ...actor, isSeed: true }, work, aggCount: 1,
+    aggKey: `${ownerId}:follow:seed:${actor.id}`, aggReset: true, at });
+  return true;
+}
 // One-time-in-effect alias migration, idempotent and cheap on the
 // small follows table: drop username rows that duplicate a
 // canonical row, then rewrite remaining username rows to users.id.
@@ -6521,9 +6610,12 @@ async function statsFor(env, user) {
      (SELECT COUNT(*) FROM user_follows WHERE user_id=?) following,
      (SELECT COUNT(*) FROM user_follows a JOIN user_follows b
         ON a.account_id=b.user_id AND b.account_id=a.user_id
+        WHERE a.user_id=?) +
+     (SELECT COUNT(*) FROM user_follows a JOIN seed_follows sf
+        ON sf.seed_id=a.account_id AND sf.user_id=a.user_id
         WHERE a.user_id=?) mutual`)
     .bind(user.id, user.id, user.id, user.id, user.username || "",
-      user.id, user.id, user.id, user.id).first().catch(() => ({}));
+      user.id, user.id, user.id, user.id, user.id).first().catch(() => ({}));
   return profileCountsFromRow(full, r || {});
 }
 // formal133 write-routing audit: ONE type->bucket map. Unread
@@ -7749,6 +7841,11 @@ async function handleSync(req, env, url) {
           await isBlocked(env, me.id, target.id))
         return json({ error: "暂时不能关注" }, 403);
     }
+    // formal165: a seed I blocked stays blocked (target is null
+    // for seeds, so the real-user gate above never saw them).
+    if (body.on && !target && isSeedAccountId(accountId) &&
+        await isBlocked(env, me.id, accountId))
+      return json({ error: "暂时不能关注" }, 403);
     const aliases = [...new Set([accountId, username,
       body.accountId].filter(Boolean))];
     const before = await env.DB.prepare(
@@ -7780,8 +7877,14 @@ async function handleSync(req, env, url) {
     // existing follow is not a new fan; unfollow withdraws).
     if (!!body.on !== existed)
       await notifyFollow(env, me, accountId, !!body.on);
+    // formal165: relation truth in the same response — follow-back
+    // of a seed fan returns mutual:true at once, so the button can
+    // paint 互关 without a second guess (seed followers = display
+    // base + exact real delta; realFollowers stays the raw rows).
+    const relation = await relationFor(env, me, accountId);
     return json({ ok: true, accountId, on: !!body.on,
-      followers: f?.n || 0 });
+      followers: relation.followers ?? (f?.n || 0),
+      realFollowers: f?.n || 0, relation });
   }
 
   // formal162 server block list: canonical ids, blocking also
@@ -7794,7 +7897,36 @@ async function handleSync(req, env, url) {
     await ensureNotify(env);
     const { id: accountId, username, target } =
       await resolveAccount(env, body.accountId);
-    if (!target || accountId === me.id)
+    if (accountId === me.id)
+      return json({ ok: true, accountId, on: !!body.on, ignored: true });
+    // formal165: blocking a seed demo account severs BOTH
+    // directions (my user_follows row + its seed_follows row) and
+    // withdraws its follow notification, so mutual/fans reconcile
+    // instead of a blocked seed still counting as 互关. Unblock
+    // removes only the block; relations are not resurrected.
+    if (!target && isSeedAccountId(accountId)) {
+      if (body.on) {
+        await env.DB.prepare(
+          `INSERT INTO user_blocks(user_id,blocked_id,created_at)
+           VALUES(?,?,?) ON CONFLICT(user_id,blocked_id) DO NOTHING`)
+          .bind(me.id, accountId, Date.now()).run();
+        await env.DB.prepare(
+          "DELETE FROM user_follows WHERE user_id=? AND account_id=?")
+          .bind(me.id, accountId).run().catch(() => {});
+        await env.DB.prepare(
+          "DELETE FROM seed_follows WHERE seed_id=? AND user_id=?")
+          .bind(accountId, me.id).run().catch(() => {});
+        await withdrawNotify(env, `${me.id}:follow:seed:${accountId}`);
+        await withdrawNotify(env, `${me.id}:follow:bf-fan-${accountId}`);
+      } else {
+        await env.DB.prepare(
+          "DELETE FROM user_blocks WHERE user_id=? AND blocked_id=?")
+          .bind(me.id, accountId).run();
+      }
+      return json({ ok: true, accountId, on: !!body.on, seed: true,
+        relation: await relationFor(env, me, accountId) });
+    }
+    if (!target)
       return json({ ok: true, accountId, on: !!body.on, ignored: true });
     if (body.on) {
       await env.DB.prepare(
@@ -7820,6 +7952,19 @@ async function handleSync(req, env, url) {
         .bind(me.id, accountId).run();
     }
     return json({ ok: true, accountId, on: !!body.on });
+  }
+
+  // formal165: one relation read for profile/search/DM surfaces.
+  // Seed fan who followed me + my follow-back = mutual, computed
+  // across seed_follows x user_follows in notify.js relationFor.
+  if (p === "/api/sync/relation" && req.method === "GET") {
+    const me = await authUser(env, req);
+    if (!me) return json({ error: "未登录" }, 401);
+    const accountId = url.searchParams.get("accountId") || "";
+    if (!syncIdOk(accountId)) return json({ error: "accountId invalid" }, 400);
+    await normalizeFollowAliases(env);
+    return json({ ok: true,
+      relation: await relationFor(env, me, accountId) });
   }
 
   if (p === "/api/sync/state" && req.method === "GET") {
@@ -8858,6 +9003,24 @@ async function ensureDmSchema(env) {
     await env.DB.prepare(
       "ALTER TABLE dm_conversations ADD COLUMN read_at INTEGER").run();
   } catch {}
+  // formal166: no DM indexes existed — thread pair lookup and the
+  // conversations lastSender subquery scanned dm_messages, growing
+  // slower with every message (founder: 私信加载不出来）. Additive,
+  // idempotent, once per isolate like the ALTER above.
+  for (const sql of [
+    // allowed() reads user_blocks in the same query as the allow
+    // paths; guarantee the table exists on a DB where notify's
+    // ensure has not run yet, or the whole check fails closed.
+    `CREATE TABLE IF NOT EXISTS user_blocks(
+       user_id TEXT NOT NULL,blocked_id TEXT NOT NULL,
+       created_at INTEGER,PRIMARY KEY(user_id,blocked_id))`,
+    `CREATE INDEX IF NOT EXISTS idx_dm_msg_pair
+       ON dm_messages(sender_id,peer_id,created_at DESC)`,
+    `CREATE INDEX IF NOT EXISTS idx_dm_conv_user
+       ON dm_conversations(user_id,last_at DESC)`,
+  ]) {
+    try { await env.DB.prepare(sql).run(); } catch {}
+  }
   dmSchemaDbs.add(env.DB);
 }
 
@@ -8887,37 +9050,53 @@ const PEER_COLS = `u.name, u.username, u.public_id, u.avatar, u.bio,
   u.background_url`;
 
 const DM_OFFICIALS = ["assistant", "nexora-official", "bot-jingxuan"];
+// formal165: seed demo accounts have no inbox and must never fake
+// a reply. DM to a seed is refused with a typed code so the client
+// routes the user to 小兰 (official AI assistant) instead of
+// storing a message nobody will ever read as if delivered to a
+// person. Official content bots (bot-*) are not seed peers here.
+const isSeedPeer = (peer) => {
+  const base = String(peer || "").startsWith("room-")
+    ? String(peer).slice(5) : String(peer || "");
+  return /^seed-\d{1,4}$/.test(base) ||
+    /^seeduser-\d{1,4}$/.test(base) ||
+    /^seed-[^\s/]{1,60}$/.test(base);
+};
+const seedDemoRefusal = () => json(
+  { error: "演示账号不能私信，有事私信小兰", code: "seed_demo",
+    redirect: "xiaolan" }, 403);
 const DM_MAX_TEXT = 1000, SEND_PER_MIN = 20;
 const dmIdOk = (s) => typeof s === "string" && s.length >= 1 && s.length <= 128 &&
   !/[\s\x00-\x1f]/.test(s);
 
 async function allowed(env, me, peer) {
   const base = peer.startsWith("room-") ? peer.slice(5) : peer;
-  // formal162: block beats every allow path incl. official —
-  // either side blocked -> no DM (existing thread too).
-  const blocked = await env.DB.prepare(
-    `SELECT COUNT(*) n FROM user_blocks
-     WHERE (user_id=? AND blocked_id=?) OR (user_id=? AND blocked_id=?)`)
-    .bind(me.id, base, base, me.id).first().catch(() => ({ n: 0 }));
-  if (blocked?.n) return false;
-  if (DM_OFFICIALS.includes(peer)) return true;
-  // formal148: a real official-verified account （小兰 nexora_xiaolan)
-  // is DM-able before following, same rule as the seed officials —
-  // otherwise search -> profile -> 私信 dead-ends at follow-first.
-  const official = await env.DB.prepare(
-    "SELECT id FROM users WHERE id=? AND official_verified_at IS NOT NULL")
-    .bind(peer).first().catch(() => null);
-  if (official) return true;
-  // follow row may be legacy username alias, accept both keys.
-  const peerUser = await env.DB.prepare(
-    "SELECT username FROM users WHERE id=?").bind(base)
-    .first().catch(() => null);
+  // formal166: one round trip instead of four sequential D1
+  // queries (block / official / peer username / follow+conv) on
+  // every thread open and every send. Semantics unchanged:
+  // formal162 block beats every allow path incl. official;
+  // formal148 official-verified （小兰） DM-able before following;
+  // follow row may be legacy username alias, accept both keys;
+  // existing conversation is never dropped.
   const row = await env.DB.prepare(
-    `SELECT (SELECT COUNT(*) FROM user_follows WHERE user_id=?
-              AND account_id IN (?,?)) f,
-            (SELECT COUNT(*) FROM dm_conversations WHERE user_id=? AND peer_id=? AND last_at>0) c`)
-    .bind(me.id, base, peerUser?.username || base, me.id, peer).first();
-  return row.f > 0 || row.c > 0;
+    `SELECT
+       (SELECT COUNT(*) FROM user_blocks
+         WHERE (user_id=? AND blocked_id=?)
+            OR (user_id=? AND blocked_id=?)) blocked,
+       (SELECT COUNT(*) FROM users
+         WHERE id=? AND official_verified_at IS NOT NULL) official,
+       (SELECT COUNT(*) FROM user_follows WHERE user_id=?
+          AND account_id IN (?, COALESCE(
+            (SELECT username FROM users WHERE id=?), ?))) follows,
+       (SELECT COUNT(*) FROM dm_conversations
+         WHERE user_id=? AND peer_id=? AND last_at>0) conv`)
+    .bind(me.id, base, base, me.id, peer,
+      me.id, base, base, base, me.id, peer)
+    .first().catch(() => null);
+  if (!row) return false;
+  if (row.blocked) return false;
+  if (DM_OFFICIALS.includes(peer)) return true;
+  return row.official > 0 || row.follows > 0 || row.conv > 0;
 }
 
 async function handleDm(req, env, url) {
@@ -8940,7 +9119,7 @@ async function handleDm(req, env, url) {
               ${PEER_COLS}
        FROM dm_conversations c LEFT JOIN users u ON u.id = c.peer_id
        WHERE c.user_id=? AND (c.last_at>0 OR c.unread_count>0)
-       ORDER BY c.last_at DESC LIMIT 200`)
+       ORDER BY c.last_at DESC LIMIT 100`)
       .bind(me.id).all()).results;
     const conversations = rows.map((r) => ({
       peer: r.peer_id, peerAccount: dmPeerAccount(r),
@@ -8982,36 +9161,61 @@ async function handleDm(req, env, url) {
   if (p === "/api/dm/thread" && req.method === "GET") {
     const peer = url.searchParams.get("peer") || "";
     if (!dmIdOk(peer)) return json({ error: "peer required" }, 400);
+    if (isSeedPeer(peer)) return seedDemoRefusal();
     if (!(await allowed(env, me, peer)))
       return json({ error: "关注后才能私信", code: "follow-first" }, 403);
-    const limit = Math.min(200, Math.max(1, Number(url.searchParams.get("limit")) || 100));
+    // formal166: first screen 50, cursor pages older history.
+    // Composite (created_at,rowid) cursor: a bare before=<ms>
+    // skipped same-millisecond messages at page boundaries, and
+    // ordering by text id scrambled same-ms send order (sender
+    // prefix dominates). rowid = insertion order. Fetch limit+1
+    // to answer hasMore without a COUNT.
+    const limit = Math.min(100,
+      Math.max(1, Number(url.searchParams.get("limit")) || 50));
     const before = Number(url.searchParams.get("before")) || null;
+    const beforeId = Number(url.searchParams.get("beforeId")) || 0;
+    const cursor = before
+      ? (beforeId
+        ? "AND (created_at<? OR (created_at=? AND rowid<?))"
+        : "AND created_at<?")
+      : "";
     const rows = (await env.DB.prepare(
-      `SELECT client_id id, sender_id sender, text, created_at at
+      `SELECT rowid AS rid, client_id, sender_id sender, text,
+              created_at at
        FROM dm_messages
        WHERE ((sender_id=? AND peer_id=?) OR (sender_id=? AND peer_id=?))
-         ${before ? "AND created_at<?" : ""}
-       ORDER BY created_at DESC LIMIT ?`)
-      .bind(...[me.id, peer, peer, me.id, ...(before ? [before] : []), limit])
+         ${cursor}
+       ORDER BY created_at DESC, rowid DESC LIMIT ?`)
+      .bind(...[me.id, peer, peer, me.id,
+        ...(before ? (beforeId ? [before, before, beforeId] : [before])
+          : []),
+        limit + 1])
       .all()).results;
-    const messages = rows.reverse().map((r) => (
-      { id: r.id, mine: r.sender === me.id, text: r.text, at: r.at }));
+    const hasMore = rows.length > limit;
+    const page = rows.slice(0, limit).reverse();
+    const messages = page.map((r) => (
+      // id stays client_id (pending-bubble dedupe); cid is the
+      // rowid the composite cursor compares against.
+      { id: r.client_id, cid: r.rid, mine: r.sender === me.id,
+        text: r.text, at: r.at }));
     // formal153: fresh peer profile (real avatar/name/badge — the
     // thread header and bubbles must not sit on a stale search
     // payload or the default face) + peerReadAt for 对方已读.
     // Seed/official peers have no users row: peerAccount null and
     // the client keeps the account object it opened with.
+    // formal166: peer row + peer read_at in ONE query (was two
+    // sequential round trips per thread open / poll).
     const peerRow = await env.DB.prepare(
       `SELECT id AS peer_id, name, username, public_id, avatar, bio,
               role, official_verified_at, official_badge_label,
-              verified_at, background_url FROM users WHERE id=?`)
-      .bind(peer).first().catch(() => null);
-    const peerConv = await env.DB.prepare(
-      "SELECT read_at FROM dm_conversations WHERE user_id=? AND peer_id=?")
-      .bind(peer, me.id).first().catch(() => null);
-    return json({ ok: true, peer, messages,
+              verified_at, background_url,
+              (SELECT read_at FROM dm_conversations
+                WHERE user_id=? AND peer_id=?) peer_read_at
+       FROM users WHERE id=?`)
+      .bind(peer, me.id, peer).first().catch(() => null);
+    return json({ ok: true, peer, messages, hasMore,
       peerAccount: peerRow ? dmPeerAccount(peerRow) : null,
-      peerReadAt: peerConv?.read_at || 0 });
+      peerReadAt: peerRow?.peer_read_at || 0 });
   }
 
   if (p === "/api/dm/send" && req.method === "POST") {
@@ -9023,6 +9227,7 @@ async function handleDm(req, env, url) {
     if (!dmIdOk(peer) || peer === me.id) return json({ error: "peer invalid" }, 400);
     if (!text || text.length > DM_MAX_TEXT)
       return json({ error: "text required, max 1000 chars" }, 400);
+    if (isSeedPeer(peer)) return seedDemoRefusal();
     const gate = emailGateBlocked(env, me, "dm",
       { privileged: await isPrivilegedAccount(env, me.id).catch(() => false) });
     if (gate) return json(gate, 403);
