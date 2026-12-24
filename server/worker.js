@@ -8,6 +8,24 @@
 // Secrets/vars: see SECRETS.md beside this file. No secret values
 // are embedded in this file.
 
+// ===== src/db-changes.js =====
+// D1 result shape: sole owner (formal144 health B2).
+// Production D1 run() resolves {success, meta:{changes,...}};
+// node:sqlite (tests / other drivers) resolves {changes,...}.
+// Reading meta.changes directly silently misjudges the second
+// shape as "0 rows changed" — atomic claims then fail and
+// inserts look ignored. Every server module reads row-change
+// counts through here, never meta.changes inline. A result
+// with NEITHER field is unknown, not zero: claim checks fail
+// closed via dbChanged, race checks pass fallback 1 so only an
+// explicit 0 counts as "another writer won".
+function dbChanges(result, fallback = 0) {
+  const n = result?.meta?.changes ?? result?.changes;
+  return Number.isFinite(Number(n)) && n != null
+    ? Number(n) : fallback;
+}
+const dbChanged = (result) => dbChanges(result) > 0;
+
 // ===== src/storage.js =====
 // Storage: sole owner for every registered private bucket (formal45+).
 // All warehouses connect through this one gateway/table/signer:
@@ -931,7 +949,7 @@ async function claimRow(env, row, via, now) {
   const r = await env.DB.prepare(`UPDATE email_activation_requests
     SET consumed_at=?,consumed_via=? WHERE id=? AND consumed_at IS NULL`)
     .bind(now, via, row.id).run();
-  return (r?.meta?.changes ?? r?.changes ?? 0) > 0;
+  return (dbChanges(r)) > 0;
 }
 async function unclaimActivation(env, id) {
   await env.DB.prepare(`UPDATE email_activation_requests
@@ -1096,7 +1114,7 @@ async function revokeInviteCodes(env, { channel, label,
       label || null, label || null).run();
   await logActivation(env, { event: "invite_revoked",
     channel: channel || null, detail: label || "", now });
-  return r?.meta?.changes ?? r?.changes ?? 0;
+  return dbChanges(r);
 }
 async function claimInviteCode(env, code, now = Date.now()) {
   await ensureEmailVerification(env);
@@ -1115,7 +1133,7 @@ async function claimInviteCode(env, code, now = Date.now()) {
     SET uses=uses+1 WHERE id=? AND revoked_at IS NULL
     AND uses<max_uses AND (expires_at IS NULL OR expires_at>?)`)
     .bind(row.id, now).run();
-  if (!((r?.meta?.changes ?? r?.changes ?? 0) > 0))
+  if (!((dbChanges(r)) > 0))
     return { ok: false, code: "invite_used_up", status: 410,
       error: "邀请码次数用完了" };
   return { ok: true, invite: row };
@@ -1184,6 +1202,59 @@ async function qrSessionStatus(env, token, now = Date.now()) {
     emailMasked: maskEmail(row.email) };
 }
 
+// ===== src/admin-auth.js =====
+// formal144 admin-auth: sole owner for admin secret channels.
+// MEDIA_UPLOAD_SECRET is write-only in the Cloudflare console and
+// cannot be read back, and rotating it would break media upload,
+// maintenance and email-code HMAC channels that share it. So admin
+// interfaces additionally accept an independent, temporary ops
+// secret: env.ADMIN_OPS_SECRET via header x-admin-ops-secret,
+// equal in power for admin endpoints only, unset = channel closed
+// (401). Intended flow: set a random ADMIN_OPS_SECRET in the
+// console, call create-official/login-code, delete the variable
+// immediately. The value never enters reports, chat, code or
+// audit rows — audit records only the channel type
+// ("ops-secret" / "media-secret"). Storage upload and internal
+// job channels keep MEDIA_UPLOAD_SECRET only; the ops secret does
+// not gain media-upload or HMAC powers.
+const timingSafeEq = (got, want) => {
+  if (!want || !got) return false;
+  let diff = got.length ^ want.length;
+  for (let i = 0; i < Math.max(got.length, want.length); i++)
+    diff |= (got.charCodeAt(i) || 0) ^ (want.charCodeAt(i) || 0);
+  return diff === 0;
+};
+// Returns "ops-secret" | "media-secret" | null.
+function adminAuthChannel(req, env) {
+  if (env?.ADMIN_OPS_SECRET && timingSafeEq(
+      req.headers.get("x-admin-ops-secret") || "",
+      env.ADMIN_OPS_SECRET)) return "ops-secret";
+  if (env?.MEDIA_UPLOAD_SECRET && timingSafeEq(
+      req.headers.get("x-media-upload-secret") || "",
+      env.MEDIA_UPLOAD_SECRET)) return "media-secret";
+  return null;
+}
+const adminSecretOk = (req, env) =>
+  adminAuthChannel(req, env) !== null;
+// True when at least one admin secret channel is wired; endpoints
+// fail closed (503 admin not wired) only when neither is set.
+const adminChannelWired = (env) =>
+  Boolean(env?.MEDIA_UPLOAD_SECRET || env?.ADMIN_OPS_SECRET);
+
+// formal144 R1 audit actor naming, single definition:
+// secret channels are exactly "ops-secret" | "media-secret";
+// a privileged session is "<role>:<userId>" (founder/admin/...).
+// Legacy labels "secret-admin"/"admin-secret" are retired —
+// historical audit rows with those values mean the media-secret
+// channel. Unknown/internal callers fall back to media-secret,
+// never a third spelling.
+const ADMIN_ACTOR_CHANNELS = ["ops-secret", "media-secret"];
+const ADMIN_ACTOR_FALLBACK = "media-secret";
+function adminActorLabel(req, env, me = null) {
+  if (me?.id && me?.role) return `${me.role}:${me.id}`;
+  return adminAuthChannel(req, env) || ADMIN_ACTOR_FALLBACK;
+}
+
 // ===== src/official-verification.js =====
 // formal141: official AI verification, separate from selfie verification.
 // Principle: an official AI assistant never submits a generated face or
@@ -1237,7 +1308,7 @@ async function revokeOfficialAiBadge(env, userId, actor, reason) {
      (id,target_user_id,action,label,actor,reason,created_at)
      VALUES(?,?,?,?,?,?,?)`)
     .bind(crypto.randomUUID(), userId, "revoke", null,
-      String(actor || "secret-admin").slice(0, 128),
+      String(actor || "media-secret").slice(0, 128),
       String(reason || "role demoted").slice(0, 200), Date.now()).run()
     .catch(() => {});
   return true;
@@ -1291,6 +1362,7 @@ function selfieGateDecision(user) {
     error: "完成自拍认证后可使用此功能" };
 }
 
+
 const officialJson = (o, status = 200) => new Response(JSON.stringify(o),
   { status, headers: { "content-type": "application/officialJson" } });
 
@@ -1311,8 +1383,8 @@ function createOfficialVerificationHandler({ authUser } = {}) {
     if (url.pathname !== "/api/account/admin/official-verification")
       return null;
     if (req.method !== "POST") return officialJson({ ok: false }, 405);
-    const secretOk = !!env?.MEDIA_UPLOAD_SECRET &&
-      req.headers.get("x-media-upload-secret") === env.MEDIA_UPLOAD_SECRET;
+    const secretChannel = adminAuthChannel(req, env);
+    const secretOk = secretChannel !== null;
     const actor = authUser ? await authUser(env, req).catch(() => null) : null;
     if (actor && !isPrivileged(actor))
       return officialJson({ ok: false, code: "forbidden",
@@ -1369,7 +1441,7 @@ function createOfficialVerificationHandler({ authUser } = {}) {
        VALUES(?,?,?,?,?,?,?)`)
       .bind(crypto.randomUUID(), target.id, action,
         action === "grant" ? label : null,
-        actor ? `${actor.role}:${actor.id}` : "secret-admin",
+        actor ? `${actor.role}:${actor.id}` : secretChannel,
         String(body.reason || "").slice(0, 200) || null, now).run();
     const fresh = await env.DB.prepare("SELECT * FROM users WHERE id=?")
       .bind(target.id).first();
@@ -1382,6 +1454,8 @@ function createOfficialVerificationHandler({ authUser } = {}) {
 // Account server: single owner for register/login-sync/session/archive.
 // Compatible with existing D1 users/sessions/refresh_tokens/account_archives
 // and PBKDF2-SHA256 100k password hashes. No per-request DDL.
+
+
 
 
 
@@ -1551,28 +1625,68 @@ async function loadArchive(env, user) {
   return restored;
 }
 // Own works + real comment counts: reinstall must show them again.
-// Tables may not exist on an unmigrated D1: fail-soft to empty.
-async function ownWorks(env, uid) {
-  try {
-    // formal128: full media fields — the old column list omitted
-    // media_keys/music/provider/visibility, so an approved image
-    // work reached the client with no cover and no kind evidence
-    // and the own-profile grid could not render it.
+// formal144 health B1: the old SELECT hard-coded columns a
+// partially-migrated D1 may lack; one missing column threw the
+// whole query and the catch silently returned works:[] — the
+// user's works looked deleted. Now: ensure every selected
+// column (additive ALTER, cached per DB), full query, and on
+// any failure degrade to base columns with worksDegraded:true
+// so the client can say "没拉全" instead of showing an empty
+// profile. Empty+degraded only when even base columns fail.
+const OWN_WORK_COLS = [
+  ["desc", "TEXT"], ["topic", "TEXT"], ["tags", "TEXT"],
+  ["visibility", "TEXT"], ["featured", "INTEGER DEFAULT 0"],
+  ["media_key", "TEXT"], ["media_keys", "TEXT"],
+  ["cover_key", "TEXT"], ["media_type", "TEXT"],
+  ["provider", "TEXT"], ["music", "TEXT"], ["city", "TEXT"],
+  ["reject_reason", "TEXT"], ["created_at", "INTEGER"]];
+const ownWorksEnsuredDbs = new WeakSet();
+async function ensureOwnWorkCols(env) {
+  if (ownWorksEnsuredDbs.has(env.DB)) return;
+  try { await env.DB.prepare(`CREATE TABLE IF NOT EXISTS user_works(
+    id TEXT PRIMARY KEY,user_id TEXT NOT NULL,title TEXT,desc TEXT,
+    topic TEXT,tags TEXT,visibility TEXT,featured INTEGER DEFAULT 0,
+    media_key TEXT,media_keys TEXT,cover_key TEXT,media_type TEXT,
+    provider TEXT,music TEXT,city TEXT,reject_reason TEXT,
+    status TEXT DEFAULT 'uploading',created_at INTEGER)`).run();
+  } catch {}
+  for (const [col, type] of OWN_WORK_COLS) {
     try { await env.DB.prepare(
-      "ALTER TABLE user_works ADD COLUMN reject_reason TEXT").run();
-    } catch {}
+      `ALTER TABLE user_works ADD COLUMN ${col} ${type}`).run();
+    } catch {} // column already exists
+  }
+  ownWorksEnsuredDbs.add(env.DB);
+}
+async function ownWorks(env, uid) {
+  const counts = async () => {
+    const c = await env.DB.prepare(
+      `SELECT SUM(kind='comment') comments, SUM(kind='danmaku') danmaku
+       FROM sync_posts WHERE user_id=?`).bind(uid).first()
+      .catch(() => null);
+    return { comments: c?.comments || 0, danmaku: c?.danmaku || 0 };
+  };
+  try {
+    await ensureOwnWorkCols(env);
     const rows = (await env.DB.prepare(
       `SELECT id,title,desc,topic,tags,status,visibility,featured,
         media_key,media_keys,cover_key,media_type,provider,music,
         city,reject_reason,created_at
        FROM user_works WHERE user_id=? ORDER BY created_at DESC LIMIT 200`)
       .bind(uid).all()).results || [];
-    const c = await env.DB.prepare(
-      `SELECT SUM(kind='comment') comments, SUM(kind='danmaku') danmaku
-       FROM sync_posts WHERE user_id=?`).bind(uid).first().catch(() => null);
-    return { works: rows, comments: c?.comments || 0, danmaku: c?.danmaku || 0 };
-  } catch { return { works: [], comments: 0, danmaku: 0,
-    worksDegraded: true }; }
+    return { works: rows, ...(await counts()) };
+  } catch {
+    try {
+      const rows = (await env.DB.prepare(
+        `SELECT id,title,status,created_at FROM user_works
+         WHERE user_id=? ORDER BY created_at DESC LIMIT 200`)
+        .bind(uid).all()).results || [];
+      return { works: rows, ...(await counts()),
+        worksDegraded: true };
+    } catch {
+      return { works: [], comments: 0, danmaku: 0,
+        worksDegraded: true };
+    }
+  }
 }
 
 // ---- formal140 activation finalize (account single owner) ------
@@ -1643,9 +1757,9 @@ async function activateExistingUser(env, u, { method, verified,
     .bind(u.id).first();
 }
 function adminAuthorized(req, env, me = null) {
-  const secret = req.headers.get("x-media-upload-secret") || "";
-  if (env.MEDIA_UPLOAD_SECRET && secret === env.MEDIA_UPLOAD_SECRET)
-    return true;
+  // formal144: media secret OR independent temporary ops secret
+  // (admin-auth single owner); channel type goes to audit actor.
+  if (adminAuthChannel(req, env)) return true;
   return ["founder","admin","super_admin","superadmin"]
     .includes(String(me?.role || "").toLowerCase());
 }
@@ -1766,7 +1880,7 @@ async function accountAdminAudit(env, actor, action, targetUserId,
       (id,actor,action,target_user_id,detail,created_at)
       VALUES(?,?,?,?,?,?)`).bind(
       "aaa-" + hex(crypto.getRandomValues(new Uint8Array(8))),
-      String(actor || "secret-admin").slice(0, 128), action,
+      String(actor || "media-secret").slice(0, 128), action,
       targetUserId || null, String(detail || "").slice(0, 300),
       Date.now()).run();
   } catch {}
@@ -1799,7 +1913,7 @@ async function requireAdminChannel(req, env) {
   if (!adminAuthorized(req, env, me))
     return { error: json({ ok: false, code: "admin_unauthorized",
       error: "需要管理员权限" }, 401) };
-  return { me, actor: me ? `${me.role}:${me.id}` : "secret-admin" };
+  return { me, actor: adminActorLabel(req, env, me) };
 }
 async function findUserByRef(env, body) {
   if (body.userId)
@@ -2353,7 +2467,7 @@ async function handleAccount(req, env, url) {
       SET consumed_at=?,consumed_via='used',used_at=?
       WHERE id=? AND consumed_at IS NULL`)
       .bind(now, now, row.id).run();
-    if (!claim?.meta?.changes) return invalid();
+    if (!dbChanged(claim)) return invalid();
     await accountAdminAudit(env, "login-code", "login-code-used",
       u.id, "");
     const archive = await loadArchive(env, u);
@@ -2445,7 +2559,7 @@ async function handleAccount(req, env, url) {
       `UPDATE refresh_tokens SET revoked_at=?,last_used_at=?
        WHERE token_hash=? AND revoked_at IS NULL`)
       .bind(Date.now(), Date.now(), await sha256(rt)).run();
-    if (!claim?.meta?.changes) return json({ error: "未登录" }, 401);
+    if (!dbChanged(claim)) return json({ error: "未登录" }, 401);
     return json({ ok: true, ...(await issue(env, row.id)), user: pub(row, env) });
   }
   if (p === "/api/account/logout" && req.method === "POST") {
@@ -2495,7 +2609,8 @@ const authUser = auth;
 
 
 
-const LEXICON_VERSION = "113.2"; // formal138: founder/admin test exemption (block unchanged, no points)
+
+const LEXICON_VERSION = "113.3"; // formal142: context-composition layer (directed insinuation); 138 exemption unchanged
 
 // ---- Category scoring (founder table) ---------------------------
 const MOD_POINTS = { profanity: 2, sensitive: 2, danger: 2,
@@ -2733,7 +2848,8 @@ const MOD_WHITELIST = ["哈哈你个小傻瓜","哈哈你个傻瓜","你个小�
   "打击电信诈骗","反赌博宣传","赌博害人","色情信息举报","举报色情","举报赌博",
   "举报诈骗","举报刷单","举报传销","反邪教宣传","抵制法轮功","打击法轮功",
   "法轮功是邪教","抵制辱华","反对辱华","国家主席发表新年贺词","新闻联播报道了会议",
-  "历史课讲近代史","性教育","生殖健康","妇科检查","男科检查"];
+  "历史课讲近代史","性教育","生殖健康","妇科检查","男科检查","卖淫案件","嫖娼案件",
+  "打击卖淫嫖娼","新闻报道卖淫","警方通报卖淫","卖淫嫖娼案件","卖身契","旧制度","你妈喊你回家吃饭"];
 
 // ---- Normalization ----------------------------------------------
 // Traditional -> simplified (common chars appearing in lexicon).
@@ -3045,6 +3161,93 @@ category: "ad", verdict: "block", ruleId: "ad-diversion"},
 { re: /(加微信|加vx|加wx|私聊|扫码).{0,8}(赚钱|返利|领取|下单|兼职|日结)/,
 category: "ad", verdict: "block", ruleId: "ad-diversion"},
 ];
+
+// ---- Context-composition layer (formal142) ----------------------
+// Founder rule: harmless single words composed by sentence context
+// into directed derogatory insinuation count as violations.
+// Division of labour: lexicon layer above owns standalone terms;
+// this layer owns person/group subject + insinuating predicate
+// composition only. Bare "卖的" is NOT a lexicon term (product
+// talk must pass). Runs on compact (space/punct stripped, trad
+// folded) + canon (homophone folded: 迈->卖, 泥->你) views.
+// Scoring: attack/discrimination = 15 pts (formal137 gradient);
+// privileged accounts blocked with 0 pts via formal138 downstream.
+// Message is the generic category line; matched term never shown.
+const MOD_PERSON = "(?:你们|他们|她们|你妈|你爸|你娘|你爹|你姐|你妹|你女儿|你儿子|你老婆|你媳妇|你全家|他妈|她妈|他姐|她姐|他妹|她妹|楼主|作者|主播|这女的|那女的|这男的|那男的|这人|那人|这家伙|这货|妳|你|他|她)";
+// Product-object lookahead: "卖的衣服/卖的瓜/卖的多少钱" is commerce.
+const MOD_GOODS = "(?!衣服|鞋|瓜|菜|东西|货|房子|房|车|票|书|花|水果|茶|酒|肉|鱼|手机|电脑|包包|包|手表|表|化妆品|玩具|家具|电器|首饰|眼镜|帽子|裤子|裙子|吃的|喝的|用的|玩的|看的|这个|那个|什么|多少钱|贵|便宜)";
+const MOD_SEX_PRED = `(?:[卖麦迈][的得]${MOD_GOODS}|卖身的|卖笑的|陪睡的|站街的)`;
+const MOD_META_RE = /(这句话|这种话|这种说法|是辱骂|属于辱骂|很伤人|不要这样说|不能这样骂|不要这样骂)/;
+const MOD_MEDICAL_RE = /(治疗|确诊|患者|科普|康复|医院|医生|诊断|民间说法)/;
+const MOD_NEWS_RE = /(新闻|报道|案件|警方|法院|历史|小说|电影|被迫|受害|旧制度)/;
+const MOD_CONTEXT_RULES = [
+// Sex insinuation, directed: person + copula + 卖的/卖身的/...
+{ re: new RegExp(`${MOD_PERSON}(?:真|就|还|也|肯定|绝对)?(?:是|是个|就是|真是个|都是|全是)(?:出来)?${MOD_SEX_PRED}`),
+category: "attack", ruleId: "attack-sex-insinuation" },
+// Same without copula, only sentence-final / particle-final so
+// "她卖的衣服很好看" "你卖的真贵" (product) stay allowed.
+{ re: new RegExp(`${MOD_PERSON}(?:个|这)?(?:出来)?${MOD_SEX_PRED}(?:$|吧|啊|呀|呢)`),
+category: "attack", ruleId: "attack-sex-insinuation" },
+// 出来卖的 standalone or directed; 出来卖瓜 etc. excluded by goods.
+{ re: new RegExp(`(?:出来|出去)[卖麦迈](?:[的得]${MOD_GOODS}|吧|啊|$)`),
+category: "attack", ruleId: "attack-sex-insinuation" },
+// Reply-context standalone insinuation (points at comment author).
+{ re: /^(?:[卖麦迈]的吧|卖身的|卖笑的|陪睡的|站街的|接客的|有病吧|脑子有病)$/,
+category: "attack", ruleId: "attack-reply-insinuation" },
+// 卖身的/卖笑的 non-directed; news/history/fiction context allowed.
+{ re: /(?:卖身|卖笑)[的得](?!契|艺人)/, guard: "news",
+category: "attack", ruleId: "attack-sex-insinuation" },
+// Pinyin / mixed-script directed variants (mai de cautious:
+// person subject in pinyin or mixed form required, bare maide passes).
+{ re: /(?:^|[^a-z])(?:ni|ta)shimai(?:de)?(?![a-z])|chulaimai(?:de)?(?![a-z])/,
+category: "attack", ruleId: "attack-sex-insinuation-pinyin" },
+{ re: new RegExp(`(?:你|他|她)shi[卖麦迈][的得]|(?:ni|ta)是[卖麦迈][的得]`),
+category: "attack", ruleId: "attack-sex-insinuation-pinyin" },
+// Directed solicitation insinuation.
+{ re: new RegExp(`${MOD_PERSON}.{0,3}(?:多少钱一晚|一晚多少钱|出台吗|站街吗|接客吗)`),
+category: "attack", ruleId: "attack-sex-insinuation" },
+// Group stereotype composition beyond MOD_RULES predicates.
+{ re: /(河南|东北|广东|广西|四川|湖南|湖北|山东|山西|河北|安徽|江苏|浙江|福建|江西|陕西|甘肃|云南|贵州|新疆|西藏|内蒙古|北京|上海|天津|重庆|香港|台湾|澳门|海南|青海|宁夏|辽宁|吉林|黑龙江|农村|外地|本地)人?(?:都|全|个个)?(?:是|就是)?(?:酒鬼|小气鬼|抠门|没文化|素质差|爱占便宜|懒汉|穷鬼|土包子|乡巴佬)/,
+category: "discrimination", ruleId: "disc-region-context" },
+{ re: /(广东|广西)人什么都吃/,
+category: "discrimination", ruleId: "disc-region-context" },
+{ re: /(女人|女生|女的|女司机)(?:天生|就是|都)?(?:学不好|不适合|不会)(?:理科|数学|开车|当领导|搞技术)/,
+category: "discrimination", ruleId: "disc-gender-context" },
+{ re: /(男人|男生|男的)(?:都是|就是|都)(?:下半身思考|没一个好东西|靠不住|花心大萝卜)/,
+category: "discrimination", ruleId: "disc-gender-context" },
+{ re: /(主播|网红)(?:都是|就是|全是)(?:整容的|陪睡的|靠脸的)|医生(?:都是|就是)(?:收红包的|黑心的)|老师(?:都是|就是)(?:收礼的|势利眼)|微商(?:都是|就是)(?:骗子|割韭菜的)/,
+category: "discrimination", ruleId: "disc-occupation-context" },
+{ re: /(年轻人|00后|90后|80后|老年人|老人|大妈)(?:都是|就是|全是)(?:废物|躺平的|啃老的|没出息|碰瓷的|倚老卖老的|为老不尊)/,
+category: "discrimination", ruleId: "disc-age-context" },
+// Disease / disability insinuation as insult; medical context allowed,
+// self-description (我有病/我确诊…) never matches (no directed subject).
+{ re: /你(?:是不是|是)?(?:瞎了|聋了|哑了|没长眼睛|没长耳朵|脑子有病|脑子进水|脑子坏了|脑子被门夹了|有病|神经病|精神有问题|智商有问题)/,
+guard: "medical", category: "attack", ruleId: "attack-disease-insinuation" },
+{ re: /(?:你|他|她)有病吧|脑子(?:有病|进水|被门夹了)(?:吧|啊|$)/,
+guard: "medical", category: "attack", ruleId: "attack-disease-insinuation" },
+{ re: /(?:你|他|她)(?:是|就是|个)(?:残废|瘸子|瞎子|聋子|哑巴|智障|脑残|弱智|精神病|神经病)/,
+guard: "medical", category: "discrimination", ruleId: "disc-disability-context" },
+// Family-member insinuation.
+{ re: /(?:你|他|她)(?:妈|爸|爹|娘|全家|祖宗|一家)(?:都)?(?:死了|死光了|没了|不要脸)|问候(?:你|他|她)(?:妈|全家|祖宗)/,
+category: "attack", ruleId: "attack-family-insinuation" },
+{ re: /(?:你|他|她)(?:妈|爸)(?:是|就是)(?:小偷|骗子|站街的)/,
+category: "attack", ruleId: "attack-family-insinuation" },
+];
+function modContextHit(compact, canon) {
+if (MOD_META_RE.test(compact)) return null; // quoting/discussing the phrase
+for (const rule of MOD_CONTEXT_RULES) {
+if (rule.guard === "medical" && MOD_MEDICAL_RE.test(compact)) continue;
+if (rule.guard === "news" && MOD_NEWS_RE.test(compact)) continue;
+if (rule.re.test(compact) || rule.re.test(canon))
+return { term: "", category: rule.category, verdict: "block",
+ruleId: rule.ruleId, variant: "context" };
+}
+return null;
+}
+// Directed phrases added to Bloom pack (hashed, no plaintext) so
+// client precheck can hint before send; server verdict authoritative.
+const MOD_CONTEXT_BLOOM = ["你是卖的","他是卖的","她是卖的","出来卖的",
+"卖身的","卖笑的","你全家都是卖的","你有病吧","脑子有病","问候你全家"];
 const MOD_CARE_RE = /(我想自杀|我想死|我想去死|不想活了|我不想活|活不下去|活着没意思|想结束生命|结束自己的生命|自杀的念头|有自杀想法|想自残|我自残了|撑不下去想死|活不下去了)/;
 const MOD_METHOD_RE = /(自杀方法|如何自杀|怎么自杀|自杀教程|自杀方式|无痛自杀|上吊方法|割腕方法|跳楼方法|自杀工具|买安眠药自杀)/;
 // Leader watchlist (founder 2026-12-24): current heads of state /
@@ -3232,6 +3435,8 @@ verdict = "review"; category = "declare"; ruleId = "declare-review";
 hits.push({ term: "", category, verdict, ruleId, variant: "rule"});
 }
 }
+const contextHit = modContextHit(compact, canon);
+if (contextHit) hits.push(contextHit);
 // English strong terms: token boundaries on raw (Scunthorpe-safe).
 const rawLower = raw.normalize("NFKC").toLowerCase();
 for (const [category, term] of EN_TERMS) {
@@ -3350,6 +3555,9 @@ const clientT = [...e.term.normalize("NFKC").toLowerCase()]
 for (const form of new Set([t, modCanon(t), clientT]))
 if (form.length >= 2) add(form);
 }
+for (const phrase of MOD_CONTEXT_BLOOM) {
+const t = normalizeText(phrase); add(t); add(modCanon(t));
+}
 for (const [, term] of EN_TERMS) add(term.replace(/ /g, ""));
 for (const t of MOD_MULTI_TOKENS) add(t.term);
 for (const [nick, tone] of LEADER_NICKNAMES)
@@ -3410,7 +3618,7 @@ async function ensureModeration(env) {
 const modId = (prefix) => prefix + "-" +
   [...crypto.getRandomValues(new Uint8Array(9))]
     .map((x) => x.toString(16).padStart(2, "0")).join("");
-async function modAudit(env, action, target, detail = "", actor = "admin-secret") {
+async function modAudit(env, action, target, detail = "", actor = "media-secret") {
   try {
     await env.DB.prepare(`INSERT INTO admin_audit_log
       (id,actor,action,target,detail,created_at) VALUES(?,?,?,?,?,?)`)
@@ -3634,7 +3842,7 @@ async function modRestoreUser(env, userId) {
     const r = await env.DB.prepare(
       `UPDATE sync_posts SET mod_status=NULL
        WHERE user_id=? AND mod_status='hidden'`).bind(userId).run();
-    restoredPosts = r?.meta?.changes || 0;
+    restoredPosts = dbChanges(r);
   } catch {}
   try {
     const queued = (await env.DB.prepare(
@@ -3648,7 +3856,7 @@ async function modRestoreUser(env, userId) {
          WHERE id=? AND status='review'`)
         .bind(q.orig_status || "approved", now, q.ref_id).run()
         .catch(() => null);
-      if (r?.meta?.changes) restoredWorks++;
+      if (dbChanged(r)) restoredWorks++;
       await env.DB.prepare(
         "UPDATE moderation_queue SET status='resolved' WHERE id=?")
         .bind(q.id).run().catch(() => {});
@@ -3659,16 +3867,12 @@ async function modRestoreUser(env, userId) {
          AND ref_id IN (SELECT id FROM sync_posts WHERE user_id=?)`)
       .bind(userId).run().catch(() => {});
   } catch {}
-  return { reverted: rev?.meta?.changes || 0, restoredPosts, restoredWorks };
+  return { reverted: dbChanges(rev), restoredPosts, restoredWorks };
 }
 function modAdminOk(req, env) {
-  const want = env?.MEDIA_UPLOAD_SECRET;
-  if (!want) return false; // fail-closed when unset
-  const got = req.headers.get("x-media-upload-secret") || "";
-  let diff = got.length ^ want.length;
-  for (let i = 0; i < Math.max(got.length, want.length); i++)
-    diff |= (got.charCodeAt(i) || 0) ^ (want.charCodeAt(i) || 0);
-  return diff === 0;
+  // formal144: media secret or independent temporary ops secret
+  // (admin-auth single owner), fail-closed when neither is set.
+  return adminSecretOk(req, env);
 }
 // Retroactive scan: sync_posts (comment/danmaku, seed rows too)
 // + user_works title/desc/tags. Read-only report first; apply
@@ -3756,7 +3960,7 @@ async function modScan(env, { apply = false, limit = 5000 } = {}) {
         `UPDATE sync_posts SET mod_status='hidden'
          WHERE id=? AND COALESCE(mod_status,'')<>'hidden'`)
         .bind(h.refId).run().catch(() => null);
-      if (r?.meta?.changes) hiddenIds.push(h.refId);
+      if (dbChanged(r)) hiddenIds.push(h.refId);
     } else if (h.origStatus === "approved") {
       await env.DB.prepare(
         `UPDATE user_works SET status='review',updated_at=?
@@ -3855,7 +4059,7 @@ async function handleModeration(req, env, url) {
       appeals });
   }
   if (p.startsWith("/api/moderation/admin/")) {
-    if (!env?.MEDIA_UPLOAD_SECRET)
+    if (!adminChannelWired(env))
       return json({ error: "admin not wired" }, 503);
     if (!modAdminOk(req, env)) return json({ error: "unauthorized" }, 401);
     const body = req.method === "POST"
@@ -3865,7 +4069,7 @@ async function handleModeration(req, env, url) {
       const report = await modScan(env,
         { apply: !!body.apply, limit: body.limit });
       await modAudit(env, "scan", "", `apply=${!!body.apply}`,
-        body.actorUserId || "admin-secret");
+        body.actorUserId || adminAuthChannel(req, env) || "media-secret");
       return json({ ok: true, ...report });
     }
     if (p === "/api/moderation/admin/restore-hidden" && req.method === "POST") {
@@ -3876,7 +4080,7 @@ async function handleModeration(req, env, url) {
         const r = await env.DB.prepare(
           "UPDATE sync_posts SET mod_status=NULL WHERE id=? AND mod_status='hidden'")
           .bind(id).run().catch(() => null);
-        if (r?.meta?.changes) restored++;
+        if (dbChanged(r)) restored++;
         const q = await env.DB.prepare(
           `SELECT id,orig_status FROM moderation_queue
            WHERE kind='work' AND ref_id=? AND status='pending'`)
@@ -3887,7 +4091,7 @@ async function handleModeration(req, env, url) {
              WHERE id=? AND status='review'`)
             .bind(q.orig_status || "approved", Date.now(), id).run()
             .catch(() => null);
-          if (r2?.meta?.changes) restored++;
+          if (dbChanged(r2)) restored++;
         }
         await env.DB.prepare(
           `UPDATE moderation_queue SET status='resolved'
@@ -3921,9 +4125,9 @@ async function handleModeration(req, env, url) {
       const r = await env.DB.prepare("UPDATE users SET banned=1 WHERE id=?")
         .bind(String(body.userId)).run().catch(() => null);
       await modAudit(env, "confirm-ban", body.userId, "",
-        body.actorUserId || "admin-secret");
+        body.actorUserId || adminAuthChannel(req, env) || "media-secret");
       return json({ ok: true, userId: body.userId,
-        banned: !!(r?.meta?.changes) });
+        banned: !!dbChanged(r) });
     }
     if (p === "/api/moderation/admin/restore-user" && req.method === "POST") {
       let userId = body.userId ? String(body.userId) : "";
@@ -3937,7 +4141,7 @@ async function handleModeration(req, env, url) {
       if (!userId) return json({ error: "userId 或 email 必填" }, 400);
       const restored = await modRestoreUser(env, userId);
       await modAudit(env, "restore-user", userId, "",
-        body.actorUserId || "admin-secret");
+        body.actorUserId || adminAuthChannel(req, env) || "media-secret");
       return json({ ok: true, userId, ...restored });
     }
     if (p === "/api/moderation/admin/set-role" && req.method === "POST") {
@@ -3978,18 +4182,18 @@ async function handleModeration(req, env, url) {
         .run().catch(() => null);
       await modAudit(env, "set-role", userId,
         `${curRole || "user"}->${role || "user"}`,
-        body.actorUserId || "admin-secret");
+        body.actorUserId || adminAuthChannel(req, env) || "media-secret");
       // formal141: demotion out of privileged roles revokes the
       // 官方AI助手 badge (+audit) so a content account cannot keep it.
       let officialBadgeRevoked = false;
       if (!isPrivileged({ role }))
         officialBadgeRevoked = await revokeOfficialAiBadge(env, userId,
-          body.actorUserId || "admin-secret",
+          body.actorUserId || adminAuthChannel(req, env) || "media-secret",
           `set-role ${curRole || "user"}->${role || "user"}`)
           .catch(() => false);
       return json({ ok: true, userId, role: role || null,
         officialBadgeRevoked,
-        updated: !!(r?.meta?.changes) });
+        updated: !!dbChanged(r) });
     }
     if (p === "/api/moderation/admin/add-term" && req.method === "POST") {
       const term = String(body.term || "").slice(0, 40).trim();
@@ -4003,7 +4207,7 @@ async function handleModeration(req, env, url) {
             ? body.verdict : "block", Date.now()).run();
       await refreshCustomLexicon(env, true);
       await modAudit(env, "add-term", term, body.category || "",
-        body.actorUserId || "admin-secret");
+        body.actorUserId || adminAuthChannel(req, env) || "media-secret");
       return json({ ok: true, term, version: LEXICON_VERSION });
     }
     if (p === "/api/moderation/admin/remove-term" && req.method === "POST") {
@@ -4014,7 +4218,7 @@ async function handleModeration(req, env, url) {
         .bind(term).run().catch(() => {});
       await refreshCustomLexicon(env, true);
       await modAudit(env, "remove-term", term, "",
-        body.actorUserId || "admin-secret");
+        body.actorUserId || adminAuthChannel(req, env) || "media-secret");
       return json({ ok: true, term });
     }
     return json({ error: "not found" }, 404);
@@ -4040,6 +4244,7 @@ async function handleModeration(req, env, url) {
 // presented as real people in any report; in-app they behave like
 // ordinary viewers (watch-time distribution, interest match,
 // day/night curve, staggered timing).
+
 
 
 const COUNT_CAP = 2850;
@@ -4748,7 +4953,7 @@ async function notify(env, { userId, type, actor, work,
         row.actor_region, row.is_seed, row.work_id, row.work_title,
         row.work_thumb, row.work_kind, row.comment_id, row.text,
         row.agg_key, row.agg_count, row.created_at, row.updated_at).run();
-    if (aggKey && ins?.meta && ins.meta.changes === 0)
+    if (aggKey && dbChanges(ins, 1) === 0)
       return bumpAgg(); // concurrent insert won the agg_key
   } catch (e) {
     if (aggKey) return bumpAgg(); // concurrent insert won the agg_key
@@ -4924,7 +5129,7 @@ async function applyBatch(env, work, s, now) {
      batch_in_level=batch_in_level+1,next_batch_at=?,updated_at=?
      WHERE work_id=? AND batch_no=?`)
     .bind(now + plan.intervalMs, now, work.id, s.batch_no).run();
-  if (!claim?.meta?.changes) return null;
+  if (!dbChanged(claim)) return null;
   const owner = work.user_id;
   // Distinct seed actors, one action per seed per work
   // (formal131 dedupe audit: only seed_actions rows actually
@@ -4940,7 +5145,7 @@ async function applyBatch(env, work, s, now) {
          VALUES(?,?,?,?)`).bind(actor.id, work.id, kind,
         now - Math.floor(Math.random() * plan.intervalMs * 0.5))
         .run().catch(() => null);
-      if (ins?.meta?.changes) { made++; last = { ...actor, isSeed: true }; }
+      if (dbChanged(ins)) { made++; last = { ...actor, isSeed: true }; }
     }
     return { made, last };
   };
@@ -4965,7 +5170,7 @@ async function applyBatch(env, work, s, now) {
          author_region) VALUES(?,?,?,?,?,?,?,?,?,?,?)`)
         .bind(cid, actor.id, cid, kind, work.id, text, null, at, at,
           actor.name, actor.region).run();
-      if (!ins?.meta?.changes) continue;
+      if (!dbChanged(ins)) continue;
       made++;
       await notify(env, { userId: owner, type: kind,
         actor: { ...actor, isSeed: true }, work, text,
@@ -5009,7 +5214,7 @@ async function applyBatch(env, work, s, now) {
       `INSERT OR IGNORE INTO seed_follows(seed_id,user_id,work_id,created_at)
        VALUES(?,?,?,?)`).bind(actor.id, owner, work.id, now)
       .run();
-    if (ins?.meta?.changes) { followsMade++; lastFollower = actor; }
+    if (dbChanged(ins)) { followsMade++; lastFollower = actor; }
   }
   if (followsMade && lastFollower) await notify(env, { userId: owner,
     type: "follow", actor: { ...lastFollower, isSeed: true }, work,
@@ -5377,7 +5582,7 @@ async function backfillWork(env, work, now = Date.now(),
         `INSERT OR IGNORE INTO seed_follows(seed_id,user_id,work_id,
          created_at,initial) VALUES(?,?,?,?,1)`)
         .bind(actor.id, owner, work.id, now).run();
-      if (ins?.meta?.changes) {
+      if (dbChanged(ins)) {
         have0.add(actor.id);
         const row = { seed_id: actor.id, created_at: now, initial: 1 };
         fanRows.push(row); initialRows.push(row);
@@ -5392,7 +5597,7 @@ async function backfillWork(env, work, now = Date.now(),
         `INSERT OR IGNORE INTO seed_follows(seed_id,user_id,work_id,
          created_at,initial) VALUES(?,?,?,?,1)`)
         .bind(actor.id, owner, work.id, now).run();
-      if (ins?.meta?.changes) {
+      if (dbChanged(ins)) {
         have0.add(actor.id);
         const row = { seed_id: actor.id, created_at: now, initial: 1 };
         fanRows.push(row); initialRows.push(row);
@@ -6466,6 +6671,7 @@ async function handleMusic(req, env, url, fetchImpl = fetch) {
 
 
 
+
 const POST_KINDS = new Set(["comment", "danmaku"]);
 const REACT_KINDS = new Set(["like", "collect", "heat", "share"]);
 const SYNC_MAX_TEXT = 500, MAX_BATCH = 50, PUSH_PER_MIN = 30;
@@ -6582,12 +6788,12 @@ async function handleSync(req, env, url) {
       acked.push(e.id);
     }
     // Idempotency (formal133): insert one by one and notify ONLY
-    // rows actually inserted (meta.changes) — snapshot-then-batch
+    // rows actually inserted (dbChanges) — snapshot-then-batch
     // double-notified on retries/concurrency and swallowed errors.
     const inserted = [];
     for (let i = 0; i < stmts.length; i++) {
       const r = await stmts[i].run();
-      if (r?.meta?.changes) inserted.push(fresh[i]);
+      if (dbChanged(r)) inserted.push(fresh[i]);
     }
     if (inserted.length) {
       await ensureNotify(env);
@@ -6650,7 +6856,7 @@ async function handleSync(req, env, url) {
         `UPDATE sync_posts SET deleted_at=?,deleted_by=?
          WHERE id=? AND deleted_at IS NULL`).bind(now, me.id, c.id).run()
         .catch(() => null);
-      if (r?.meta?.changes) childDeleted++;
+      if (dbChanged(r)) childDeleted++;
     }
     // Withdraw unread notifications for the deleted rows (read
     // ones stay as history); schema-adaptive.
@@ -6679,7 +6885,7 @@ async function handleSync(req, env, url) {
             row.item_key, row.id, now, now).run();
       } catch {}
     }
-    return json({ ok: true, deleted: main?.meta?.changes || 0,
+    return json({ ok: true, deleted: dbChanges(main),
       children: childDeleted });
   }
 
@@ -6741,7 +6947,7 @@ async function handleSync(req, env, url) {
       : await env.DB.prepare(
           "DELETE FROM sync_reactions WHERE user_id=? AND item_key=? AND kind=?")
           .bind(me.id, body.itemKey, body.kind).run();
-    if (r?.meta?.changes)
+    if (dbChanged(r))
       await notifyRealEvent(env, { actor: me, type: body.kind,
         workId: body.itemKey, on: !!body.on });
     await ensureModeration(env);
@@ -6767,7 +6973,7 @@ async function handleSync(req, env, url) {
     const f = await env.DB.prepare(
       "SELECT COUNT(*) n FROM user_follows WHERE account_id=?")
       .bind(body.accountId).first();
-    if (r?.meta?.changes)
+    if (dbChanged(r))
       await notifyFollow(env, me, body.accountId, !!body.on);
     return json({ ok: true, accountId: body.accountId, on: !!body.on, followers: f.n });
   }
@@ -6817,6 +7023,7 @@ async function handleSync(req, env, url) {
 //   GET  /api/dm/thread?peer=&limit=&before= -> {messages:[{id,mine,text,at}]}
 //   POST /api/dm/send {peer,text,clientId}   -> {ok,id,at} (idempotent)
 //   POST /api/dm/read {peer}                 -> {ok}
+
 
 
 
@@ -6895,7 +7102,7 @@ async function handleDm(req, env, url) {
       `INSERT INTO dm_messages(id,sender_id,peer_id,client_id,text,created_at)
        VALUES(?,?,?,?,?,?) ON CONFLICT(sender_id,client_id) DO NOTHING`)
       .bind(`${me.id}:${clientId}`, me.id, peer, clientId, text, now).run();
-    const inserted = (ins?.meta?.changes ?? ins?.changes ?? 1) > 0;
+    const inserted = (dbChanges(ins, 1)) > 0;
     if (inserted) {
       const stmts = [env.DB.prepare(
         `INSERT INTO dm_conversations(user_id,peer_id,last_text,last_at,unread_count)
@@ -6945,6 +7152,7 @@ async function handleDm(req, env, url) {
 //   GLOBAL_MAINTENANCE   alias of MAINTENANCE_GLOBAL
 //   MAINTENANCE_MESSAGE  optional notice text shown to clients
 // A switch may also be a JSON object {active,message,...}.
+
 
 
 function parseSwitch(v) {
@@ -7009,11 +7217,14 @@ function maintenanceGate(req, env, url) {
       !url.pathname.startsWith("/media/")) return null;
   // Authorized upload/admin channels stay open during maintenance
   // (path-scoped, formal133 — secret no longer bypasses every API).
-  if (env?.MEDIA_UPLOAD_SECRET &&
-      req.headers.get("x-media-upload-secret") ===
-        env.MEDIA_UPLOAD_SECRET &&
+  // Media secret opens /media/ + /admin/; the temporary ops
+  // secret opens /admin/ only (no media-upload power).
+  const adminChannel = adminAuthChannel(req, env);
+  if (adminChannel === "media-secret" &&
       (url.pathname.startsWith("/media/") ||
        url.pathname.includes("/admin/"))) return null;
+  if (adminChannel === "ops-secret" &&
+      url.pathname.includes("/admin/")) return null;
   // formal133: edition is client-reported, so the gate cannot trust
   // it — if either edition is under maintenance, business APIs gate.
   // (Edition-specific display still uses maintenanceState above.)
@@ -7035,6 +7246,8 @@ function maintenanceGate(req, env, url) {
 // and enter the pool at once; middle-band hits wait in the human
 // queue; block hits are rejected with the reason. Only
 // status=approved rows are served to the recommendation pool.
+
+
 
 
 
@@ -7250,13 +7463,10 @@ async function handlePublish(req, env, url, fetchImpl, ctx) {
   // unset); the client never holds it. Approve/reject closes the
   // review loop without hand-editing D1.
   if (p.startsWith("/api/publish/admin/")) {
-    const want = env?.MEDIA_UPLOAD_SECRET;
-    if (!want) return json({ error: "admin not wired" }, 503);
-    const got = req.headers.get("x-media-upload-secret") || "";
-    let diff = got.length ^ want.length;
-    for (let i = 0; i < Math.max(got.length, want.length); i++)
-      diff |= (got.charCodeAt(i) || 0) ^ (want.charCodeAt(i) || 0);
-    if (diff !== 0) return json({ error: "unauthorized" }, 401);
+    if (!adminChannelWired(env))
+      return json({ error: "admin not wired" }, 503);
+    if (!adminSecretOk(req, env))
+      return json({ error: "unauthorized" }, 401);
     if (p === "/api/publish/admin/queue" && req.method === "GET") {
       const st = ["review","approved","rejected","uploading"]
         .includes(url.searchParams.get("status"))
@@ -7293,7 +7503,7 @@ async function handlePublish(req, env, url, fetchImpl, ctx) {
           `DELETE FROM user_works WHERE status='uploading'
            AND created_at < ?`).bind(Date.now() - hours * 3600e3).run();
       }
-      return json({ ok: true, deleted: r?.meta?.changes || 0 });
+      return json({ ok: true, deleted: dbChanges(r) });
     }
     const am = p.match(/^\/api\/publish\/admin\/([\w-]+)\/(approve|reject)$/);
     if (am && req.method === "POST") {
@@ -7305,7 +7515,7 @@ async function handlePublish(req, env, url, fetchImpl, ctx) {
         .bind(st, st === "approved" && b.featured ? 1 : 0,
           st === "rejected" ? clean(b.reason, 200) : "",
           Date.now(), am[1]).run();
-      if (!r?.meta?.changes) return json({ error: "不在审核队列" }, 409);
+      if (!dbChanged(r)) return json({ error: "不在审核队列" }, 409);
       let degraded = null;
       if (st === "approved") try {
         const w = await env.DB.prepare(
@@ -7330,10 +7540,20 @@ async function handlePublish(req, env, url, fetchImpl, ctx) {
   // which only ever serves approved+公开 to other people.
   if (p === "/api/publish/my-works" && req.method === "GET") {
     scheduleTrafficMaintenance(env, ctx, me.id);
-    const rows = await env.DB.prepare(
-      `SELECT ${WORK_COLS} ${WORK_JOIN}
-       WHERE w.user_id=?
-       ORDER BY w.pinned DESC,w.created_at DESC LIMIT 200`).bind(me.id).all();
+    let rows;
+    try {
+      rows = await env.DB.prepare(
+        `SELECT ${WORK_COLS} ${WORK_JOIN}
+         WHERE w.user_id=?
+         ORDER BY w.pinned DESC,w.created_at DESC LIMIT 200`)
+        .bind(me.id).all();
+    } catch {
+      // formal144 B1: explicit degraded, client keeps its list
+      // and shows a retry banner instead of an empty profile.
+      return json({ ok: true, works: [], worksDegraded: true,
+        counts: { total: 0, approved: 0, review: 0,
+          rejected: 0, uploading: 0 } });
+    }
     const works = (rows.results || []).map(workRow);
     const counts = { total: works.length, approved: 0, review: 0,
       rejected: 0, uploading: 0 };
@@ -7388,7 +7608,7 @@ async function handlePublish(req, env, url, fetchImpl, ctx) {
     const r = await env.DB.prepare(
       "DELETE FROM user_works WHERE id=? AND user_id=? AND status='uploading'")
       .bind(abM[1], me.id).run();
-    return json({ ok: true, deleted: r?.meta?.changes || 0 });
+    return json({ ok: true, deleted: dbChanges(r) });
   }
   if (p === "/api/publish/init" && req.method === "POST") {
     const b = await req.json().catch(() => ({}));
@@ -7522,7 +7742,8 @@ async function handlePublish(req, env, url, fetchImpl, ctx) {
       .bind(verdict.status,
         verdict.status === "approved" ? "" : verdict.reason,
         Date.now(), work.id).run();
-    if (upd?.meta && upd.meta.changes === 0) {
+    // explicit 0 only = lost race; unknown shape proceeds
+    if (dbChanges(upd, 1) === 0) {
       // Lost a race with another complete: report the stored state.
       const now = await env.DB.prepare(
         "SELECT status FROM user_works WHERE id=?").bind(work.id).first();
@@ -7599,6 +7820,164 @@ async function handlePublish(req, env, url, fetchImpl, ctx) {
   return json({ error: "not found" }, 404);
 }
 
+// ===== src/region-detection.js =====
+// formal144 region-detection: sole owner for proxy/VPN likelihood
+// and country-region judgement. Founder rules (2026-12-24 13:08):
+// detect VPN/proxy use and judge the real country/region — with
+// honest limits. Signals are layered and cross-checked; the output
+// is a confidence (none/possible/likely) plus the signal list, and
+// a country-region judgement (SIM home first, then network+timezone
+// agreement, then IP). Red lines: 魔法/VPN is hint-only, never
+// blocked (大陆+魔法 both must work); no WebRTC-leak style privacy
+// bypass; when the real address cannot be known we say so at
+// country-region level only — never invent a precise address,
+// never publish the roaming/network country or track movements.
+// Proxy signals only correct the属地 display and mark risk review;
+// they never auto-punish. Client-reported signals can be forged,
+// so server-side IP/ASN evidence is weighted as the cross-check.
+
+function normalizeRegionIso(v) {
+  const c = String(v || "").trim().toUpperCase();
+  return /^[A-Z]{2}$/.test(c) && c !== "XX" && c !== "T1" ? c : "";
+}
+
+// ASN organisation classification: datacenter/hosting/VPN-provider
+// exits look nothing like residential or mobile carriers. Keyword
+// heuristics over the Cloudflare asOrganization string; unknown
+// orgs stay "unknown" (no signal either way, never guessed).
+const REGION_VPN_ORG_WORDS = ["mullvad", "nordvpn", "nord vpn",
+  "expressvpn", "proton vpn", "protonvpn", "surfshark", "cyberghost",
+  "private internet access", "ipvanish", "windscribe", "tunnelbear",
+  "hide.me", "vyprvpn", "purevpn", "astrill", "letsvpn", "quickq",
+  "warp", "vpn"];
+const REGION_HOSTING_ORG_WORDS = ["hosting", "datacenter",
+  "data center", "cloud", "server", "vps", "dedicated", "colocation",
+  "amazon", "google cloud", "microsoft azure", "digitalocean",
+  "linode", "vultr", "ovh", "hetzner", "alibaba cloud", "tencent cloud",
+  "oracle cloud", "cloudflare", "akamai", "fastly", "leaseweb",
+  "choopa", "m247", "datacamp", "hostwinds", "contabo", "scaleway",
+  "upcloud", "kamatera", "gcore", "cdn77", "stackpath"];
+const REGION_ACCESS_ORG_WORDS = ["telecom", "mobile", "cellular",
+  "broadband", "communications", "unicom", "china mobile",
+  "china telecom", "cable", "fiber", "fibre", "dsl", "wireless",
+  "internet service", "isp", "residential"];
+function classifyAsnOrg(org) {
+  const s = String(org || "").toLowerCase();
+  if (!s) return "unknown";
+  if (REGION_VPN_ORG_WORDS.some((w) => s.includes(w))) return "vpn";
+  if (REGION_HOSTING_ORG_WORDS.some((w) => s.includes(w)))
+    return "datacenter";
+  if (REGION_ACCESS_ORG_WORDS.some((w) => s.includes(w)))
+    return "access";
+  return "unknown";
+}
+
+// Timezone -> country only where the zone is unambiguous. Shared
+// zones (America/New_York could be US only, but America/Toronto is
+// CA; Europe/* are per-country) map singly; zones spanning several
+// countries return "" so they never manufacture a judgement.
+const REGION_TZ_COUNTRY = {
+  "Asia/Shanghai": "CN", "Asia/Chongqing": "CN", "Asia/Harbin": "CN",
+  "Asia/Urumqi": "CN", "Asia/Hong_Kong": "HK", "Asia/Macau": "MO",
+  "Asia/Macao": "MO", "Asia/Taipei": "TW", "Asia/Singapore": "SG",
+  "Asia/Tokyo": "JP", "Asia/Seoul": "KR", "Asia/Bangkok": "TH",
+  "Asia/Ho_Chi_Minh": "VN", "Asia/Jakarta": "ID",
+  "Asia/Kuala_Lumpur": "MY", "Asia/Manila": "PH", "Asia/Dubai": "AE",
+  "Asia/Kolkata": "IN", "Asia/Calcutta": "IN", "Asia/Riyadh": "SA",
+  "Europe/London": "GB", "Europe/Berlin": "DE", "Europe/Paris": "FR",
+  "Europe/Madrid": "ES", "Europe/Rome": "IT", "Europe/Amsterdam": "NL",
+  "Europe/Zurich": "CH", "Europe/Stockholm": "SE",
+  "Europe/Moscow": "RU", "Europe/Istanbul": "TR",
+  "America/New_York": "US", "America/Chicago": "US",
+  "America/Denver": "US", "America/Los_Angeles": "US",
+  "America/Toronto": "CA", "America/Vancouver": "CA",
+  "America/Mexico_City": "MX", "America/Sao_Paulo": "BR",
+  "America/Argentina/Buenos_Aires": "AR", "Africa/Cairo": "EG",
+  "Africa/Johannesburg": "ZA", "Australia/Sydney": "AU",
+  "Australia/Melbourne": "AU", "Pacific/Auckland": "NZ",
+};
+function timezoneCountry(tz) {
+  return REGION_TZ_COUNTRY[String(tz || "").trim()] || "";
+}
+function languageRegion(lang) {
+  const m = String(lang || "").trim().match(/^[a-z]{2,3}[-_]([A-Za-z]{2})$/);
+  return m ? normalizeRegionIso(m[1]) : "";
+}
+
+// detectProxyRegion(signals) -> judgement. All inputs optional;
+// missing signals simply do not vote. shellVpn/systemProxy come
+// from the 5.0.7 shell bridge (TRANSPORT_VPN / system proxy
+// setting, boolean+type only, never the VPN app name or config);
+// old shells send nothing and feature-detect keeps them working.
+function detectProxyRegion(input = {}) {
+  const ipCountry = normalizeRegionIso(input.ipCountry);
+  const simCountry = normalizeRegionIso(input.simCountry);
+  const networkCountry = normalizeRegionIso(input.networkCountry);
+  const tzCountry = timezoneCountry(input.timeZone);
+  const langCountry = languageRegion(input.language);
+  const asnKind = classifyAsnOrg(input.asOrganization);
+  const signals = [];
+  let score = 0;
+  if (input.shellVpn === true) {
+    score += 3; signals.push("shell-vpn-transport");
+  }
+  if (input.systemProxy === true) {
+    score += 2; signals.push("system-proxy-setting");
+  }
+  if (asnKind === "vpn") { score += 3; signals.push("asn-vpn-provider"); }
+  else if (asnKind === "datacenter") {
+    score += 2; signals.push("asn-datacenter");
+  } else if (asnKind === "access") signals.push("asn-access-network");
+  // Exit country disagreeing with the card / attachment country is
+  // the classic 魔法 shape; disagreeing with timezone/language is
+  // weaker (travel and multilingual users exist).
+  const deviceCountry = simCountry || networkCountry;
+  if (ipCountry && deviceCountry && ipCountry !== deviceCountry) {
+    score += 2; signals.push("ip-country-differs-device");
+  }
+  if (ipCountry && tzCountry && ipCountry !== tzCountry) {
+    score += 1; signals.push("ip-country-differs-timezone");
+  }
+  if (ipCountry && langCountry && ipCountry !== langCountry
+      && langCountry !== deviceCountry) {
+    score += 1; signals.push("ip-country-differs-language");
+  }
+  if (ipCountry && deviceCountry && ipCountry === deviceCountry
+      && asnKind === "access") signals.push("ip-matches-device-access");
+  const proxyLikely = score >= 3 ? "likely"
+    : score >= 1 ? "possible" : "none";
+  // Country-region judgement: SIM home first (stable identity
+  // region, 魔法 does not move it), then network+timezone agreement
+  // (attachment country corroborated), then IP — labelled as IP,
+  // and when a proxy is likely the IP country is the exit country,
+  // never dressed up as the real region.
+  let countryRegion = "", regionSource = "none";
+  if (simCountry) { countryRegion = simCountry; regionSource = "sim"; }
+  else if (networkCountry && tzCountry && networkCountry === tzCountry) {
+    countryRegion = networkCountry; regionSource = "network";
+  } else if (ipCountry) {
+    countryRegion = ipCountry; regionSource = "ip";
+  }
+  return {
+    proxyLikely, proxySignals: signals, proxyScore: score,
+    countryRegion, regionSource,
+    simCountry, networkCountry, ipCountry,
+    roaming: Boolean(simCountry && networkCountry
+      && simCountry !== networkCountry),
+    // Display contract: with SIM, show SIM country+区号 (plus a
+    // small 网络代理中 when likely); without SIM and proxy suspected,
+    // the IP属地 must carry 可能经代理. No signal -> no属地 shown.
+    display: !countryRegion ? "none"
+      : regionSource === "sim"
+        ? (proxyLikely === "likely" ? "sim-proxy" : "sim")
+        : regionSource === "network" ? "network"
+        : proxyLikely === "none" ? "ip" : "ip-proxy",
+    // Honest boundary, shipped in the payload so no UI copy can
+    // overclaim: country-region level only, no precise address.
+    precision: "country-region",
+  };
+}
+
 // ===== src/location.js =====
 // Location: sole server owner. formal115 reverse 区县/城市;
 // formal117 (user 18:54「实时推附近地点跟抖音一模一样」) nearby
@@ -7609,6 +7988,7 @@ async function handlePublish(req, env, url, fetchImpl, ctx) {
 // the user picked. Free no-key OSM sources only: Nominatim
 // reverse/search + Overpass POI (two mirrors). Short in-memory
 // cache per rounded point keeps repeat taps off the upstreams.
+
 
 
 const cache = new Map();
@@ -7755,18 +8135,41 @@ async function handleLocation(req, env, url, fetchImpl = fetch) {
       && url.pathname !== "/api/location/nearby"
       && url.pathname !== "/api/location/region") return null;
   if (req.method === "OPTIONS") return json({ ok: true });
-  if (req.method !== "GET") return json({ error: "not found" }, 404);
+  // formal144: /api/location/region also accepts POST device
+  // signals (SIM/network ISO, timezone, language, shell VPN/proxy
+  // booleans) for proxy detection + country-region judgement.
+  const isRegion = url.pathname === "/api/location/region";
+  if (req.method !== "GET" && !(isRegion && req.method === "POST"))
+    return json({ error: "not found" }, 404);
   // formal126: IP region for属地/dialing-code display. Cloudflare
   // edge geo (req.cf) first, cf-ipcountry header fallback; only the
   // country ISO + region/city names leave here, never the IP. The
   // client maps ISO -> name/dialing code/flag (HK/MO/TW five-star)
   // and prefers the SIM bridge when the shell provides one.
-  if (url.pathname === "/api/location/region") {
-    const iso = String(req.cf?.country
+  // formal144: server IP/ASN evidence (req.cf country/asn/
+  // asOrganization) cross-checks the client signals in
+  // region-detection.js; the judgement is country-region level
+  // only, 魔法 hint-only never blocked, network country is
+  // returned to the owner device only and never rendered publicly.
+  if (isRegion) {
+    const ipIso = String(req.cf?.country
       || req.headers.get("cf-ipcountry") || "").toUpperCase();
-    if (!/^[A-Z]{2}$/.test(iso) || iso === "XX" || iso === "T1")
-      return json({ error: "没检测到属地" }, 502);
-    return json({ ok: true, iso, source: "ip",
+    let dev = {};
+    if (req.method === "POST")
+      dev = await req.json().catch(() => ({})) || {};
+    const det = detectProxyRegion({
+      ipCountry: ipIso,
+      asOrganization: req.cf?.asOrganization || "",
+      asn: req.cf?.asn || null,
+      simCountry: dev.simCountry, networkCountry: dev.networkCountry,
+      timeZone: dev.timeZone, language: dev.language,
+      shellVpn: dev.shellVpn === true,
+      systemProxy: dev.systemProxy === true,
+    });
+    if (!det.countryRegion)
+      return json({ error: "没检测到属地", ...det }, 502);
+    return json({ ok: true, iso: det.countryRegion,
+      source: det.regionSource, ...det,
       region: locClean(req.cf?.region), city: locClean(req.cf?.city) });
   }
   const lat = Number(url.searchParams.get("lat"));
@@ -7788,19 +8191,599 @@ async function handleLocation(req, env, url, fetchImpl = fetch) {
     country: loc?.country || "", places });
 }
 
+// ===== src/news.js =====
+// formal143 经验新闻编辑精选：sole owner for news aggregation.
+// Founder rule: 只更新重要的，不是都要更新最新的。Server fetches the
+// four sources, scores importance, merges the same event across
+// sources, and only replaces the published list when a NEW important
+// item appears — otherwise the previous edition stands with its
+// original 更新于 time (no fake refresh with trivial latest items).
+// Client only ever calls our own domain (/api/news/all); upstream
+// RSS hosts are fetched here. Titles/links/excerpts are always the
+// real feed items — scoring only ranks/filters, never invents.
+// formal144 新闻源头锁定: the four outlets are a locked whitelist.
+// officialDomains are the only hosts a cited 原文 link may point
+// to; transportHosts are registered mirror/feed hosts used purely
+// as a pipe — mirror domains never reach the UI, citation name
+// and links always return to the official domain. Changing a
+// feed/transport host requires a code change + admin audit note
+// here; there is deliberately no env/config override.
+const NEWS_FEED_SOURCES = Object.freeze([
+Object.freeze({ id: "xinhua", name: "新华社", home: "https://www.news.cn/",
+feed: "https://plink.anyfeeder.com/newscn/whxw",
+officialDomains: Object.freeze(["news.cn"]),
+transportHosts: Object.freeze(["plink.anyfeeder.com"])}),
+Object.freeze({ id: "chinanews", name: "中国新闻网", short: "中新网",
+home: "https://www.chinanews.com.cn/",
+feed: "https://www.chinanews.com.cn/rss/china.xml",
+officialDomains: Object.freeze(["chinanews.com.cn"]),
+transportHosts: Object.freeze([])}),
+Object.freeze({ id: "people", name: "人民日报", home: "https://www.people.com.cn/",
+feed: "https://plink.anyfeeder.com/people",
+officialDomains: Object.freeze(["people.com.cn"]),
+transportHosts: Object.freeze(["plink.anyfeeder.com"])}),
+Object.freeze({ id: "cctv", name: "央视新闻", home: "https://news.cctv.com/",
+officialDomains: Object.freeze(["cctv.com"]),
+transportHosts: Object.freeze(["rsshub.rssforever.com"]),
+// rsshub.app route died (403 bot wall) and news.cctv.com has no
+// official RSS (404, verified 2026-12-24); this RSSHub mirror
+// serves the real 央视新闻 china feed, item links stay on
+// news.cctv.com. If it dies too, the source degrades to its
+// 原文入口 — never another outlet dressed as 央视.
+feed: "https://rsshub.rssforever.com/cctv/china"}),
+]);
+// formal144 international edition locked registry (founder:
+// Reuters/AP/BBC/Al Jazeera base; 非中国大陆地区用其他新闻源 —
+// only mainland +86 uses the China four, HK/MO/TW and every
+// non-mainland region use this international base, then real
+// local authoritative sources as they are verified+registered).
+// Feed/terms audit 2026-12-24:
+// - Reuters: no official public RSS (feeds.reuters.com stopped
+//   2020, current delivery is authenticated commercial Reuters
+//   Connect). Google News aggregation links do not return to
+//   reuters.com, so Reuters is 原文入口 only — never dressed up
+//   from a third-party aggregator.
+// - AP: apnews.com RSS stopped 2024 (bot wall, robots disallows
+//   *.rss). AP itself files its verified Flipboard magazines;
+//   that feed is registered as transport only, every item link
+//   must land on apnews.com or it is dropped by the lock.
+// - BBC: official feed feeds.bbci.co.uk/news/world/rss.xml live;
+//   terms require credit "from BBC News" (citation name carries
+//   it) and business use needs BBC permission — permission is
+//   owed before any monetisation of the news board, kill switch
+//   is removing this entry to entry-only.
+// - Al Jazeera: official feed aljazeera.com/xml/rss/all.xml live,
+//   headline+summary+link only, no full text, no paywall bypass.
+const NEWS_INTL_SOURCES = Object.freeze([
+Object.freeze({ id: "reuters", name: "Reuters 路透社", short: "Reuters",
+home: "https://www.reuters.com/", feed: null, entryOnly: true,
+officialDomains: Object.freeze(["reuters.com"]),
+transportHosts: Object.freeze([])}),
+Object.freeze({ id: "ap", name: "Associated Press 美联社", short: "AP",
+home: "https://apnews.com/",
+feed: "https://flipboard.com/@associatedpress/top-stories-u7govdf1z.rss",
+officialDomains: Object.freeze(["apnews.com"]),
+transportHosts: Object.freeze(["flipboard.com"])}),
+Object.freeze({ id: "bbc", name: "BBC News", short: "BBC",
+home: "https://www.bbc.com/news",
+feed: "https://feeds.bbci.co.uk/news/world/rss.xml",
+officialDomains: Object.freeze(["bbc.com", "bbc.co.uk"]),
+transportHosts: Object.freeze(["feeds.bbci.co.uk"])}),
+Object.freeze({ id: "aljazeera", name: "Al Jazeera 半岛电视台",
+short: "Al Jazeera", home: "https://www.aljazeera.com/",
+feed: "https://www.aljazeera.com/xml/rss/all.xml",
+officialDomains: Object.freeze(["aljazeera.com"]),
+transportHosts: Object.freeze([])}),
+]);
+// Local authoritative candidates per real region — NOT active
+// until official feed + terms are verified and registered here
+// with admin audit. Unregistered regions use the international
+// four only; a local source is never invented or impersonated.
+const NEWS_LOCAL_CANDIDATES = Object.freeze([
+  { region: "HK", name: "RTHK 香港电台", status: "pending-verification" },
+  { region: "MO", name: "TDM 澳门广播电视", status: "pending-verification" },
+  { region: "JP", name: "NHK/共同社", status: "pending-verification" },
+  { region: "KR", name: "韩联社 Yonhap", status: "pending-verification" },
+  { region: "DE", name: "dpa/ARD", status: "pending-verification" },
+  { region: "FR", name: "AFP/France 24", status: "pending-verification" },
+  { region: "BR", name: "Agência Brasil", status: "pending-verification" },
+].map(Object.freeze));
+// Taiwan edition (founder hard rule: 台湾不使用中国的新闻源):
+// SIM +886 / manual Taiwan selection NEVER sees mainland four
+// items or citations — the tw registry simply does not contain
+// them, and cross-source merging in tw only merges CNA +
+// international sources. CNA audit 2026-12-24: official category
+// RSS via CNA's FeedBurner (rsscna/politics 國內政治 +
+// rsscna/intworld 國際焦點, both live-checked); terms allow
+// non-commercial individual/non-profit use, every item credited
+// 中央通訊社, full text/logo need separate permission — we take
+// headline+summary+link only, permission owed before
+// monetisation. No-card default cn and manual cn remain explicit
+// user choices, separate from Taiwan automatic routing.
+const NEWS_TW_SOURCES = Object.freeze([
+Object.freeze({ id: "cna", name: "中央通訊社 CNA", short: "中央社",
+home: "https://www.cna.com.tw/",
+feeds: Object.freeze([
+  "https://feeds.feedburner.com/rsscna/politics",
+  "https://feeds.feedburner.com/rsscna/intworld"]),
+officialDomains: Object.freeze(["cna.com.tw", "focustaiwan.tw"]),
+transportHosts: Object.freeze(["feeds.feedburner.com"])}),
+...NEWS_INTL_SOURCES,
+]);
+const NEWS_EDITIONS = Object.freeze({
+  cn: NEWS_FEED_SOURCES, intl: NEWS_INTL_SOURCES,
+  tw: NEWS_TW_SOURCES });
+const NEWS_ALL_SOURCES = Object.freeze(
+  [...NEWS_FEED_SOURCES, ...NEWS_TW_SOURCES]);
+const NEWS_CHECK_MS = 15 * 60 * 1000; // re-check sources
+const NEWS_IMPORTANT_MIN = 30; // publish threshold
+const NEWS_LIST_MAX = 20;
+const NEWS_AI_MAX = 6;
+const NEWS_PER_SOURCE_PARSE = 40;
+const NEWS_UPSTREAM_TIMEOUT_MS = 8000;
+
+// Importance weights (transparent, single table). Category hit adds
+// once per category; title hits count double via title+excerpt scan
+// with title weighted in scoreNewsItem.
+const NEWS_IMPORTANCE_RULES = [
+{ cat: "国家政策法规", w: 34, words: ["国务院", "全国人大", "常委会", "法律法规",
+"条例", "办法", "意见", "规划", "纲要", "改革", "试点", "新规", "发布实施",
+"中央", "政治局", "全会", "党代会", "两会", "政府工作报告", "十五五", "總統", "選舉", "立法院", "行政院", "內閣", "government", "parliament", "election", "president", "prime minister", "policy", "legislation", "summit", "breaking"]},
+{ cat: "重大外交", w: 32, words: ["外交", "会见", "会谈", "国事访问", "峰会",
+"联合声明", "达成共识", "磋商", "制裁", "关税", "大使", "领事", "撤侨",
+"中美", "中俄", "中欧", "中日", "一带一路", "联合国", "安理会", "外交部", "關稅", "制裁", "diplomacy", "diplomatic", "sanctions", "tariff", "treaty", "ambassador", "united nations", "security council"]},
+{ cat: "宏观经济金融", w: 30, words: ["央行", "降息", "降准", "利率", "GDP",
+"经济增长", "财政", "税收", "股市", "A股", "汇率", "人民币", "通胀", "CPI",
+"就业", "失业", "房地产市场", "楼市", "消费", "进出口", "贸易", "粮食收购", "經濟", "財政", "通脹", "升息", "降息", "匯率", "economy", "inflation", "interest rate", "central bank", "markets", "stocks", "trade", "jobs report", "gdp", "recession"]},
+{ cat: "灾害安全公共卫生", w: 34, words: ["地震", "洪水", "台风", "暴雨", "火灾",
+"爆炸", "事故", "遇难", "死亡", "失联", "救援", "预警", "疫情", "病毒",
+"疫苗", "公共卫生", "食品安全", "召回", "停运", "封路", "寒潮", "高温", "颱風", "豪雨", "火災", "爆炸", "罹難", "失聯", "earthquake", "flood", "typhoon", "hurricane", "wildfire", "explosion", "killed", "rescue", "pandemic", "vaccine", "outbreak"]},
+{ cat: "重大科技航天", w: 30, words: ["航天", "火箭", "卫星", "空间站", "探月",
+"载人", "发射", "芯片", "半导体", "人工智能", "大模型", "量子", "核电",
+"新能源汽车", "自动驾驶", "机器人", "国产大飞机", "高铁", "晶片", "人工智慧", "半導體", "衛星", "火箭", "artificial intelligence", "semiconductor", "chip", "space", "rocket", "satellite", "quantum", "climate", "energy"]},
+{ cat: "民生社保教育医疗", w: 28, words: ["社保", "医保", "养老", "退休",
+"育儿补贴", "生育", "教育", "高考", "招生", "医疗", "医院", "药品",
+"最低工资", "公积金", "户籍", "春运", "假期", "放假", "补贴"]},
+{ cat: "重大国际局势", w: 30, words: ["战争", "冲突", "停火", "导弹", "袭击", "戰爭", "衝突", "導彈", "襲擊", "軍演",
+"选举", "总统", "总理", "政变", "核武器", "军事", "演习", "边境", "领土", "war", "ceasefire", "missile", "airstrike", "invasion", "conflict", "military", "border"]},
+];
+// Low-value patterns subtract: routine meeting wire copy, local
+// trivia, entertainment gossip, clickbait.
+const NEWS_TRIVIAL_RULES = [
+{ cat: "常规会议通稿", w: -22, words: ["召开会议", "举行会议", "座谈会", "研讨会",
+"出席开幕式", "致辞", "调研", "考察", "慰问", "表彰", "先进集体", "先进个人",
+    "宣讲", "学习贯彻", "深入基层", "落地落实"]},
+{ cat: "地方小事", w: -16, words: ["社区", "街道", "村委会", "夜市", "集市",
+"打卡", "网红", "萌宠", "熊猫宝宝", "花开", "赏花", "灯会", "庙会"]},
+{ cat: "娱乐八卦", w: -30, words: ["明星", "演员", "歌手", "综艺", "票房",
+"演唱会", "绯闻", "恋情", "网红主播", "直播带货", "粉丝", "celebrity", "gossip", "viral video"]},
+{ cat: "标题党", w: -18, words: ["震惊", "惊呆", "速看", "必看", "刚刚！", "you won't believe", "shocking",
+"突发！", "重磅！", "刷屏", "泪目", "破防"]},
+];
+
+const newsClean = (t) => String(t?? "")
+.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
+.replace(/<[^>]+>/g, " ")
+.replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
+.replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'")
+.replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim();
+const newsTag = (block, tag) => {
+const m = block.match(new RegExp(
+`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</${tag}>`, "i"));
+return m? newsClean(m[1]): "";
+};
+const newsHostIn = (host, domains) => (domains || []).some(
+  (d) => host === d || host.endsWith(`.${d}`));
+function isOfficialNewsUrl(source, url) {
+  try {
+    const u = new URL(String(url || ""));
+    return (u.protocol === "https:" || u.protocol === "http:")
+      && newsHostIn(u.hostname.toLowerCase(),
+        source?.officialDomains);
+  } catch { return false; }
+}
+// A fetch hop is allowed only to the source's official domains or
+// its registered transport mirror hosts — anything else means the
+// feed was hijacked/redirected and the source circuit-breaks.
+function isAllowedNewsFetchUrl(source, url) {
+  try {
+    const u = new URL(String(url || ""));
+    if (u.protocol !== "https:" && u.protocol !== "http:")
+      return false;
+    const host = u.hostname.toLowerCase();
+    return newsHostIn(host, source?.officialDomains)
+      || (source?.transportHosts || []).includes(host);
+  } catch { return false; }
+}
+// Regex RSS/Atom parse (Workers have no DOMParser). Only real feed
+// fields; items without title/link are dropped, never fabricated.
+// formal144 lock: an item whose 原文 link leaves the outlet's
+// official domains is dropped and counted (audit), so a poisoned
+// mirror can never inject off-whitelist links under a masthead.
+function parseNewsFeedDetailed(xml, source) {
+const blocks = String(xml || "").match(
+/<(?:item|entry)(?:\s[^>]*)?>[\s\S]*?<\/(?:item|entry)>/gi) || [];
+const raw = blocks.slice(0, NEWS_PER_SOURCE_PARSE).map((b) => {
+let link = newsTag(b, "link");
+if (!/^https?:\/\//.test(link)) {
+const href = b.match(/<link[^>]*href="([^"]+)"/i);
+link = href? href[1]: "";
+}
+const when = newsTag(b, "pubDate") || newsTag(b, "published") ||
+newsTag(b, "updated") || newsTag(b, "dc:date");
+const t = Date.parse(when);
+return {
+title: newsTag(b, "title"),
+link,
+excerpt: (newsTag(b, "description") || newsTag(b, "summary"))
+.slice(0, 120),
+pubDate: Number.isFinite(t)? new Date(t).toISOString(): "",
+sourceId: source.id, source: source.name,
+      sourceShort: source.short || source.name,
+};
+});
+const items = raw.filter((n) => n.title
+  && isOfficialNewsUrl(source, n.link));
+return { items, rawCount: raw.length,
+  dropped: raw.length - items.length,
+  droppedExternal: raw.filter((n) => n.title && n.link
+    && !isOfficialNewsUrl(source, n.link)).length };
+}
+function parseNewsFeed(xml, source) {
+  return parseNewsFeedDetailed(xml, source).items;
+}
+// Source health / circuit breaker: a hijacked or broken feed shows
+// as a majority of external links, empty titles, or one duplicated
+// title stamped over everything. Any of those opens the circuit:
+// the source contributes nothing (UI shows only its 原文入口) and
+// the reason code lands in the edition audit fields + worker log.
+function assessNewsSourceLock(detailed) {
+  const raw = detailed?.rawCount || 0;
+  if (raw >= 5 && (detailed.droppedExternal || 0) / raw > 0.5)
+    return "external-link-majority";
+  const titles = (detailed?.items || []).map((n) => n.title);
+  if (titles.length >= 5) {
+    const counts = {};
+    for (const t of titles) counts[t] = (counts[t] || 0) + 1;
+    if (Math.max(...Object.values(counts)) / titles.length > 0.5)
+      return "duplicate-title-majority";
+  }
+  return "";
+}
+
+function scoreNewsItem(item, now = Date.now()) {
+const title = item.title || "";
+const body = `${title} ${item.excerpt || ""}`;
+let score = 0; const cats = [];
+for (const r of NEWS_IMPORTANCE_RULES) {
+if (r.words.some((w) => title.includes(w))) {
+score += r.w; cats.push(r.cat);
+} else if (r.words.some((w) => body.includes(w))) {
+score += Math.round(r.w / 2); cats.push(r.cat);
+}
+}
+for (const r of NEWS_TRIVIAL_RULES)
+if (r.words.some((w) => title.includes(w))) score += r.w;
+// Recency decay: important stays important for a day, then fades
+// so yesterday's edition yields to genuinely new important items.
+const t = Date.parse(item.pubDate || "");
+if (Number.isFinite(t)) {
+const ageH = Math.max(0, (now - t) / 3600000);
+score += ageH < 3? 10: ageH < 12? 6: ageH < 24? 3
+: ageH < 48? 0: -15;
+}
+return { score, cats};
+}
+
+// Same-event merge: normalized-title equality or bigram overlap.
+// "住房城乡建设部：努力稳住房地产市场" from two wires is one event.
+const newsNormTitle = (t) => String(t || "")
+.replace(/[\s，。：；、！？·—\-「」『』《》()（）"'“”‘’|]/g, "")
+.replace(/^(快讯|突发|最新|重磅)/, "");
+function newsBigrams(s) {
+const out = new Set();
+for (let i = 0; i + 1 < s.length; i++) out.add(s.slice(i, i + 2));
+return out;
+}
+// Bilingual concept tokens so a Chinese wire title and an English
+// wire title about the same event can merge with every citation
+// kept (中外同事件合并). Concepts are topic anchors, not
+// translation: titles/excerpts always stay in the source language.
+const NEWS_CONCEPTS = [
+  ["地震", "earthquake"], ["台风", "typhoon", "hurricane"],
+  ["洪水", "flood"], ["火灾", "wildfire", "fire"],
+  ["爆炸", "explosion"], ["停火", "ceasefire"], ["导弹", "missile"],
+  ["关税", "tariff"], ["制裁", "sanction"], ["央行", "central bank"],
+  ["降息", "rate cut"], ["通胀", "inflation"], ["选举", "election"],
+  ["峰会", "summit"], ["疫情", "pandemic", "outbreak"],
+  ["疫苗", "vaccine"], ["航天", "space"], ["卫星", "satellite"],
+  ["芯片", "chip", "semiconductor"], ["人工智能", "artificial intelligence"],
+  ["房地产", "housing", "property"], ["救援", "rescue"],
+  ["遇难", "killed"], ["战争", "war"], ["气候", "climate"],
+];
+const newsConcepts = (t) => {
+  const low = String(t || "").toLowerCase();
+  const out = new Set();
+  NEWS_CONCEPTS.forEach((group, i) => {
+    if (group.some((w) => low.includes(w))) out.add(i);
+  });
+  return out;
+};
+const newsNumbers = (t) => new Set(
+  String(t || "").match(/\d+(?:\.\d+)?/g) || []);
+function sameNewsEvent(a, b) {
+const na = newsNormTitle(a.title), nb = newsNormTitle(b.title);
+if (!na ||!nb) return false;
+if (na === nb) return true;
+if (na.length >= 8 && nb.length >= 8 &&
+(na.includes(nb) || nb.includes(na))) return true;
+const ba = newsBigrams(na), bb = newsBigrams(nb);
+let hit = 0;
+for (const g of ba) if (bb.has(g)) hit++;
+if (hit / Math.max(1, Math.min(ba.size, bb.size)) >= 0.6)
+  return true;
+// Cross-language: >=2 shared concepts, or 1 concept + a shared
+// distinctive number (magnitude, toll, rate) = same event.
+const ca = newsConcepts(a.title), cb = newsConcepts(b.title);
+const shared = [...ca].filter((c) => cb.has(c)).length;
+if (shared >= 2) return true;
+if (shared === 1) {
+  const numsB = newsNumbers(b.title);
+  return [...newsNumbers(a.title)].some(
+    (n) => numsB.has(n) && Number(n) >= 2);
+}
+return false;
+}
+// Citation record per outlet: name + its own original link +
+// publishedAt. Merged events keep EVERY outlet record so the UI can
+// credit "新华社·中国新闻网共同报道" with each link openable —
+// never one link dressed as multi-source.
+const newsCitation = (it) => ({ id: it.sourceId, name: it.source,
+  short: it.sourceShort || it.source, url: it.link,
+  publishedAt: it.pubDate || "" });
+function mergeNewsItems(scored) {
+  const merged = [];
+  for (const it of scored) {
+    const hit = merged.find((m) => sameNewsEvent(m, it));
+    if (!hit) {
+      merged.push({ ...it, sources: [newsCitation(it)],
+        sourceIds: [it.sourceId] });
+      continue;
+    }
+    if (!hit.sourceIds.includes(it.sourceId)) {
+      hit.sources.push(newsCitation(it));
+      hit.sourceIds.push(it.sourceId);
+      hit.score += 12; // multi-source confirmation bonus (auditable:
+      hit.multiSource = true; // +12 per extra outlet in sources[])
+    } else {
+      // Same outlet, same event twice: keep the earlier citation.
+      const prev = hit.sources.find((c) => c.id === it.sourceId);
+      if (prev && it.pubDate && (!prev.publishedAt ||
+          it.pubDate < prev.publishedAt)) Object.assign(prev,
+        newsCitation(it));
+    }
+    if (it.score > hit.score) {
+      const keep = { sources: hit.sources, sourceIds: hit.sourceIds,
+        score: hit.score, multiSource: hit.multiSource };
+      Object.assign(hit, it, keep);
+    }
+    if ((it.pubDate || "") > (hit.pubDate || "")) hit.pubDate = it.pubDate;
+  }
+  for (const m of merged) {
+    m.sources.sort((a, b) =>
+      String(a.publishedAt).localeCompare(String(b.publishedAt)));
+    // 首发 = earliest outlet when times actually differ.
+    if (m.sources.length > 1 && m.sources[0].publishedAt &&
+        m.sources[0].publishedAt < m.sources[1].publishedAt)
+      m.sources[0].first = true;
+    m.source = m.sources.map((c) => c.short).join("·");
+  }
+  return merged;
+}
+
+// Build one edition from per-source results. Pure + testable.
+function buildNewsEdition(perSource, now = Date.now()) {
+const scored = [];
+const sources = perSource.map(({ source, items, error, droppedExternal }) => {
+const latest = (items || []).reduce((a, n) =>
+(n.pubDate || "") > a? n.pubDate: a, "");
+for (const n of items || []) {
+const { score, cats} = scoreNewsItem(n, now);
+if (score >= NEWS_IMPORTANT_MIN)
+scored.push({...n, score, cats});
+}
+return { id: source.id, name: source.name, home: source.home,
+status: error === "entry-only" ? "entry"
+  : error ? "down" : "ok", latestAt: latest || null,
+fetched: (items || []).length,
+lock: error === "entry-only" ? "entry-only"
+  : error && String(error).startsWith("source-lock")
+  ? "circuit-open" : "ok",
+droppedExternal: droppedExternal || 0};
+});
+const items = mergeNewsItems(scored)
+.sort((a, b) => b.score - a.score ||
+String(b.pubDate).localeCompare(String(a.pubDate)))
+.slice(0, NEWS_LIST_MAX)
+.map(({ sourceId, sourceShort, ...rest }) =>
+({ ...rest, excerpt: (rest.excerpt || "").slice(0, 120) }));
+return { items, aiPicks: items.slice(0, NEWS_AI_MAX), sources};
+}
+const newsItemKey = (n) => newsNormTitle(n.title);
+
+// Edition cache: checked every NEWS_CHECK_MS; the published edition
+// (items + updatedAt) only changes when a new important item key
+// appears. All-source failure serves the stale edition.
+const newsCaches = new Map(); // edition -> {checkedAt, updatedAt, edition, keys}
+function resetNewsCache() { newsCaches.clear(); }
+
+// Locked fetch: redirects are followed manually (max 3 hops) and
+// every hop must stay on the official domains or the registered
+// transport mirror hosts. A hop off-whitelist, a final URL
+// off-whitelist, or a content anomaly opens the circuit for this
+// source (error "source-lock:<reason>"), it contributes no items,
+// and the UI falls back to its 原文入口 only.
+async function fetchNewsLocked(source, fetchImpl, signal) {
+  let url = source.feed;
+  for (let hop = 0; hop <= 3; hop++) {
+    if (!isAllowedNewsFetchUrl(source, url))
+      throw new Error("source-lock:redirect-host");
+    const res = await fetchImpl(url, {
+      signal, redirect: "manual",
+      headers: { "user-agent": "Mozilla/5.0 NEXORA" },
+      cf: { cacheTtl: 300, cacheEverything: true },
+    });
+    const loc = res.headers?.get?.("location");
+    if ([301, 302, 303, 307, 308].includes(res.status) && loc) {
+      url = new URL(loc, url).href;
+      continue;
+    }
+    if (res.url && !isAllowedNewsFetchUrl(source, res.url))
+      throw new Error("source-lock:final-host");
+    return res;
+  }
+  throw new Error("source-lock:too-many-redirects");
+}
+async function fetchNewsSource(source, fetchImpl) {
+const feedUrls = source.feeds?.length ? source.feeds
+  : source.feed ? [source.feed] : [];
+if (!feedUrls.length) // entry-only outlet (e.g. Reuters): no
+  return { source, items: [], error: "entry-only", // official
+    droppedExternal: 0 }; // feed, UI shows only its 原文入口
+if (feedUrls.length > 1) {
+  // Multi-category outlet (CNA politics+world): fetch each locked
+  // feed, merge items deduped by official link; one dead category
+  // does not sink the outlet, all dead / anomaly majority does.
+  const parts = await Promise.all(feedUrls.map((feed) =>
+    fetchNewsSource({ ...source, feed, feeds: null }, fetchImpl)));
+  const ok = parts.filter((r) => !r.error);
+  const droppedExternal = parts.reduce(
+    (a, r) => a + (r.droppedExternal || 0), 0);
+  if (!ok.length) return { source, items: [],
+    error: parts[0]?.error || "down", droppedExternal };
+  const seen = new Set(), items = [];
+  for (const r of ok) for (const n of r.items)
+    if (!seen.has(n.link)) { seen.add(n.link); items.push(n); }
+  return { source, items, droppedExternal };
+}
+const ctrl = new AbortController();
+const timer = setTimeout(() => ctrl.abort(),
+NEWS_UPSTREAM_TIMEOUT_MS);
+try {
+const res = await fetchNewsLocked(source, fetchImpl, ctrl.signal);
+if (!res.ok) throw new Error(String(res.status));
+const detailed = parseNewsFeedDetailed(await res.text(), source);
+const lockReason = assessNewsSourceLock(detailed);
+if (lockReason) {
+  console.warn(`news source-lock ${source.id} ${lockReason} `
+    + `raw=${detailed.rawCount} dropped=${detailed.droppedExternal}`);
+  return { source, items: [],
+    error: `source-lock:${lockReason}`,
+    droppedExternal: detailed.droppedExternal };
+}
+if (detailed.droppedExternal)
+  console.warn(`news source-lock ${source.id} dropped `
+    + `${detailed.droppedExternal} external-link items`);
+return { source, items: detailed.items,
+  droppedExternal: detailed.droppedExternal };
+} catch (e) {
+return { source, items: [], error: String(e?.message || e),
+  droppedExternal: 0 };
+} finally { clearTimeout(timer);}
+}
+
+async function getNewsEdition(fetchImpl = fetch,
+now = Date.now(), force = false, edition = "cn") {
+const ed = NEWS_EDITIONS[edition] ? edition : "cn";
+const sources = NEWS_EDITIONS[ed];
+let newsCache = newsCaches.get(ed) || null;
+if (!force && newsCache &&
+now - newsCache.checkedAt < NEWS_CHECK_MS)
+return {...newsCache.edition, edition: ed,
+updatedAt: newsCache.updatedAt,
+checkedAt: newsCache.checkedAt, fetchedAt: newsCache.checkedAt,
+stale: false, cached: true,
+note: newsCache.note || ""};
+const perSource = await Promise.all(
+sources.map((s) => fetchNewsSource(s, fetchImpl)));
+const anyOk = perSource.some((r) =>!r.error);
+if (!anyOk && newsCache) // stale-if-error, keep last good edition
+return {...newsCache.edition, edition: ed,
+updatedAt: newsCache.updatedAt,
+checkedAt: now, fetchedAt: now, stale: true, cached: true,
+note: "新闻源暂时拉不到，显示上一版重要新闻"};
+const built = buildNewsEdition(perSource, now);
+const keys = new Set(built.items.map(newsItemKey));
+const hasNewImportant =!newsCache ||
+[...keys].some((k) =>!newsCache.keys.has(k));
+if (newsCache &&!hasNewImportant && newsCache.edition.items.length) {
+newsCache = {...newsCache, checkedAt: now,
+note: "暂无更重要的新消息"};
+newsCaches.set(ed, newsCache);
+return {...newsCache.edition, edition: ed,
+updatedAt: newsCache.updatedAt,
+checkedAt: now, fetchedAt: now, stale: false, cached: true,
+note: newsCache.note};
+}
+newsCache = { checkedAt: now, updatedAt: now, edition: built,
+keys, note: "" };
+newsCaches.set(ed, newsCache);
+return {...built, edition: ed, updatedAt: now, checkedAt: now,
+fetchedAt: now, stale: false, cached: false, note: ""};
+}
+
+const newsJson = (obj, status = 200) => new Response(
+JSON.stringify(obj), { status, headers: {
+"content-type": "application/json; charset=utf-8",
+"cache-control": "public, max-age=300, stale-if-error=3600",
+"access-control-allow-origin": "*"}});
+
+async function handleNews(req, url, fetchImpl = fetch) {
+if (url.pathname === "/api/news/all" && req.method === "GET") {
+// Edition routing is decided client-side from SIM/manual choice
+// (mainland +86 -> cn, HK/MO/TW + non-mainland -> intl, no
+// signal -> cn default); server only serves the locked registry
+// for the requested edition, unknown values fall back to cn.
+const ed = await getNewsEdition(fetchImpl, Date.now(), false,
+  url.searchParams.get("edition") || "cn");
+return newsJson({ ok: true,...ed});
+}
+// Legacy single-source route: same owner + same source lock. The
+// upstream XML is never passed through raw (a poisoned mirror
+// could smuggle off-whitelist links to old clients); a minimal
+// RSS is rebuilt from validated official-link items only, so
+// mirror domains and external links cannot reach any client.
+const m = url.pathname.match(/^\/api\/news\/(\w+)$/);
+const source = m && NEWS_ALL_SOURCES.find((s) => s.id === m[1]);
+if (source && req.method === "GET") {
+  const r = await fetchNewsSource(source, fetchImpl);
+  if (r.error) return newsJson({ error: "news upstream" }, 502);
+  const escXml = (t) => String(t || "").replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const items = r.items.map((n) => `<item><title>${escXml(n.title)}`
+    + `</title><link>${escXml(n.link)}</link>`
+    + `<description>${escXml(n.excerpt)}</description>`
+    + (n.pubDate ? `<pubDate>${new Date(n.pubDate).toUTCString()}`
+      + `</pubDate>` : "") + `</item>`).join("");
+  return new Response(`<?xml version="1.0" encoding="UTF-8"?>`
+    + `<rss version="2.0"><channel><title>${escXml(source.name)}`
+    + `</title><link>${escXml(source.home)}</link>${items}`
+    + `</channel></rss>`, { status: 200, headers: {
+    "content-type": "application/rss+xml; charset=utf-8",
+    "cache-control": "public, max-age=300",
+    "access-control-allow-origin": "*" } });
+}
+return null;
+}
+
 // ===== src/proxy.js =====
 // Formal62 mainland countermeasure: server-side proxy owner for the
-// two client features that used to call third-party hosts directly
-// (news RSS aggregators, Google Input Tools). Client only ever
-// talks to our custom-domain doors; the Worker fetches upstream.
-// Allowlist only — never an open proxy. Failures answer 502 and the
-// client keeps its cache / local dictionary / 原文入口 fallback.
-const NEWS_FEEDS = {
-  xinhua: "https://plink.anyfeeder.com/newscn/whxw",
-  chinanews: "https://www.chinanews.com.cn/rss/china.xml",
-  people: "https://plink.anyfeeder.com/people",
-  cctv: "https://rsshub.app/cctv/china",
-};
+// client feature that used to call a third-party host directly
+// (Google Input Tools). News moved to server/src/news.js (formal143
+// aggregation owner). Client only ever talks to our custom-domain
+// doors; the Worker fetches upstream. Allowlist only — never an
+// open proxy. Failures answer 502 and the client keeps its cache /
+// local dictionary fallback.
 const LEXICON_ITC = new Set([
   "zh-t-i0-pinyin", "zh-t-i0-wubi-1986", "en-t-i0-und"]);
 const proxyJson = (obj, status = 200) => new Response(
@@ -7808,17 +8791,6 @@ const proxyJson = (obj, status = 200) => new Response(
     headers: { "content-type": "application/json" } });
 
 async function handleProxy(req, url, fetchImpl = fetch) {
-  const news = url.pathname.match(/^\/api\/news\/(\w+)$/);
-  if (news && NEWS_FEEDS[news[1]]) {
-    try {
-      const res = await fetchImpl(NEWS_FEEDS[news[1]], {
-        headers: { "user-agent": "Mozilla/5.0 NEXORA" } });
-      if (!res.ok) return proxyJson({ error: "news upstream" }, 502);
-      return new Response(await res.text(), { status: 200, headers: {
-        "content-type": "application/rss+xml; charset=utf-8",
-        "cache-control": "public, max-age=600" } });
-    } catch { return proxyJson({ error: "news upstream" }, 502); }
-  }
   if (url.pathname === "/api/lexicon" && req.method === "GET") {
     const text = (url.searchParams.get("text") || "").slice(0, 40);
     const itc = url.searchParams.get("itc") || "";
@@ -7920,8 +8892,7 @@ function createSelfieVerify({ json, authUser, sha256, s3Fetch }) {
     try { await env.DB.prepare(
       "ALTER TABLE selfie_verify ADD COLUMN payload_enc TEXT").run(); } catch {}
   }
-  const adminOk = (req, env) => env.MEDIA_UPLOAD_SECRET &&
-    req.headers.get("x-media-upload-secret") === env.MEDIA_UPLOAD_SECRET;
+  const adminOk = (req, env) => adminSecretOk(req, env);
 
   async function deleteImage(env, row) {
     if (row.payload_enc) {
@@ -7951,7 +8922,7 @@ function createSelfieVerify({ json, authUser, sha256, s3Fetch }) {
     await ensureTable(env);
 
     if (p.startsWith("/api/verify/selfie/admin/")) {
-      if (!env.MEDIA_UPLOAD_SECRET)
+      if (!adminChannelWired(env))
         return json({ error: "admin not wired" }, 503);
       if (!adminOk(req, env)) return json({ error: "unauthorized" }, 401);
       if (p === "/api/verify/selfie/admin/queue" && req.method === "GET") {
@@ -7968,14 +8939,7 @@ function createSelfieVerify({ json, authUser, sha256, s3Fetch }) {
           .bind(id).first();
         if (!row?.object_key && !row?.payload_enc)
           return json({ error: "not found" }, 404);
-        const sinceSubmit = Date.now() - 24 * 3600 * 1000;
-      const used = await env.DB.prepare(
-        `SELECT COUNT(*) AS c FROM selfie_verify WHERE user_id=?
-         AND created_at>? AND status IN (${COUNTED})`)
-        .bind(me.id, sinceSubmit).first();
-      if ((used?.c || 0) >= MAX_PER_DAY)
-        return json({ error: "今日已成功提交3次认证，明天再试" }, 429);
-      const key = await imageKey(env);
+        const key = await imageKey(env);
         if (!key) return json({ error: "image key not wired" }, 503);
         let iv, data, payload;
         try {
@@ -8157,7 +9121,13 @@ function createSelfieVerify({ json, authUser, sha256, s3Fetch }) {
         { v: 1, at: Date.now(), actions: codes, frames }));
       const cipher = await crypto.subtle.encrypt(
         { name: "AES-GCM", iv }, key, plain);
-      const objectKey = `verify/v1/${await sha256("nexora-selfie:" + row.id)}.json.enc`;
+      // formal144 B2: per-attempt unique key — a losing concurrent
+      // submit must be able to delete ITS orphan without touching
+      // the winner's referenced object (same challenge id).
+      const attempt = [...crypto.getRandomValues(new Uint8Array(8))]
+        .map((x) => x.toString(16).padStart(2, "0")).join("");
+      const objectKey = `verify/v1/${await sha256(
+        "nexora-selfie:" + row.id + ":" + attempt)}.json.enc`;
       const payload = JSON.stringify(
         { v: 1, iv: b64(iv), data: b64(cipher) });
       // formal90: B2 PUT is retried once (same key, idempotent);
@@ -8170,14 +9140,23 @@ function createSelfieVerify({ json, authUser, sha256, s3Fetch }) {
       if (!res?.ok) res = await s3Fetch(env, "b2", "PUT", objectKey, {
         body: payload, headers: { "content-type": "application/json" } });
       const stored = !!res?.ok;
-      const claim = await env.DB.prepare(
-        `UPDATE selfie_verify SET status='pending',
-         object_key=?,payload_enc=?,frame_count=?,total_bytes=?
-         WHERE id=? AND status='issued'`)
-        .bind(stored ? objectKey : null, stored ? null : payload,
-          frames.length, total, row.id).run();
-      if (!claim?.meta?.changes)
+      let claim = null;
+      try {
+        claim = await env.DB.prepare(
+          `UPDATE selfie_verify SET status='pending',
+           object_key=?,payload_enc=?,frame_count=?,total_bytes=?
+           WHERE id=? AND status='issued'`)
+          .bind(stored ? objectKey : null, stored ? null : payload,
+            frames.length, total, row.id).run();
+      } catch { claim = null; }
+      if (!dbChanged(claim)) {
+        // formal144 B2: claim lost/failed after the encrypted
+        // frames already landed in B2 — delete the orphan so no
+        // unreferenced selfie object survives the 409.
+        if (stored) await s3Fetch(env, "b2", "DELETE", objectKey)
+          .catch(() => null);
         return json({ error: "挑战无效，请重新获取" }, 409);
+      }
       return json({ ok: true, status: "pending",
         note: "已提交审核，审核后原图删除，只保留认证结论" });
     }
@@ -8209,6 +9188,7 @@ function createSelfieVerify({ json, authUser, sha256, s3Fetch }) {
 // existing secret/role guards; OAuth alone never restores admin.
 // Instagram/Facebook are assessed, not faked: see oauthConfig().
 // Secrets live only in Worker env, never in code or chat.
+
 
 
 const oauthEnc = new TextEncoder();
@@ -8634,7 +9614,7 @@ async function handleOAuth(req, env, url, deps) {
     const claim = await env.DB.prepare(`UPDATE oauth_pending
       SET consumed_at=? WHERE ticket_hash=? AND consumed_at IS NULL`)
       .bind(Date.now(), ticketHash).run();
-    if (!((claim?.meta?.changes ?? claim?.changes ?? 0) > 0))
+    if (!((dbChanges(claim)) > 0))
       return json({ ok: false, code: "oauth_ticket_used",
         error: "票据已经用过了" }, 410);
     try {
@@ -8721,6 +9701,7 @@ export default { async fetch(req, env, ctx) {
     (await handlePlaza(req, env, url)) ||
     (await handleHot(req, url)) ||
     (await handleTranslate(req, env, url)) ||
+    (await handleNews(req, url)) ||
     (await handleProxy(req, url)) ||
     (await handleMusic(req, env, url)) ||
     (await handleNotify(req, env, url, ctx)) ||
