@@ -372,7 +372,7 @@ async function restoreUserArchive(env, uid, fetchImpl, email) {
 // prefixes only, no bucket listing, Range forwarded unsigned and
 // bodies streamed (never buffered whole). Any upstream failure is a
 // fail-soft 502, never an unhandled throw into the dispatch layer.
-const MEDIA_PREFIXES = ["media-v1/", "media-low-v1/", "covers-v1/"];
+const MEDIA_PREFIXES = ["media-v1/", "covers-v1/"]; // formal214: low rendition route deleted; original file only
 const uploadAuthorized = (req, env) => {
   const want = env?.MEDIA_UPLOAD_SECRET;
   const got = req.headers.get("x-media-upload-secret") || "";
@@ -1733,9 +1733,14 @@ const json = (o, status = 200) => new Response(JSON.stringify(o), { status,
     // WebView preflight kills every upload as "Failed to fetch"
     // (init POST passed, media PUT never left the phone).
     "access-control-allow-methods": "GET,POST,PUT,OPTIONS" } });
+// formal214: 小兰 bio single wording on every public surface until
+// the D1 row itself is updated （版本更新 -> 静默维护）.
+const XIAOLAN_BIO = "奈索拉官方AI助手｜精选推荐·美食金选·审核申诉·静默维护";
+const bioOf = (u) => (u?.username === "nexora_xiaolan" ||
+  u?.id === "u-4ccffba0f90d") ? XIAOLAN_BIO : (u?.bio || "");
 const pub = (u, env = {}) => ({ id: u.id, email: u.email, name: u.name, username: u.username,
   publicId: u.public_id, avatar: /default-avatar\./i.test(u.avatar || "") ? "" : (u.avatar || ""), // formal169 placeholder=empty
-  backgroundUrl: u.background_url || "", bio: u.bio || "", points: u.points || 0,
+  backgroundUrl: u.background_url || "", bio: bioOf(u), points: u.points || 0,
   inviteCode: u.invite_code || u.username,
   ...verificationPublicFields(u),
   role: u.role || null,
@@ -1755,7 +1760,7 @@ const pubSafe = (u, env = {}) => {
     return { id: u?.id || "", email: u?.email || "",
       name: u?.name || "", username: u?.username || "",
       publicId: u?.public_id || "", avatar: "",
-      backgroundUrl: "", bio: u?.bio || "", points: u?.points || 0,
+      backgroundUrl: "", bio: bioOf(u), points: u?.points || 0,
       inviteCode: u?.invite_code || u?.username || "",
       role: u?.role || null,
       emailVerified: !!u?.email_verified_at,
@@ -10392,7 +10397,7 @@ function pubSearchUser(u) {
   return { id: u.id, name: u.name || "奈索拉用户",
     username: u.username || "", publicId: u.public_id || "",
     avatar: /default-avatar\./i.test(u.avatar || "") ? "" : (u.avatar || ""), backgroundUrl: publicBackgroundOf(u),
-    bio: u.bio || "", ...(u._oldHandle ? { matchedOldHandle: u._oldHandle } : {}),
+    bio: bioOf(u), ...(u._oldHandle ? { matchedOldHandle: u._oldHandle } : {}),
     role: u.role || null, serverUser: true,
     ipLocation: publicIpLocation(u),
     privacy: { following: u.show_following !== 0,
