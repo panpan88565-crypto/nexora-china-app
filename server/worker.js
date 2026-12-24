@@ -4251,6 +4251,65 @@ async function handleModeration(req, env, url) {
 
 
 const COUNT_CAP = 2850;
+// formal150 count policy: ONE owner for profile relationship counts.
+// Root cause of 小兰 粉丝927/关注43 jumping on refresh was client-side:
+// boards.js applied the seed-account hash formula (120+hash%2200 /
+// 3+hash>>7%60) to every account, then the server stats fetch replaced
+// it, then pull-refresh re-rendered the hash again. Server truth:
+// - Official AI assistant (official badge + admin role, label not
+//   官方账号): followers = OFFICIAL_AI_FAN_BASE (founder-designated
+//   base, internal only — never claimed as 50 real people) + real
+//   user_follows; following/mutual/likedTotal are real rows only;
+//   traffic batches write no seed follows / seed likes for her works.
+// - Founder: followers = his own designated initial base already in
+//   seed_follows.initial (51, set 2026-12-23) + real user_follows;
+//   non-initial seed fans no longer count and batches write no new
+//   seed follows. His works' traffic counts stay (1822 kept by him).
+// - Everyone else: unchanged (real + seed_follows gradual counts).
+// No rows are deleted; exempt seed rows stay in DB, just uncounted.
+const OFFICIAL_AI_FAN_BASE = 50;
+const COUNT_PRIVILEGED_ROLES = new Set(["admin", "super_admin", "superadmin"]);
+function countPolicyFor(user) {
+  const role = String(user?.role || "");
+  const officialAi = !!user?.official_verified_at &&
+    COUNT_PRIVILEGED_ROLES.has(role) &&
+    (user?.official_badge_label || "官方AI助手") !== "官方账号";
+  if (officialAi) return { kind: "official-ai", exempt: true,
+    fanBase: OFFICIAL_AI_FAN_BASE, realLikedOnly: true,
+    seedFollows: false, seedLikes: false };
+  if (role === "founder") return { kind: "founder", exempt: true,
+    fanBase: null, realLikedOnly: false,
+    seedFollows: false, seedLikes: true };
+  if (COUNT_PRIVILEGED_ROLES.has(role)) return { kind: "admin", exempt: true,
+    fanBase: 0, realLikedOnly: true, seedFollows: false, seedLikes: false };
+  return { kind: "user", exempt: false, fanBase: 0,
+    realLikedOnly: false, seedFollows: true, seedLikes: true };
+}
+// Pure profile-count composition (unit-tested): row carries raw DB
+// aggregates; policy decides what is displayed. Refresh-stable by
+// construction — same rows in, same numbers out, no hash, no clock.
+function profileCountsFromRow(user, r = {}) {
+  const pol = countPolicyFor(user);
+  const realFans = r.real_fans || 0;
+  const seedFans = r.seed_fans || 0;
+  const initialBase = r.seed_initial || 0;
+  const fanBase = pol.kind === "founder" ? initialBase : pol.fanBase;
+  const followers = pol.exempt ? fanBase + realFans
+    : realFans + seedFans;
+  return { likedTotal: pol.realLikedOnly ? (r.real_liked || 0)
+      : (r.liked_total || 0),
+    views: r.views || 0, followers,
+    fanBase: pol.exempt ? fanBase : 0,
+    realFollowers: realFans,
+    seedFollowers: pol.exempt ? 0 : seedFans,
+    following: r.following || 0, mutual: r.mutual || 0 };
+}
+async function ownerCountPolicy(env, ownerId) {
+  const u = await env.DB.prepare(
+    "SELECT id,role,official_verified_at,official_badge_label FROM users WHERE id=?")
+    .bind(ownerId).first().catch(() => null);
+  return countPolicyFor(u || {});
+}
 // Tiered pools （抖音式分级流量池 + 叠加推荐）: cold start small,
 // promote only on engagement score, stop in the small pool when
 // data is weak. Every pool re-examines from zero （每池重新考核）.
@@ -5134,6 +5193,12 @@ async function applyBatch(env, work, s, now) {
     .bind(now + plan.intervalMs, now, work.id, s.batch_no).run();
   if (!dbChanged(claim)) return null;
   const owner = work.user_id;
+  // formal150: exempt owners （官方AI/创始人/admin) get no simulated
+  // follower growth; official AI also gets no simulated likes
+  // （获赞真实）. Views/exposure traffic is unchanged.
+  const ownerPol = await ownerCountPolicy(env, owner);
+  if (!ownerPol.seedFollows) plan.follows = 0;
+  if (!ownerPol.seedLikes) plan.likes = 0;
   // Distinct seed actors, one action per seed per work
   // (formal131 dedupe audit: only seed_actions rows actually
   // inserted count — a seed drawn twice never double-counts
@@ -5413,7 +5478,12 @@ async function backfillWork(env, work, now = Date.now(),
   const complete = !!existing &&
     (existing.backfilled >= 2 ||
       (existing.backfilled >= 1 && (notifRow?.n || 0) > 0));
-  const fanTarget = opts.seedFollowers == null ? null
+  const ownerPol = await ownerCountPolicy(env, owner);
+  // formal150: backfill never seeds fans/likes for exempt owners;
+  // founder's existing initial base rows are kept, never topped up
+  // or trimmed here.
+  const fanTarget = !ownerPol.seedFollows || opts.seedFollowers == null
+    ? null
     : clamp(Math.round(Number(opts.seedFollowers) || 0), 0, 10000);
   // One-time base already applied (initial rows >= target):
   // repeat calls are already even after natural growth pushed
@@ -5432,13 +5502,17 @@ async function backfillWork(env, work, now = Date.now(),
      (SELECT COUNT(*) FROM sync_posts WHERE item_key=? AND kind='danmaku'
         AND user_id NOT LIKE 'seed-%') danmaku`)
     .bind(work.id, work.id, work.id).first();
-  const likes = Math.max(legacy.like, real?.likes || 0);
-  const comments = Math.max(legacy.comment, real?.comments || 0);
-  const danmaku = Math.max(Math.round(legacy.comment * 0.7), real?.danmaku || 0);
+  const likes = ownerPol.realLikedOnly ? (real?.likes || 0)
+    : Math.max(legacy.like, real?.likes || 0);
+  const comments = ownerPol.realLikedOnly ? (real?.comments || 0)
+    : Math.max(legacy.comment, real?.comments || 0);
+  const danmaku = ownerPol.realLikedOnly ? (real?.danmaku || 0)
+    : Math.max(Math.round(legacy.comment * 0.7), real?.danmaku || 0);
   const exposures = Math.round(likes / 0.045);
   const views = Math.round(exposures * 0.62);
   const completes = Math.round(views * 0.42);
-  const follows = fanTarget != null ? fanTarget
+  const follows = !ownerPol.seedFollows ? 0
+    : fanTarget != null ? fanTarget
     : Math.max(Math.round(likes * 0.02), seedFanRow?.n || 0);
   const level = Math.max(existing?.level || 0,
     likes > 1200 ? 3 : likes > 500 ? 2 : 1);
@@ -5804,23 +5878,34 @@ function workPhase(createdAt, rows = [], now = Date.now()) {
 // ---- Stats / creator ------------------------------------------
 async function statsFor(env, user) {
   await ensureNotify(env);
+  // Policy needs role/official fields; some callers pass a slim row.
+  let full = user;
+  if (user?.role === undefined || user?.official_verified_at === undefined) {
+    const row = await env.DB.prepare(
+      "SELECT id,username,role,official_verified_at,official_badge_label FROM users WHERE id=?")
+      .bind(user.id).first().catch(() => null);
+    if (row) full = { ...row, ...user, role: row.role,
+      official_verified_at: row.official_verified_at,
+      official_badge_label: row.official_badge_label };
+  }
   const r = await env.DB.prepare(
     `SELECT
      (SELECT COALESCE(SUM(MIN(likes,${COUNT_CAP})),0) FROM work_stats
         WHERE user_id=?) liked_total,
+     (SELECT COUNT(*) FROM sync_reactions sr
+        JOIN user_works w ON w.id=sr.item_key
+        WHERE w.user_id=? AND sr.kind='like') real_liked,
      (SELECT COALESCE(SUM(views),0) FROM work_stats WHERE user_id=?) views,
      (SELECT COUNT(*) FROM user_follows WHERE account_id IN (?,?)) real_fans,
      (SELECT COUNT(*) FROM seed_follows WHERE user_id=?) seed_fans,
+     (SELECT COUNT(*) FROM seed_follows WHERE user_id=? AND initial=1) seed_initial,
      (SELECT COUNT(*) FROM user_follows WHERE user_id=?) following,
      (SELECT COUNT(*) FROM user_follows a JOIN user_follows b
         ON a.account_id=b.user_id AND b.account_id=a.user_id
         WHERE a.user_id=?) mutual`)
-    .bind(user.id, user.id, user.id, user.username || "", user.id,
-      user.id, user.id).first().catch(() => ({}));
-  return { likedTotal: r?.liked_total || 0, views: r?.views || 0,
-    followers: (r?.real_fans || 0) + (r?.seed_fans || 0),
-    seedFollowers: r?.seed_fans || 0, realFollowers: r?.real_fans || 0,
-    following: r?.following || 0, mutual: r?.mutual || 0 };
+    .bind(user.id, user.id, user.id, user.id, user.username || "",
+      user.id, user.id, user.id, user.id).first().catch(() => ({}));
+  return profileCountsFromRow(full, r || {});
 }
 // formal133 write-routing audit: ONE type->bucket map. Unread
 // aggregation, list filtering and mark-read all read this table,
@@ -5994,7 +6079,7 @@ async function handleNotify(req, env, url, ctx) {
     let user = me;
     if (authorId && authorId !== me.id && authorId !== me.username) {
       user = await env.DB.prepare(
-        "SELECT id,name,username FROM users WHERE id=? OR username=? LIMIT 1")
+        "SELECT id,name,username,role,official_verified_at,official_badge_label FROM users WHERE id=? OR username=? LIMIT 1")
         .bind(authorId, authorId).first().catch(() => null);
       if (!user) return json({ error: "用户不存在" }, 404);
       scheduleTrafficMaintenance(env, ctx, user.id);
@@ -6002,6 +6087,7 @@ async function handleNotify(req, env, url, ctx) {
     const stats = await statsFor(env, user);
     if (user.id !== me.id) {
       delete stats.seedFollowers; delete stats.realFollowers;
+      delete stats.fanBase; // base is internal, never shown as people
     }
     return json({ ok: true, stats });
   }
@@ -6143,6 +6229,7 @@ async function handleNotify(req, env, url, ctx) {
       fans: { total: stats.followers,
         seedFollowers: stats.seedFollowers,
         realFollowers: stats.realFollowers,
+        fanBase: stats.fanBase || 0, // internal base, not real people
         net: agg.current.follows,
         trend: agg.trend.map((t) => ({ day: t.day, follows: t.follows })),
         sources: fanSources.map((r) => ({ workId: r.work_id,
@@ -7031,6 +7118,10 @@ async function handleSync(req, env, url) {
 // the hit term.
 
 
+// formal150: search counts come from the same count owner as the
+// profile page (notify statsFor / countPolicyFor) so 搜索/主页/私信
+// can never show different follower numbers for one account.
+
 
 const searchJson = (o, status = 200) => new Response(JSON.stringify(o),
   { status, headers: { "content-type": "application/json",
@@ -7134,8 +7225,17 @@ async function handleUserSearch(req, env, url) {
       LIMIT 200`)
     .bind(q.toLowerCase(), q, prefix, like).all()
     .catch(() => ({ results: [] }))).results || [];
-  return searchJson({ ok: true, query: q,
-    users: rankUserMatches(rows, q, limit) });
+  const users = rankUserMatches(rows, q, limit);
+  // Attach profile counts (followers/following/likedTotal only —
+  // fanBase/seed/real breakdown stays internal). Failure leaves the
+  // fields absent; the client then shows —, never a hash number.
+  await Promise.all(users.map(async (u) => {
+    const st = await statsFor(env, { id: u.id, username: u.username })
+      .catch(() => null);
+    if (st) { u.followers = st.followers; u.following = st.following;
+      u.likedTotal = st.likedTotal; }
+  }));
+  return searchJson({ ok: true, query: q, users });
 }
 
 // ===== src/dm.js =====
