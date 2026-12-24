@@ -336,7 +336,7 @@ async function handleMedia(req, env, url, fetchImpl) {
 // (RESEND_API_KEY+EMAIL_FROM, or EMAIL_SEND_WEBHOOK_URL[+SECRET],
 // or injected EMAIL_SEND_IMPL in tests). Unconfigured sender fails
 // closed with email_sender_not_configured — never fakes a send.
-const EMAIL_VALIDATION_VERSION = "139.1";
+const EMAIL_VALIDATION_VERSION = "140.1";
 const DISPOSABLE_EMAIL_DOMAINS_VERSION = "2026-12-24.1";
 const DISPOSABLE_EMAIL_DOMAINS = new Set([
   "10minutemail.com","10minutemail.net","20minutemail.com",
@@ -577,171 +577,812 @@ function validateNewPassword(pw, email = "") {
       error: "这个密码太常见了，换一个不容易猜的" };
   return { ok: true };
 }
-// ---- Ownership verification codes ------------------------------
+// ---- Activation single owner (formal140) -----------------------
+// One state machine for every channel: email link, 6-digit code,
+// reverse-mail proof, invite code, QR confirm, manual appeal.
+// All converge on users.email_verified_at (mailbox proven) and/or
+// users.activated_at (account activated; invite/manual may precede
+// mailbox proof, email supplement still required). No channel has
+// its own verified flag. Credentials are hash-only at rest.
 const emailEnc = new TextEncoder();
 const emailHex = b => [...new Uint8Array(b)]
   .map(x => x.toString(16).padStart(2, "0")).join("");
 const emailSha256 = async s => emailHex(
   await crypto.subtle.digest("SHA-256", emailEnc.encode(s)));
+const b64url = b => btoa(String.fromCharCode(...new Uint8Array(b)))
+  .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const maskEmail = (email) => {
+  const [local, domain] = String(email || "").split("@");
+  if (!domain) return "***";
+  return `${(local || "*").slice(0, 1)}***@${domain}`;
+};
 let emailSchemaReady = false;
 async function ensureEmailVerification(env) {
   if (emailSchemaReady) return;
   for (const sql of [
     "ALTER TABLE users ADD COLUMN email_verified_at INTEGER",
     "ALTER TABLE users ADD COLUMN email_verification_required INTEGER DEFAULT 0",
+    "ALTER TABLE users ADD COLUMN activated_at INTEGER",
+    "ALTER TABLE users ADD COLUMN activation_method TEXT",
   ]) { try { await env.DB.prepare(sql).run(); } catch {} }
-  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS
-    email_verification_codes(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,
-    email TEXT NOT NULL,code_hash TEXT NOT NULL,purpose TEXT NOT NULL,
-    expires_at INTEGER NOT NULL,attempts INTEGER DEFAULT 0,
-    consumed_at INTEGER,ip_hash TEXT,created_at INTEGER NOT NULL)`)
-    .run().catch(() => {});
-  await env.DB.prepare(`CREATE INDEX IF NOT EXISTS
-    idx_email_codes_user ON email_verification_codes(user_id,created_at)`)
-    .run().catch(() => {});
+  for (const sql of [
+    `CREATE TABLE IF NOT EXISTS email_verification_codes(
+      id TEXT PRIMARY KEY,user_id TEXT NOT NULL,email TEXT NOT NULL,
+      code_hash TEXT NOT NULL,purpose TEXT NOT NULL,
+      expires_at INTEGER NOT NULL,attempts INTEGER DEFAULT 0,
+      consumed_at INTEGER,ip_hash TEXT,created_at INTEGER NOT NULL)`,
+    `CREATE TABLE IF NOT EXISTS email_activation_requests(
+      id TEXT PRIMARY KEY,email TEXT NOT NULL,user_id TEXT,
+      purpose TEXT NOT NULL,code_hash TEXT,token_hash TEXT,
+      reverse_code_hash TEXT,code_expires_at INTEGER,
+      expires_at INTEGER NOT NULL,attempts INTEGER DEFAULT 0,
+      reverse_verified_at INTEGER,consumed_at INTEGER,
+      consumed_via TEXT,ip_hash TEXT,created_at INTEGER NOT NULL)`,
+    `CREATE INDEX IF NOT EXISTS idx_activation_email
+      ON email_activation_requests(email,created_at)`,
+    `CREATE TABLE IF NOT EXISTS activation_invite_codes(
+      id TEXT PRIMARY KEY,code_hash TEXT NOT NULL,label TEXT,
+      channel TEXT,max_uses INTEGER NOT NULL DEFAULT 1,
+      uses INTEGER NOT NULL DEFAULT 0,expires_at INTEGER,
+      revoked_at INTEGER,created_by TEXT,created_at INTEGER NOT NULL)`,
+    `CREATE TABLE IF NOT EXISTS activation_appeals(
+      id TEXT PRIMARY KEY,email TEXT NOT NULL,user_id TEXT,
+      reason TEXT,status TEXT NOT NULL DEFAULT 'pending',
+      reviewed_by TEXT,review_note TEXT,created_at INTEGER NOT NULL,
+      reviewed_at INTEGER,ip_hash TEXT)`,
+    `CREATE TABLE IF NOT EXISTS activation_qr_sessions(
+      id TEXT PRIMARY KEY,email TEXT NOT NULL,user_id TEXT,
+      token_hash TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'pending',
+      confirmed_by TEXT,expires_at INTEGER NOT NULL,
+      created_at INTEGER NOT NULL,confirmed_at INTEGER)`,
+    `CREATE TABLE IF NOT EXISTS email_activation_audit(
+      id TEXT PRIMARY KEY,email_hash TEXT,user_id TEXT,event TEXT,
+      channel TEXT,detail TEXT,ip_hash TEXT,created_at INTEGER NOT NULL)`,
+  ]) await env.DB.prepare(sql).run().catch(() => {});
   emailSchemaReady = true;
+}
+async function logActivation(env, { email, userId, event,
+    channel, detail, ip, now = Date.now() }) {
+  try {
+    await ensureEmailVerification(env);
+    await env.DB.prepare(`INSERT INTO email_activation_audit
+      (id,email_hash,user_id,event,channel,detail,ip_hash,created_at)
+      VALUES(?,?,?,?,?,?,?,?)`).bind(
+      "eaa-" + emailHex(crypto.getRandomValues(new Uint8Array(8))),
+      email ? await emailSha256("email:" + email) : null,
+      userId || null, event, channel || null,
+      detail ? String(detail).slice(0, 200) : null,
+      ip ? await emailSha256("ip:" + ip) : null, now).run();
+  } catch {}
 }
 function emailGateState(user) {
   if (!user) return { verified: false, required: false,
-    grandfathered: false };
+    grandfathered: false, activated: false };
   const verified = !!user.email_verified_at;
   const required = !!user.email_verification_required && !verified;
-  return { verified, required, grandfathered: !verified && !required };
+  return { verified, required, grandfathered: !verified && !required,
+    activated: !!user.activated_at || verified };
+}
+const PRIVILEGED = new Set(["founder","admin","super_admin","superadmin"]);
+function gateStartAt(env) {
+  const raw = env?.EMAIL_VERIFICATION_GATE_START_AT;
+  if (!raw) return null;
+  const n = Number(raw);
+  const t = Number.isFinite(n) && n > 0 ? n : Date.parse(raw);
+  return Number.isFinite(t) ? t : null;
+}
+// Gate prerequisite (mainland reachability): enforcement needs BOTH
+// a gate start time AND EMAIL_MAINLAND_DELIVERY_VERIFIED=1, set only
+// after QQ/163/126/Gmail/Outlook + carrier-network delivery and
+// link-open rates are actually measured. Until then grace extends
+// automatically — nobody is locked out by an unproven mail path.
+function emailGateDecision(env, user, opts = {}) {
+  const now = opts.now ?? Date.now();
+  const st = emailGateState(user);
+  const privileged = !!opts.privileged ||
+    PRIVILEGED.has(String(user?.role || "").toLowerCase());
+  const start = gateStartAt(env);
+  const mainlandVerified = ["1","true","yes"].includes(
+    String(env?.EMAIL_MAINLAND_DELIVERY_VERIFIED || "").toLowerCase());
+  const base = { ...st, privileged, gateConfigured: !!start,
+    mainlandDeliveryVerified: mainlandVerified, deadlineAt: null,
+    blocked: false, supplementRequired: !st.verified };
+  if (!user || st.verified || privileged) return base;
+  if (user.activated_at) return { ...base, activated: true };
+  if (!start || !mainlandVerified) return base;
+  const deadlineAt = Math.max(start, Number(user.created_at) || start)
+    + 7 * 86400e3;
+  return { ...base, deadlineAt, blocked: now > deadlineAt };
+}
+const EMAIL_GATE_SURFACES = new Set(
+  ["publish", "comment", "danmaku", "dm"]);
+function emailGateBlocked(env, user, surface, opts = {}) {
+  if (!EMAIL_GATE_SURFACES.has(surface)) return null;
+  const d = emailGateDecision(env, user, opts);
+  if (!d.blocked) return null;
+  return { ok: false, code: "email_verification_required", status: 403,
+    error: "先验证一下邮箱就能继续啦：查收激活邮件（含垃圾箱），" +
+      "也可以在 App 里用验证码、邀请码或反向发信激活",
+    deadlineAt: d.deadlineAt };
+}
+// ---- Sender provider single owner (mainland routing) -----------
+const MAINLAND_EMAIL_DOMAINS = new Set([
+  "qq.com","foxmail.com","163.com","126.com","yeah.net","139.com",
+  "189.cn","sina.com","sina.cn","sohu.com","aliyun.com","21cn.com",
+]);
+function selectEmailProvider(env, email) {
+  const domain = String(email || "").split("@")[1]?.toLowerCase() || "";
+  const mainland = MAINLAND_EMAIL_DOMAINS.has(domain);
+  if (env?.EMAIL_SEND_IMPL) return { name: "test", mainland };
+  if (mainland && env?.EMAIL_CN_SEND_WEBHOOK_URL)
+    return { name: "cn-webhook", mainland };
+  if (env?.RESEND_API_KEY && env?.EMAIL_FROM)
+    return { name: "resend", mainland };
+  if (env?.EMAIL_SEND_WEBHOOK_URL) return { name: "webhook", mainland };
+  return { name: null, mainland };
 }
 function emailSenderConfigured(env) {
   return !!(env?.EMAIL_SEND_IMPL ||
     (env?.RESEND_API_KEY && env?.EMAIL_FROM) ||
-    env?.EMAIL_SEND_WEBHOOK_URL);
+    env?.EMAIL_SEND_WEBHOOK_URL || env?.EMAIL_CN_SEND_WEBHOOK_URL);
 }
-async function emailSendCodeMail(env, email, code) {
-  const subject = "奈索拉邮箱验证码";
-  const text = `你的奈索拉邮箱验证码是 ${code}，10分钟内有效。` +
-    "不是你本人操作请忽略，不要把验证码告诉任何人。";
-  if (env?.EMAIL_SEND_IMPL)
-    return env.EMAIL_SEND_IMPL({ to: email, subject, text, code });
-  if (env?.RESEND_API_KEY && env?.EMAIL_FROM) {
+const OWN_DOMAIN = "wanglingyouwelcomeyou.xyz";
+function allowedBase(env, raw) {
+  try {
+    const u = new URL(String(raw || ""));
+    if (u.protocol !== "https:") return null;
+    const envAllowed = String(env?.ACTIVATION_ALLOWED_HOSTS || "")
+      .split(/[\s,;]+/).filter(Boolean);
+    if (u.hostname === OWN_DOMAIN ||
+        u.hostname.endsWith("." + OWN_DOMAIN) ||
+        envAllowed.includes(u.hostname))
+      return u.origin;
+  } catch {}
+  return null;
+}
+// Backup domains are operator-configured (ACTIVATION_BACKUP_BASE_URLS)
+// so a blocked domain can be swapped by config, no client change.
+function activationBases(env, origin = "") {
+  const primary = allowedBase(env, env?.ACTIVATION_BASE_URL) ||
+    allowedBase(env, origin) || `https://video.${OWN_DOMAIN}`;
+  const backups = String(env?.ACTIVATION_BACKUP_BASE_URLS || "")
+    .split(/[\s,;]+/).filter(Boolean)
+    .map(x => { try { const u = new URL(x);
+      return u.protocol === "https:" ? u.origin : null; }
+      catch { return null; } })
+    .filter(x => x && x !== primary);
+  return { primary, backups };
+}
+const activationInboundAddress = (env) =>
+  env?.ACTIVATION_INBOUND_ADDRESS || `activate@${OWN_DOMAIN}`;
+async function sendActivationMail(env, email, { code, links,
+    reverseCode }) {
+  const provider = selectEmailProvider(env, email);
+  if (!provider.name) throw new Error("email_sender_not_configured");
+  const subject = "奈索拉账号激活";
+  const lines = [
+    "你好，这是奈索拉的账号激活邮件。",
+    "",
+    `验证码：${code}（10分钟内有效，在 App 里输入即可激活）`,
+    "",
+    "也可以点开下面的链接，确认后设置用户名和密码激活（30分钟内有效）：",
+    ...links,
+    "",
+    "链接打不开也没关系：回到 App 输入上面的验证码，或者用这个邮箱",
+    `发一封邮件到 ${activationInboundAddress(env)}，`,
+    `主题写：NEXORA-ACTIVATE ${reverseCode}`,
+    "我们收到后即可确认这个邮箱属于你，再回 App 完成激活。",
+    "",
+    "不是你本人操作请忽略。不要把验证码和链接告诉任何人。",
+  ];
+  const text = lines.join("\n");
+  const html = "<div style=\"font-family:sans-serif;line-height:1.7\">" +
+    lines.map(l => l.startsWith("http")
+      ? `<p><a href="${l}">${l}</a></p>`
+      : `<p>${l.replace(/&/g,"&amp;").replace(/</g,"&lt;")}</p>`)
+      .join("") + "</div>";
+  const msg = { to: email, subject, text, html, code, links,
+    reverseCode, provider: provider.name,
+    mainlandDomain: provider.mainland };
+  if (env?.EMAIL_SEND_IMPL) return env.EMAIL_SEND_IMPL(msg);
+  if (provider.name === "resend") {
     const r = await fetch("https://api.resend.com/emails", {
       method: "POST",
       headers: { authorization: `Bearer ${env.RESEND_API_KEY}`,
         "content-type": "application/json" },
       body: JSON.stringify({ from: env.EMAIL_FROM, to: [email],
-        subject, text }) });
+        subject, text, html }) });
     if (!r.ok) throw new Error("resend_send_failed");
     return true;
   }
-  if (env?.EMAIL_SEND_WEBHOOK_URL) {
-    const r = await fetch(env.EMAIL_SEND_WEBHOOK_URL, {
-      method: "POST",
-      headers: { "content-type": "application/json",
-        ...(env.EMAIL_SEND_WEBHOOK_SECRET
-          ? { authorization: `Bearer ${env.EMAIL_SEND_WEBHOOK_SECRET}` }
-          : {}) },
-      body: JSON.stringify({ to: email, subject, text }) });
-    if (!r.ok) throw new Error("webhook_send_failed");
-    return true;
-  }
-  throw new Error("email_sender_not_configured");
+  const cn = provider.name === "cn-webhook";
+  const url = cn ? env.EMAIL_CN_SEND_WEBHOOK_URL
+    : env.EMAIL_SEND_WEBHOOK_URL;
+  const secret = cn ? env.EMAIL_CN_SEND_WEBHOOK_SECRET
+    : env.EMAIL_SEND_WEBHOOK_SECRET;
+  const r = await fetch(url, { method: "POST",
+    headers: { "content-type": "application/json",
+      ...(secret ? { authorization: `Bearer ${secret}` } : {}) },
+    body: JSON.stringify({ from: (cn && env.EMAIL_CN_FROM) ||
+      env.EMAIL_FROM || null, to: email, subject, text, html }) });
+  if (!r.ok) throw new Error("webhook_send_failed");
+  return true;
 }
-// Issue a code for an authenticated user. Never returns the code.
-async function issueEmailVerificationCode(env, user, ip = "",
-    now = Date.now()) {
+const pepperOf = (env) => env.EMAIL_CODE_PEPPER ||
+  env.MEDIA_UPLOAD_SECRET || "nexora-email-code";
+const credHash = (env, kind, email, value) =>
+  emailSha256(`${pepperOf(env)}:${kind}:${email}:${value}`);
+// Issue one activation request carrying BOTH the 6-digit code and
+// the link token (plus a reverse-mail code). Consuming any channel
+// consumes the row; resend supersedes prior unconsumed rows.
+// Mail failure never kills the request: reverse-mail / invite /
+// manual channels stay usable (mainland fallback).
+async function issueActivation(env, { email, userId = null,
+    purpose = "register", ip = "", origin = "", now = Date.now() }) {
   await ensureEmailVerification(env);
-  if (user.email_verified_at)
-    return { ok: true, alreadyVerified: true };
-  if (!emailSenderConfigured(env))
-    return { ok: false, code: "email_sender_not_configured",
-      status: 503, error: "邮箱验证发信通道还没配置好，稍后再试" };
   const ipHash = ip ? await emailSha256("ip:" + ip) : null;
   const recent = (await env.DB.prepare(
-    `SELECT created_at,ip_hash FROM email_verification_codes
-     WHERE (user_id=? OR email=? OR ip_hash=?) AND created_at>?
+    `SELECT created_at,ip_hash FROM email_activation_requests
+     WHERE (email=? OR ip_hash=?) AND created_at>?
      ORDER BY created_at DESC`)
-    .bind(user.id, user.email, ipHash, now - 3600e3).all()
+    .bind(email, ipHash, now - 3600e3).all()
     .catch(() => ({ results: [] }))).results || [];
-  const last = (await env.DB.prepare(
-    `SELECT created_at FROM email_verification_codes WHERE user_id=?
-     ORDER BY created_at DESC LIMIT 1`).bind(user.id).first()
-    .catch(() => null));
+  const last = recent[0];
   if (last && now - last.created_at < 60e3)
     return { ok: false, code: "email_code_cooldown", status: 429,
       retryAfterSec: Math.ceil((60e3 - (now - last.created_at)) / 1000),
-      error: "验证码刚发过，1分钟后再试" };
-  const byEmail = recent.length;
+      error: "激活邮件刚发过，1分钟后再试；也可以用邀请码或反向发信" };
   const byIp = ipHash
     ? recent.filter(r => r.ip_hash === ipHash).length : 0;
-  if (byEmail >= 5 || byIp >= 10)
+  if (recent.length >= 5 || byIp >= 10)
     return { ok: false, code: "email_code_rate_limited", status: 429,
-      error: "验证码发太多次了，1小时后再试" };
+      error: "激活请求太多次了，1小时后再试；也可以用邀请码或申诉人工激活" };
+  await env.DB.prepare(`UPDATE email_activation_requests
+    SET consumed_at=?,consumed_via='superseded'
+    WHERE email=? AND consumed_at IS NULL`).bind(now, email).run()
+    .catch(() => {});
   const code = String(
     crypto.getRandomValues(new Uint32Array(1))[0] % 1000000)
     .padStart(6, "0");
-  const pepper = env.EMAIL_CODE_PEPPER || env.MEDIA_UPLOAD_SECRET ||
-    "nexora-email-code";
-  const codeHash = await emailSha256(
-    `${pepper}:${user.id}:${user.email}:${code}`);
-  const id = "evc-" + emailHex(crypto.getRandomValues(new Uint8Array(8)));
-  await env.DB.prepare(`INSERT INTO email_verification_codes
-    (id,user_id,email,code_hash,purpose,expires_at,attempts,ip_hash,
-     created_at) VALUES(?,?,?,?,?,?,?,?,?)`)
-    .bind(id, user.id, user.email, codeHash, "verify_email",
-      now + 600e3, 0, ipHash, now).run();
-  try { await emailSendCodeMail(env, user.email, code); }
-  catch {
-    await env.DB.prepare(
-      "UPDATE email_verification_codes SET consumed_at=? WHERE id=?")
-      .bind(now, id).run().catch(() => {});
-    return { ok: false, code: "email_send_failed", status: 502,
-      error: "验证码邮件没发出去，稍后再试" };
+  const token = b64url(crypto.getRandomValues(new Uint8Array(32)));
+  const reverseCode = b64url(crypto.getRandomValues(new Uint8Array(9)))
+    .replace(/[-_]/g, "A").slice(0, 12).toUpperCase();
+  const id = "ear-" + emailHex(crypto.getRandomValues(new Uint8Array(8)));
+  await env.DB.prepare(`INSERT INTO email_activation_requests
+    (id,email,user_id,purpose,code_hash,token_hash,reverse_code_hash,
+     code_expires_at,expires_at,attempts,ip_hash,created_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`).bind(id, email, userId, purpose,
+    await credHash(env, "code", email, code),
+    await credHash(env, "token", email, token),
+    await credHash(env, "reverse", email, reverseCode),
+    now + 600e3, now + 1800e3, 0, ipHash, now).run();
+  const bases = activationBases(env, origin);
+  const links = [bases.primary, ...bases.backups]
+    .map(b => `${b}/activate?token=${token}`);
+  let mailSent = false, mailError = null;
+  try {
+    await sendActivationMail(env, email, { code, links, reverseCode });
+    mailSent = true;
+  } catch (e) { mailError = String(e?.message || e); }
+  await logActivation(env, { email, userId, event: "issued",
+    channel: mailSent ? "email" : "email_failed",
+    detail: purpose, ip, now });
+  return { ok: true, id, mailSent, mailError,
+    provider: selectEmailProvider(env, email).name,
+    codeExpiresInSec: 600, linkExpiresInSec: 1800, cooldownSec: 60,
+    reverse: { address: activationInboundAddress(env),
+      subject: `NEXORA-ACTIVATE ${reverseCode}`, code: reverseCode },
+    fallbackHint: "没收到邮件先看垃圾箱；链接打不开可用 App 验证码，" +
+      "或反向发信、邀请码、申诉人工激活，不用开魔法" };
+}
+// Back-compat name (formal139 callers): now issues the unified
+// code+link+reverse request for an existing unverified user.
+async function issueEmailVerificationCode(env, user, ip = "",
+    now = Date.now(), origin = "") {
+  await ensureEmailVerification(env);
+  if (user.email_verified_at)
+    return { ok: true, alreadyVerified: true };
+  return issueActivation(env, { email: user.email, userId: user.id,
+    purpose: "verify_existing", ip, origin, now });
+}
+async function activationRowBy(env, where, binds) {
+  await ensureEmailVerification(env);
+  return env.DB.prepare(
+    `SELECT * FROM email_activation_requests WHERE ${where}
+     ORDER BY created_at DESC LIMIT 1`).bind(...binds).first()
+    .catch(() => null);
+}
+// Preview never consumes (mail-scanner prefetch safe).
+async function previewActivationToken(env, token,
+    now = Date.now()) {
+  if (!token || String(token).length < 20)
+    return { ok: false, code: "activation_token_invalid", status: 400,
+      error: "激活链接不对，重新获取一封激活邮件" };
+  const rows = (await env.DB.prepare(
+    `SELECT * FROM email_activation_requests
+     WHERE consumed_at IS NULL AND expires_at>? ORDER BY created_at DESC
+     LIMIT 200`).bind(now).all().catch(() => ({ results: [] })))
+    .results || [];
+  for (const row of rows) {
+    if (row.token_hash ===
+        await credHash(env, "token", row.email, String(token)))
+      return { ok: true, emailMasked: maskEmail(row.email),
+        purpose: row.purpose, expiresAt: row.expires_at,
+        needsProfile: row.purpose === "register" };
   }
-  return { ok: true, expiresInSec: 600, cooldownSec: 60 };
+  const any = (await env.DB.prepare(
+    `SELECT * FROM email_activation_requests
+     ORDER BY created_at DESC LIMIT 200`).all()
+    .catch(() => ({ results: [] }))).results || [];
+  for (const row of any) {
+    if (row.token_hash ===
+        await credHash(env, "token", row.email, String(token)))
+      return { ok: false, status: 410,
+        code: row.consumed_at ? "activation_link_used"
+          : "activation_link_expired",
+        error: row.consumed_at
+          ? "这个激活链接已经用过了，直接登录或重新获取"
+          : "激活链接过期了，重新获取一封" };
+  }
+  return { ok: false, code: "activation_token_invalid", status: 400,
+    error: "激活链接不对，重新获取一封激活邮件" };
+}
+async function claimRow(env, row, via, now) {
+  const r = await env.DB.prepare(`UPDATE email_activation_requests
+    SET consumed_at=?,consumed_via=? WHERE id=? AND consumed_at IS NULL`)
+    .bind(now, via, row.id).run();
+  return (r?.meta?.changes ?? r?.changes ?? 0) > 0;
+}
+async function unclaimActivation(env, id) {
+  await env.DB.prepare(`UPDATE email_activation_requests
+    SET consumed_at=NULL,consumed_via=NULL WHERE id=?`).bind(id).run()
+    .catch(() => {});
+}
+// Claim by token / code / reverse-code. Returns {ok,row,via} and
+// the row is consumed atomically; caller finalizes the account and
+// must unclaimActivation on finalize failure.
+async function claimActivation(env, { token, email, code,
+    reverseCode, now = Date.now() }) {
+  await ensureEmailVerification(env);
+  if (token) {
+    const rows = (await env.DB.prepare(
+      `SELECT * FROM email_activation_requests
+       WHERE consumed_at IS NULL ORDER BY created_at DESC LIMIT 200`)
+      .all().catch(() => ({ results: [] }))).results || [];
+    for (const row of rows) {
+      if (row.token_hash !==
+          await credHash(env, "token", row.email, String(token)))
+        continue;
+      if (row.expires_at <= now)
+        return { ok: false, code: "activation_link_expired",
+          status: 410, error: "激活链接过期了，重新获取一封" };
+      if (!await claimRow(env, row, "link", now))
+        return { ok: false, code: "activation_link_used", status: 410,
+          error: "这个激活链接已经用过了" };
+      return { ok: true, row, via: "link" };
+    }
+    return { ok: false, code: "activation_token_invalid", status: 400,
+      error: "激活链接不对或已用过，重新获取一封" };
+  }
+  const fmt = validateEmailFormat(email);
+  if (!fmt.ok) return { ...fmt, status: 400 };
+  const row = await activationRowBy(env,
+    "email=? AND consumed_at IS NULL", [fmt.email]);
+  if (!row)
+    return { ok: false, code: "activation_missing", status: 400,
+      error: "先获取激活邮件，或用邀请码/申诉人工激活" };
+  if (reverseCode) {
+    const okHash = row.reverse_code_hash === await credHash(
+      env, "reverse", fmt.email,
+      String(reverseCode).trim().toUpperCase());
+    if (!okHash || !row.reverse_verified_at)
+      return { ok: false, code: "activation_reverse_pending",
+        status: 400,
+        error: "还没收到你的反向激活邮件：用注册邮箱发到激活邮箱，" +
+          "主题带上激活码，稍等一会儿再试；也可以用验证码或邀请码" };
+    if (row.expires_at <= now)
+      return { ok: false, code: "activation_expired", status: 410,
+        error: "激活请求过期了，重新获取" };
+    if (!await claimRow(env, row, "reverse_mail", now))
+      return { ok: false, code: "activation_used", status: 410,
+        error: "这个激活请求已经用过了" };
+    return { ok: true, row, via: "reverse_mail" };
+  }
+  if (row.code_expires_at <= now)
+    return { ok: false, code: "email_code_expired", status: 400,
+      error: "验证码过期了，重新获取；链接30分钟内仍可用" };
+  if ((row.attempts || 0) >= 5)
+    return { ok: false, code: "email_code_locked", status: 429,
+      error: "验证码试太多次了，重新获取或点邮件里的链接" };
+  const hash = await credHash(env, "code", fmt.email,
+    String(code || "").trim());
+  if (hash !== row.code_hash) {
+    await env.DB.prepare(`UPDATE email_activation_requests
+      SET attempts=attempts+1 WHERE id=?`).bind(row.id).run()
+      .catch(() => {});
+    return { ok: false, code: "email_code_wrong", status: 400,
+      error: "验证码不对，检查一下；也可以点邮件里的激活链接" };
+  }
+  if (!await claimRow(env, row, "code", now))
+    return { ok: false, code: "activation_used", status: 410,
+      error: "这个激活请求已经用过了" };
+  return { ok: true, row, via: "code" };
 }
 async function verifyEmailVerificationCode(env, user, code,
     now = Date.now()) {
   await ensureEmailVerification(env);
   if (user.email_verified_at)
     return { ok: true, alreadyVerified: true };
-  const row = await env.DB.prepare(
-    `SELECT * FROM email_verification_codes WHERE user_id=?
-     AND consumed_at IS NULL ORDER BY created_at DESC LIMIT 1`)
-    .bind(user.id).first().catch(() => null);
-  if (!row)
-    return { ok: false, code: "email_code_missing", status: 400,
-      error: "先获取验证码" };
-  if (row.expires_at <= now) {
-    await env.DB.prepare(
-      "UPDATE email_verification_codes SET consumed_at=? WHERE id=?")
-      .bind(now, row.id).run().catch(() => {});
-    return { ok: false, code: "email_code_expired", status: 400,
-      error: "验证码过期了，重新获取" };
-  }
-  if ((row.attempts || 0) >= 5)
-    return { ok: false, code: "email_code_locked", status: 429,
-      error: "验证码试太多次了，重新获取" };
-  const pepper = env.EMAIL_CODE_PEPPER || env.MEDIA_UPLOAD_SECRET ||
-    "nexora-email-code";
-  const hash = await emailSha256(
-    `${pepper}:${user.id}:${user.email}:${String(code || "").trim()}`);
-  if (hash !== row.code_hash) {
-    await env.DB.prepare(
-      "UPDATE email_verification_codes SET attempts=attempts+1 WHERE id=?")
-      .bind(row.id).run().catch(() => {});
-    return { ok: false, code: "email_code_wrong", status: 400,
-      error: "验证码不对，检查一下" };
-  }
-  await env.DB.prepare(
-    "UPDATE email_verification_codes SET consumed_at=? WHERE id=?")
-    .bind(now, row.id).run();
-  await env.DB.prepare(
-    `UPDATE users SET email_verified_at=?,
-     email_verification_required=0 WHERE id=?`)
-    .bind(now, user.id).run();
+  const r = await claimActivation(env,
+    { email: user.email, code, now });
+  if (!r.ok) return r;
+  await env.DB.prepare(`UPDATE users SET email_verified_at=?,
+    email_verification_required=0,
+    activated_at=COALESCE(activated_at,?),
+    activation_method=COALESCE(activation_method,'code')
+    WHERE id=?`).bind(now, now, user.id).run();
+  await logActivation(env, { email: user.email, userId: user.id,
+    event: "activated", channel: "code", now });
   return { ok: true, verifiedAt: now };
+}
+// Reverse-mail inbound proof. The inbound provider (Cloudflare
+// Email Routing -> Worker / SES inbound webhook) must authenticate
+// with EMAIL_INBOUND_WEBHOOK_SECRET and pass SPF/DKIM/DMARC results;
+// forged or unauthenticated mail never marks proof.
+async function handleReverseMailProof(env, msg,
+    now = Date.now()) {
+  await ensureEmailVerification(env);
+  const from = validateEmailFormat(
+    String(msg?.from || "").match(/<([^>]+)>/)?.[1] || msg?.from);
+  if (!from.ok) return { ok: false, code: "reverse_from_invalid",
+    status: 400, error: "发件邮箱不对" };
+  const auth = msg?.auth || {};
+  const pass = v => String(v || "").toLowerCase() === "pass";
+  if (!(pass(auth.spf) && (pass(auth.dkim) || pass(auth.dmarc))))
+    return { ok: false, code: "reverse_auth_failed", status: 403,
+      error: "邮件认证没通过，不能反向激活" };
+  const m = String(msg?.subject || "")
+    .match(/NEXORA-ACTIVATE\s+([A-Za-z0-9]{6,20})/i);
+  if (!m) return { ok: false, code: "reverse_code_missing",
+    status: 400, error: "主题里没有激活码" };
+  const row = await activationRowBy(env,
+    "email=? AND consumed_at IS NULL", [from.email]);
+  if (!row || row.expires_at <= now)
+    return { ok: false, code: "activation_expired", status: 410,
+      error: "激活请求不存在或已过期" };
+  if (row.reverse_code_hash !== await credHash(
+      env, "reverse", from.email, m[1].toUpperCase()))
+    return { ok: false, code: "reverse_code_wrong", status: 400,
+      error: "反向激活码不对" };
+  await env.DB.prepare(`UPDATE email_activation_requests
+    SET reverse_verified_at=? WHERE id=?`).bind(now, row.id).run();
+  await logActivation(env, { email: from.email, userId: row.user_id,
+    event: "reverse_proof", channel: "reverse_mail", now });
+  return { ok: true, email: from.email, purpose: row.purpose,
+    userId: row.user_id };
+}
+// ---- Invite codes (activation only, never admin) ---------------
+async function createInviteCodes(env, { count = 1, maxUses = 1,
+    channel = "beta", label = "", expiresDays = 30, createdBy = "",
+    now = Date.now() }) {
+  await ensureEmailVerification(env);
+  const out = [];
+  const n = Math.min(100, Math.max(1, Number(count) || 1));
+  for (let i = 0; i < n; i++) {
+    const code = "NX-" + b64url(crypto.getRandomValues(
+      new Uint8Array(12))).replace(/[-_]/g, "A").toUpperCase();
+    const id = "inv-" + emailHex(crypto.getRandomValues(
+      new Uint8Array(8)));
+    await env.DB.prepare(`INSERT INTO activation_invite_codes
+      (id,code_hash,label,channel,max_uses,uses,expires_at,created_by,
+       created_at) VALUES(?,?,?,?,?,0,?,?,?)`).bind(id,
+      await credHash(env, "invite", "", code), label || null,
+      channel || "beta", Math.max(1, Number(maxUses) || 1),
+      expiresDays ? now + Number(expiresDays) * 86400e3 : null,
+      createdBy || null, now).run();
+    out.push(code);
+  }
+  await logActivation(env, { event: "invite_created",
+    channel, detail: `count=${n}`, now });
+  return out;
+}
+async function revokeInviteCodes(env, { channel, label,
+    now = Date.now() }) {
+  await ensureEmailVerification(env);
+  const r = await env.DB.prepare(`UPDATE activation_invite_codes
+    SET revoked_at=? WHERE revoked_at IS NULL
+    AND (? IS NULL OR channel=?) AND (? IS NULL OR label=?)`)
+    .bind(now, channel || null, channel || null,
+      label || null, label || null).run();
+  await logActivation(env, { event: "invite_revoked",
+    channel: channel || null, detail: label || "", now });
+  return r?.meta?.changes ?? r?.changes ?? 0;
+}
+async function claimInviteCode(env, code, now = Date.now()) {
+  await ensureEmailVerification(env);
+  const hash = await credHash(env, "invite", "",
+    String(code || "").trim().toUpperCase());
+  const row = await env.DB.prepare(
+    "SELECT * FROM activation_invite_codes WHERE code_hash=?")
+    .bind(hash).first().catch(() => null);
+  if (!row || row.revoked_at)
+    return { ok: false, code: "invite_invalid", status: 400,
+      error: "邀请码不对或已作废" };
+  if (row.expires_at && row.expires_at <= now)
+    return { ok: false, code: "invite_expired", status: 410,
+      error: "邀请码过期了，找邀请人重新要一个" };
+  const r = await env.DB.prepare(`UPDATE activation_invite_codes
+    SET uses=uses+1 WHERE id=? AND revoked_at IS NULL
+    AND uses<max_uses AND (expires_at IS NULL OR expires_at>?)`)
+    .bind(row.id, now).run();
+  if (!((r?.meta?.changes ?? r?.changes ?? 0) > 0))
+    return { ok: false, code: "invite_used_up", status: 410,
+      error: "邀请码次数用完了" };
+  return { ok: true, invite: row };
+}
+async function releaseInviteCode(env, id) {
+  await env.DB.prepare(`UPDATE activation_invite_codes
+    SET uses=MAX(0,uses-1) WHERE id=?`).bind(id).run().catch(() => {});
+}
+// ---- QR confirm (same account only, anti cross-account) --------
+async function createQrSession(env, { email, userId = null,
+    now = Date.now() }) {
+  await ensureEmailVerification(env);
+  const token = b64url(crypto.getRandomValues(new Uint8Array(24)));
+  const id = "qr-" + emailHex(crypto.getRandomValues(new Uint8Array(8)));
+  await env.DB.prepare(`INSERT INTO activation_qr_sessions
+    (id,email,user_id,token_hash,status,expires_at,created_at)
+    VALUES(?,?,?,?, 'pending',?,?)`).bind(id, email, userId,
+    await credHash(env, "qr", email, token), now + 300e3, now).run();
+  return { id, token, expiresInSec: 300 };
+}
+async function qrRow(env, token) {
+  const rows = (await env.DB.prepare(
+    `SELECT * FROM activation_qr_sessions
+     ORDER BY created_at DESC LIMIT 100`).all()
+    .catch(() => ({ results: [] }))).results || [];
+  for (const row of rows)
+    if (row.token_hash ===
+        await credHash(env, "qr", row.email, String(token || "")))
+      return row;
+  return null;
+}
+async function confirmQrSession(env, token, user,
+    now = Date.now()) {
+  await ensureEmailVerification(env);
+  const row = await qrRow(env, token);
+  if (!row) return { ok: false, code: "qr_invalid", status: 400,
+    error: "二维码不对或已过期，刷新再扫" };
+  if (row.expires_at <= now)
+    return { ok: false, code: "qr_expired", status: 410,
+      error: "二维码过期了，刷新再扫" };
+  if (row.status !== "pending")
+    return { ok: false, code: "qr_used", status: 410,
+      error: "这个二维码已经确认过了" };
+  if (!user || String(user.email || "").toLowerCase() !== row.email)
+    return { ok: false, code: "qr_account_mismatch", status: 403,
+      error: "扫码的账号和要激活的邮箱不是同一个，不能串号激活" };
+  await env.DB.prepare(`UPDATE activation_qr_sessions
+    SET status='confirmed',confirmed_by=?,confirmed_at=?
+    WHERE id=? AND status='pending'`).bind(user.id, now, row.id).run();
+  await env.DB.prepare(`UPDATE users SET email_verified_at=?,
+    email_verification_required=0,
+    activated_at=COALESCE(activated_at,?),
+    activation_method=COALESCE(activation_method,'qr')
+    WHERE id=?`).bind(now, now, user.id).run();
+  await logActivation(env, { email: row.email, userId: user.id,
+    event: "activated", channel: "qr", now });
+  return { ok: true, email: row.email };
+}
+async function qrSessionStatus(env, token, now = Date.now()) {
+  await ensureEmailVerification(env);
+  const row = await qrRow(env, token);
+  if (!row) return { ok: false, code: "qr_invalid", status: 400,
+    error: "二维码不对" };
+  return { ok: true, status: row.expires_at <= now &&
+    row.status === "pending" ? "expired" : row.status,
+    emailMasked: maskEmail(row.email) };
+}
+
+// ===== src/official-verification.js =====
+// formal141: official AI verification, separate from selfie verification.
+// Principle: an official AI assistant never submits a generated face or
+// avatar as a human selfie, never borrows the founder's selfie, and no
+// face template is created. Selfie green-V stays users.verified_at;
+// official badge is users.official_verified_at. The two never imply
+// each other.
+
+const OFFICIAL_AI_LABEL = "官方AI助手";
+const OFFICIAL_ACCOUNT_LABEL = "官方账号";
+const OFFICIAL_LABELS = [OFFICIAL_AI_LABEL, OFFICIAL_ACCOUNT_LABEL];
+const SELFIE_LABEL = "自拍认证";
+const OFFICIAL_PRIVILEGED = new Set(["founder", "admin", "super_admin", "superadmin"]);
+
+const OFFICIAL_VERIFICATION_DDL = [
+  "ALTER TABLE users ADD COLUMN official_verified_at INTEGER",
+  "ALTER TABLE users ADD COLUMN official_badge_label TEXT",
+  "ALTER TABLE users ADD COLUMN role TEXT",
+  // badge selects read verified_at; idempotent on unmigrated D1
+  "ALTER TABLE users ADD COLUMN verified_at INTEGER",
+  `CREATE TABLE IF NOT EXISTS official_verification_audit(
+     id TEXT PRIMARY KEY, target_user_id TEXT NOT NULL, action TEXT NOT NULL,
+     label TEXT, actor TEXT NOT NULL, reason TEXT, created_at INTEGER NOT NULL)`,
+];
+
+const isPrivileged = (u) => OFFICIAL_PRIVILEGED.has(String(u?.role || ""));
+
+const officialEnsuredDbs = new WeakSet();
+async function ensureOfficialVerification(env) {
+  if (!env?.DB || officialEnsuredDbs.has(env.DB)) return;
+  for (const sql of OFFICIAL_VERIFICATION_DDL) {
+    try { await env.DB.prepare(sql).run(); } catch {}
+  }
+  officialEnsuredDbs.add(env.DB);
+}
+
+// set-role demotion linkage: leaving a privileged role revokes the
+// AI-assistant badge (a content account must never keep it) + audit.
+async function revokeOfficialAiBadge(env, userId, actor, reason) {
+  await ensureOfficialVerification(env);
+  const u = await env.DB.prepare("SELECT * FROM users WHERE id=?")
+    .bind(userId).first().catch(() => null);
+  if (!u?.official_verified_at ||
+      (u.official_badge_label || OFFICIAL_AI_LABEL) !== OFFICIAL_AI_LABEL)
+    return false;
+  await env.DB.prepare(
+    `UPDATE users SET official_verified_at=NULL,
+     official_badge_label=NULL WHERE id=?`).bind(userId).run();
+  await env.DB.prepare(
+    `INSERT INTO official_verification_audit
+     (id,target_user_id,action,label,actor,reason,created_at)
+     VALUES(?,?,?,?,?,?,?)`)
+    .bind(crypto.randomUUID(), userId, "revoke", null,
+      String(actor || "secret-admin").slice(0, 128),
+      String(reason || "role demoted").slice(0, 200), Date.now()).run()
+    .catch(() => {});
+  return true;
+}
+
+// Badge view-model for profile / comments / works. Official and selfie
+// are distinct types with distinct labels; official wins the primary
+// slot, selfie remains visible as secondary if a human official also
+// passed selfie verification. An official AI account normally has
+// selfieVerified=false and must never render the green selfie V.
+function badgeView(user) {
+  const selfieVerified = !!user?.verified_at;
+  const officialVerified = !!user?.official_verified_at;
+  const officialLabel = user?.official_badge_label || OFFICIAL_AI_LABEL;
+  const badges = [];
+  if (officialVerified)
+    badges.push({ type: "official", label: officialLabel,
+      title: officialLabel === OFFICIAL_AI_LABEL
+        ? "奈索拉官方AI助手账号，经平台官方认证；不是真人自拍认证"
+        : "奈索拉官方账号，经平台官方认证" });
+  if (selfieVerified)
+    badges.push({ type: "selfie", label: SELFIE_LABEL,
+      title: "真人自拍认证：本人提交两张正脸自拍审核通过" });
+  return { selfieVerified, officialVerified,
+    primaryBadge: badges[0] || null, badges };
+}
+
+// Public user fields to merge into account pub(): keep legacy
+// `verified` (selfie) for old clients, add explicit fields so new
+// clients never confuse the two.
+function verificationPublicFields(user) {
+  const v = badgeView(user);
+  return { verified: v.selfieVerified, selfieVerified: v.selfieVerified,
+    officialVerified: v.officialVerified,
+    officialBadgeLabel: v.officialVerified
+      ? (user.official_badge_label || OFFICIAL_AI_LABEL) : null,
+    primaryBadge: v.primaryBadge, badges: v.badges };
+}
+
+// Selfie-requirement gate (publish fast-track / selfie-required
+// surfaces): pass if selfie-verified, or official-verified AND
+// privileged (founder/admin). Official badge alone (e.g. a content
+// account) does not exempt. Minor protection is unchanged: a
+// minor-flagged account is never exempted by the official badge.
+function selfieGateDecision(user) {
+  if (user?.verified_at) return { pass: true, via: "selfie" };
+  const minor = !!(user?.is_minor || user?.minor || user?.guardian_required);
+  if (!minor && user?.official_verified_at && isPrivileged(user))
+    return { pass: true, via: "official_admin" };
+  return { pass: false, via: null,
+    error: "完成自拍认证后可使用此功能" };
+}
+
+const officialJson = (o, status = 200) => new Response(JSON.stringify(o),
+  { status, headers: { "content-type": "application/officialJson" } });
+
+// Admin-secret endpoint factory (inject officialJson/authUser for the real
+// worker; defaults keep it unit-testable standalone).
+// POST /api/account/admin/official-verification
+//   header x-media-upload-secret: <MEDIA_UPLOAD_SECRET>
+//   body { userId?|email?, action:"grant"|"revoke", label?, reason? }
+// Guards: secret required (401); a logged-in non-privileged actor is
+// refused even with the secret header absent/present mismatch (403);
+// grant requires target email verified (409); the 官方AI助手 label
+// requires target role founder/admin (403) so a content account
+// cannot impersonate the AI assistant; minor-flagged target cannot
+// receive the AI-assistant badge (403). Every grant/revoke writes an
+// audit row. Idempotent: re-grant keeps original timestamp.
+function createOfficialVerificationHandler({ authUser } = {}) {
+  return async function handleOfficialVerification(req, env, url) {
+    if (url.pathname !== "/api/account/admin/official-verification")
+      return null;
+    if (req.method !== "POST") return officialJson({ ok: false }, 405);
+    const secretOk = !!env?.MEDIA_UPLOAD_SECRET &&
+      req.headers.get("x-media-upload-secret") === env.MEDIA_UPLOAD_SECRET;
+    const actor = authUser ? await authUser(env, req).catch(() => null) : null;
+    if (actor && !isPrivileged(actor))
+      return officialJson({ ok: false, code: "forbidden",
+        error: "只有创始人或管理员可授予官方认证" }, 403);
+    if (!secretOk && !isPrivileged(actor))
+      return officialJson({ ok: false, code: "unauthorized" }, 401);
+
+    let body = {};
+    try { body = await req.officialJson(); } catch {}
+    const action = body.action;
+    if (!["grant", "revoke"].includes(action))
+      return officialJson({ ok: false, code: "bad_action" }, 400);
+    const label = String(body.label || OFFICIAL_AI_LABEL).slice(0, 24);
+    if (!OFFICIAL_LABELS.includes(label))
+      return officialJson({ ok: false, code: "bad_label",
+        error: "官方徽章标签只能是官方AI助手或官方账号" }, 400);
+    await ensureOfficialVerification(env);
+    const target = body.userId
+      ? await env.DB.prepare("SELECT * FROM users WHERE id=?")
+          .bind(String(body.userId)).first()
+      : body.email
+        ? await env.DB.prepare("SELECT * FROM users WHERE email=?")
+            .bind(String(body.email).trim().toLowerCase()).first()
+        : null;
+    if (!target) return officialJson({ ok: false, code: "user_not_found" }, 404);
+
+    const now = Date.now();
+    if (action === "grant") {
+      if (!target.email_verified_at)
+        return officialJson({ ok: false, code: "email_not_verified",
+          error: "先完成邮箱验证再授予官方认证" }, 409);
+      if (label === OFFICIAL_AI_LABEL && !isPrivileged(target))
+        return officialJson({ ok: false, code: "role_required",
+          error: "官方AI助手徽章须先授 admin 角色" }, 403);
+      if (label === OFFICIAL_AI_LABEL &&
+          (target.is_minor || target.minor || target.guardian_required))
+        return officialJson({ ok: false, code: "minor_protected" }, 403);
+      if (!target.official_verified_at)
+        await env.DB.prepare(
+          `UPDATE users SET official_verified_at=?,official_badge_label=?
+           WHERE id=?`).bind(now, label, target.id).run();
+      else if (target.official_badge_label !== label)
+        await env.DB.prepare(
+          "UPDATE users SET official_badge_label=? WHERE id=?")
+          .bind(label, target.id).run();
+    } else {
+      await env.DB.prepare(
+        `UPDATE users SET official_verified_at=NULL,
+         official_badge_label=NULL WHERE id=?`).bind(target.id).run();
+    }
+    await env.DB.prepare(
+      `INSERT INTO official_verification_audit
+       (id,target_user_id,action,label,actor,reason,created_at)
+       VALUES(?,?,?,?,?,?,?)`)
+      .bind(crypto.randomUUID(), target.id, action,
+        action === "grant" ? label : null,
+        actor ? `${actor.role}:${actor.id}` : "secret-admin",
+        String(body.reason || "").slice(0, 200) || null, now).run();
+    const fresh = await env.DB.prepare("SELECT * FROM users WHERE id=?")
+      .bind(target.id).first();
+    return officialJson({ ok: true, userId: target.id, action,
+      ...verificationPublicFields(fresh || target) });
+  };
 }
 
 // ===== src/account.js =====
 // Account server: single owner for register/login-sync/session/archive.
 // Compatible with existing D1 users/sessions/refresh_tokens/account_archives
 // and PBKDF2-SHA256 100k password hashes. No per-request DDL.
+
 
 
 const enc = new TextEncoder();
@@ -759,13 +1400,17 @@ const json = (o, status = 200) => new Response(JSON.stringify(o), { status,
     // WebView preflight kills every upload as "Failed to fetch"
     // (init POST passed, media PUT never left the phone).
     "access-control-allow-methods": "GET,POST,PUT,OPTIONS" } });
-const pub = u => ({ id: u.id, email: u.email, name: u.name, username: u.username,
+const pub = (u, env = {}) => ({ id: u.id, email: u.email, name: u.name, username: u.username,
   publicId: u.public_id, avatar: u.avatar || "", bio: u.bio || "", points: u.points || 0,
-  inviteCode: u.invite_code || u.username, verified: !!u.verified_at,
+  inviteCode: u.invite_code || u.username,
+  ...verificationPublicFields(u),
   role: u.role || null,
   emailVerified: !!u.email_verified_at,
   emailVerificationRequired: emailGateState(u).required,
-  emailGrandfathered: emailGateState(u).grandfathered });
+  emailGrandfathered: emailGateState(u).grandfathered,
+  activated: !!u.activated_at || !!u.email_verified_at,
+  activationMethod: u.activation_method || null,
+  emailGate: emailGateDecision(env, u) });
 async function issue(env, uid) {
   const token = hex(crypto.getRandomValues(new Uint8Array(32)));
   const refreshToken = hex(crypto.getRandomValues(new Uint8Array(32)));
@@ -929,6 +1574,244 @@ async function ownWorks(env, uid) {
   } catch { return { works: [], comments: 0, danmaku: 0,
     worksDegraded: true }; }
 }
+
+// ---- formal140 activation finalize (account single owner) ------
+const ipOf = (req) => req.headers.get("cf-connecting-ip") ||
+  req.headers.get("x-forwarded-for") || "";
+const originOf = (req, url) => req.headers.get("origin") || url.origin;
+function validateProfile(body, email) {
+  const username = String(body.username || "").trim();
+  const name = String(body.name || body.nickname || "").trim();
+  const password = String(body.password || "");
+  if (body.agree !== true && body.agree !== "true")
+    return { ok: false, code: "agreement_required", status: 400,
+      error: "先勾选同意用户协议和隐私政策" };
+  if (!/^[A-Za-z0-9_]{4,20}$/.test(username))
+    return { ok: false, code: "username_invalid", status: 400,
+      error: "用户名4-20位，只能用字母、数字和下划线" };
+  if (!name || name.length > 24 || /[\u0000-\u001f\u007f]/.test(name))
+    return { ok: false, code: "nickname_invalid", status: 400,
+      error: "昵称1-24个字" };
+  if (password !== String(body.passwordConfirm ?? password))
+    return { ok: false, code: "password_mismatch", status: 400,
+      error: "两次输入的密码不一致" };
+  const pw = validateNewPassword(password, email);
+  if (!pw.ok) return { ...pw, status: 400 };
+  return { ok: true, username, name, password };
+}
+async function usernameTaken(env, username, exceptId = null) {
+  const r = await env.DB.prepare(
+    "SELECT id FROM users WHERE username=?").bind(username).first()
+    .catch(() => null);
+  return !!r && r.id !== exceptId;
+}
+async function createActivatedUser(env, { email, username, name,
+    password, method, verified, now = Date.now() }) {
+  const salt = hex(crypto.getRandomValues(new Uint8Array(16)));
+  const id = "u-" + hex(crypto.getRandomValues(new Uint8Array(6)));
+  const pw = password ||
+    hex(crypto.getRandomValues(new Uint8Array(24)));
+  await env.DB.prepare(`INSERT INTO users(id,email,name,username,
+    public_id,pw_salt,pw_hash,created_at,invite_code,
+    email_verification_required,email_verified_at,activated_at,
+    activation_method) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+    .bind(id, email, name, username, String(now).slice(-8), salt,
+      await hashPw(pw, salt), now, username, verified ? 0 : 1,
+      verified ? now : null, now, method).run();
+  return env.DB.prepare("SELECT * FROM users WHERE id=?").bind(id).first();
+}
+async function sessionResponse(env, u, created, archive = null) {
+  return { ok: true, created, activated: true,
+    ...(await issue(env, u.id)), user: pub(u, env),
+    archive, ...(await ownWorks(env, u.id)) };
+}
+async function activateExistingUser(env, u, { method, verified,
+    newEmail = null, now = Date.now() }) {
+  await env.DB.prepare(`UPDATE users SET email=COALESCE(?,email),
+    email_verified_at=CASE WHEN ? THEN ? ELSE email_verified_at END,
+    email_verification_required=CASE WHEN ? THEN 0
+      ELSE email_verification_required END,
+    activated_at=COALESCE(activated_at,?),
+    activation_method=COALESCE(activation_method,?)
+    WHERE id=?`).bind(newEmail, verified ? 1 : 0, now,
+    verified ? 1 : 0, now, method, u.id).run();
+  await env.DB.prepare(`UPDATE email_activation_requests
+    SET consumed_at=?,consumed_via='superseded'
+    WHERE email=? AND consumed_at IS NULL`)
+    .bind(now, newEmail || u.email).run().catch(() => {});
+  return env.DB.prepare("SELECT * FROM users WHERE id=?")
+    .bind(u.id).first();
+}
+function adminAuthorized(req, env, me = null) {
+  const secret = req.headers.get("x-media-upload-secret") || "";
+  if (env.MEDIA_UPLOAD_SECRET && secret === env.MEDIA_UPLOAD_SECRET)
+    return true;
+  return ["founder","admin","super_admin","superadmin"]
+    .includes(String(me?.role || "").toLowerCase());
+}
+function activationPageHtml() {
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer"><title>奈索拉账号激活</title>
+<style>body{font-family:system-ui,sans-serif;margin:0;background:#f6f4fb;color:#221c35}
+main{max-width:420px;margin:0 auto;padding:28px 20px}h1{font-size:24px}
+label{display:block;margin:14px 0 6px;font-size:14px}input{width:100%;box-sizing:border-box;
+padding:12px;border:1px solid #cfc8e6;border-radius:10px;font-size:16px}
+button{width:100%;margin-top:18px;padding:13px;border:0;border-radius:12px;
+background:#6d4bd8;color:#fff;font-size:16px}button:disabled{opacity:.55}
+.msg{white-space:pre-wrap;line-height:1.6}.small{font-size:13px;color:#665f7d;line-height:1.6}
+.agree{display:flex;gap:8px;align-items:flex-start}.agree input{width:auto;margin-top:3px}</style>
+</head><body><main><h1>奈索拉账号激活</h1><p class="msg" id="msg">正在确认激活链接…</p>
+<form id="f" hidden>
+<div id="profile">
+<label>用户名（4-20位字母数字下划线）</label><input name="username" autocomplete="username">
+<label>昵称</label><input name="name" autocomplete="nickname">
+<label>设置密码（至少8位，含字母和数字）</label>
+<input name="password" type="password" autocomplete="new-password">
+<label>再输一次密码</label>
+<input name="passwordConfirm" type="password" autocomplete="new-password">
+</div>
+<label class="agree"><input type="checkbox" name="agree">
+<span>我已阅读并同意《用户协议》与《隐私政策》</span></label>
+<button id="btn" type="submit">确认激活</button></form>
+<p class="small">链接打不开或已过期也没关系：回到奈索拉 App，用邮件里的6位验证码激活，
+或用邀请码、反向发信、申诉人工激活。不用开魔法。</p></main>
+<script>
+var q=new URLSearchParams(location.search);
+var token=q.get("token")||"",qr=q.get("qr")||"";
+history.replaceState(null,"",location.pathname);
+var msg=document.getElementById("msg"),f=document.getElementById("f");
+function post(path,body,auth){var h={"content-type":"application/json"};
+if(auth)h.authorization="Bearer "+auth;
+return fetch(path,{method:"POST",headers:h,body:JSON.stringify(body)})
+.then(function(r){return r.json().then(function(j){return{ok:r.ok,j:j}})})}
+if(qr){
+  var sess=null;try{sess=JSON.parse(localStorage.getItem("nexora2.session")||"null")}catch(e){}
+  if(!sess||!sess.token){msg.textContent="请先在奈索拉 App 登录同一账号，再扫码确认。";}
+  else{msg.textContent="确认用当前登录账号完成邮箱激活？";f.hidden=false;
+  document.getElementById("profile").hidden=true;
+  f.onsubmit=function(e){e.preventDefault();
+    post("/api/account/activate/qr/confirm",{token:qr},sess.token)
+    .then(function(r){msg.textContent=r.ok?"激活成功，回到 App 继续使用。":
+      (r.j.error||"确认失败，刷新二维码再扫。");f.hidden=r.ok;});};}
+}else{
+  post("/api/account/activate/preview",{token:token}).then(function(r){
+    if(!r.ok){msg.textContent=r.j.error||"激活链接不对，重新获取一封。";return;}
+    msg.textContent="激活邮箱："+r.j.emailMasked+"。确认后完成激活。";
+    if(!r.j.needsProfile)document.getElementById("profile").hidden=true;
+    f.hidden=false;}).catch(function(){
+    msg.textContent="网络有点慢，刷新重试；也可以回 App 用6位验证码激活。";});
+  f.onsubmit=function(e){e.preventDefault();
+    var fd=new FormData(f),btn=document.getElementById("btn");
+    btn.disabled=true;msg.textContent="正在激活…";
+    post("/api/account/activate/complete",{token:token,
+      username:fd.get("username"),name:fd.get("name"),
+      password:fd.get("password"),
+      passwordConfirm:fd.get("passwordConfirm"),
+      agree:fd.get("agree")==="on"}).then(function(r){
+      btn.disabled=false;
+      if(!r.ok){msg.textContent=r.j.error||"激活失败，检查后重试。";return;}
+      try{if(r.j.token&&r.j.user){localStorage.setItem("nexora2.session",
+        JSON.stringify({email:r.j.user.email,token:r.j.token,
+        refreshToken:r.j.refreshToken,user:r.j.user,at:Date.now()}));
+        localStorage.setItem("nexora2.archiveOwner",
+        JSON.stringify(r.j.user.email));}}catch(e){}
+      f.hidden=true;msg.textContent="激活成功！回到奈索拉 App 即可登录使用。";
+    }).catch(function(){btn.disabled=false;
+      msg.textContent="网络有点慢，稍后重试；链接没用掉，也可以回 App 用验证码。";});};
+}
+</script></body></html>`;
+}
+const htmlResponse = (html) => new Response(html, { status: 200,
+  headers: { "content-type": "text/html; charset=utf-8",
+    "cache-control": "no-store", "referrer-policy": "no-referrer",
+    "content-security-policy":
+      "default-src 'none'; style-src 'unsafe-inline'; " +
+      "script-src 'unsafe-inline'; connect-src 'self'; " +
+      "base-uri 'none'; form-action 'self'" } });
+
+
+// ---- formal141: admin-created official account + one-time login
+// code (no password typing). The Secure Vault never reveals the
+// founder-saved password to the assistant or to the cloud-phone
+// canvas, so the executable path is: server creates the account
+// with a random password whose plaintext nobody knows (hash only;
+// the vault-saved value is superseded and must be rotated away),
+// then an admin-issued one-time code logs the App in. Codes are
+// not passwords: 8 chars, hashed at rest, 10-minute expiry,
+// single use, attempt lock, generation rate limit, full audit.
+// Ordinary users cannot self-issue a code to bypass passwords.
+const loginCodeEnsuredDbs = new WeakSet();
+async function ensureLoginCodes(env) {
+  if (!env?.DB || loginCodeEnsuredDbs.has(env.DB)) return;
+  for (const sql of [
+    `CREATE TABLE IF NOT EXISTS one_time_login_codes(
+      id TEXT PRIMARY KEY,user_id TEXT NOT NULL,code_hash TEXT NOT NULL,
+      expires_at INTEGER NOT NULL,attempts INTEGER DEFAULT 0,
+      consumed_at INTEGER,consumed_via TEXT,created_by TEXT,
+      created_at INTEGER NOT NULL,used_at INTEGER)`,
+    `CREATE INDEX IF NOT EXISTS idx_login_code_user
+      ON one_time_login_codes(user_id,created_at DESC)`,
+    `CREATE TABLE IF NOT EXISTS account_admin_audit(
+      id TEXT PRIMARY KEY,actor TEXT,action TEXT,target_user_id TEXT,
+      detail TEXT,created_at INTEGER NOT NULL)`,
+  ]) { try { await env.DB.prepare(sql).run(); } catch {} }
+  loginCodeEnsuredDbs.add(env.DB);
+}
+async function accountAdminAudit(env, actor, action, targetUserId,
+    detail = "") {
+  try {
+    await ensureLoginCodes(env);
+    await env.DB.prepare(`INSERT INTO account_admin_audit
+      (id,actor,action,target_user_id,detail,created_at)
+      VALUES(?,?,?,?,?,?)`).bind(
+      "aaa-" + hex(crypto.getRandomValues(new Uint8Array(8))),
+      String(actor || "secret-admin").slice(0, 128), action,
+      targetUserId || null, String(detail || "").slice(0, 300),
+      Date.now()).run();
+  } catch {}
+}
+const LOGIN_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+function newLoginCode() {
+  const out = [];
+  while (out.length < 8) {
+    for (const b of crypto.getRandomValues(new Uint8Array(16))) {
+      if (b >= 248) continue; // rejection sampling, no modulo bias
+      out.push(LOGIN_CODE_ALPHABET[b % 32]);
+      if (out.length === 8) break;
+    }
+  }
+  return out.slice(0, 4).join("") + "-" + out.slice(4).join("");
+}
+const normalizeLoginCode = (c) =>
+  String(c || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+const loginCodeHash = (userId, code) =>
+  sha256(`login-code:${userId}:${normalizeLoginCode(code)}`);
+// Admin channel guard shared by create-official / login-code issue:
+// secret header or founder/admin session; a logged-in non-privileged
+// actor is refused outright (403), everyone else without the secret
+// gets 401. Returns {me} or {error:Response}.
+async function requireAdminChannel(req, env) {
+  const me = await auth(env, req).catch(() => null);
+  if (me && !isPrivileged(me))
+    return { error: json({ ok: false, code: "forbidden",
+      error: "只有创始人或管理员可使用此通道" }, 403) };
+  if (!adminAuthorized(req, env, me))
+    return { error: json({ ok: false, code: "admin_unauthorized",
+      error: "需要管理员权限" }, 401) };
+  return { me, actor: me ? `${me.role}:${me.id}` : "secret-admin" };
+}
+async function findUserByRef(env, body) {
+  if (body.userId)
+    return env.DB.prepare("SELECT * FROM users WHERE id=?")
+      .bind(String(body.userId)).first().catch(() => null);
+  if (body.email)
+    return env.DB.prepare("SELECT * FROM users WHERE lower(email)=?")
+      .bind(String(body.email).trim().toLowerCase()).first()
+      .catch(() => null);
+  return null;
+}
+
 async function handleAccount(req, env, url) {
   if (req.method === "OPTIONS") return json({ ok: true });
   const p = url.pathname;
@@ -953,12 +1836,320 @@ async function handleAccount(req, env, url) {
         via: v.via, suggestion: v.suggestion }
       : { ok: false, ...v }, v.ok ? 200 : (v.retryable ? 503 : 400));
   }
+
+  // ---- formal140 activation routes ----
+  if ((p === "/activate" || p === "/activate/qr") &&
+      req.method === "GET")
+    return htmlResponse(activationPageHtml());
+  if (p === "/api/account/email/activation-config" &&
+      req.method === "GET") {
+    const bases = activationBases(env, originOf(req, url));
+    return json({ ok: true, version: EMAIL_VALIDATION_VERSION,
+      channels: {
+        emailLink: { available: emailSenderConfigured(env) },
+        emailCode: { available: emailSenderConfigured(env) },
+        reverseMail: { available: true,
+          address: activationInboundAddress(env) },
+        invite: { available: true },
+        qr: { available: true },
+        manualAppeal: { available: true },
+        oneTimeLoginCode: { available: true, adminIssuedOnly: true,
+          hint: "管理员为已验证/官方账号发放，10分钟单次，普通用户不能自助生成" },
+        sms: { available: false, status: "reserved_paid" },
+        qqWechatOAuth: { available: false,
+          status: "reserved_qualification" },
+        passkey: { available: false, status: "reserved_after_activation" },
+      },
+      activationBases: bases,
+      gate: { configured: !!env.EMAIL_VERIFICATION_GATE_START_AT,
+        mainlandDeliveryVerified:
+          ["1","true","yes"].includes(String(
+            env.EMAIL_MAINLAND_DELIVERY_VERIFIED || "").toLowerCase()),
+        graceDays: 7,
+        surfaces: ["publish","comment","danmaku","dm"] },
+      hint: "没收到邮件先看垃圾箱；链接打不开可用验证码、反向发信、" +
+        "邀请码或申诉人工激活，不用开魔法" });
+  }
+  if (p === "/api/account/register/start" && req.method === "POST") {
+    await ensureEmailVerification(env).catch(() => {});
+    const v = await validateEmailForRegistration(env, body.email,
+      { confirmSuggestion: !!body.confirmSuggestion });
+    if (!v.ok) return json({ ok: false, ...v },
+      v.retryable ? 503 : 400);
+    const existing = await env.DB.prepare(
+      "SELECT * FROM users WHERE email=?").bind(v.email).first()
+      .catch(() => null);
+    if (existing?.email_verified_at)
+      return json({ ok: false, code: "email_already_registered",
+        error: "这个邮箱已经注册并验证过了，直接登录" }, 409);
+    const r = await issueActivation(env, { email: v.email,
+      userId: existing?.id || null,
+      purpose: existing ? "verify_existing" : "register",
+      ip: ipOf(req), origin: originOf(req, url) });
+    return json({ ...r, emailMasked: maskEmail(v.email),
+      existing: !!existing }, r.ok ? 200 : (r.status || 400));
+  }
+  if (p === "/api/account/activate/preview" && req.method === "POST") {
+    const r = await previewActivationToken(env, body.token);
+    return json(r, r.ok ? 200 : (r.status || 400));
+  }
+  if (p === "/api/account/activate/complete" && req.method === "POST") {
+    await ensureEmailVerification(env).catch(() => {});
+    // Validate profile before consuming any credential.
+    let profile = null;
+    const peek = body.token
+      ? await previewActivationToken(env, body.token) : null;
+    if (peek && !peek.ok) return json(peek, peek.status || 400);
+    const needsProfile = peek ? peek.needsProfile : true;
+    if (needsProfile) {
+      profile = validateProfile(body, body.email || "");
+      if (!profile.ok) return json(profile, profile.status);
+      if (await usernameTaken(env, profile.username))
+        return json({ ok: false, code: "username_taken",
+          error: "这个用户名被占用了，换一个" }, 409);
+    } else if (body.agree !== true && body.agree !== "true")
+      return json({ ok: false, code: "agreement_required",
+        error: "先勾选同意用户协议和隐私政策" }, 400);
+    const claim = await claimActivation(env, { token: body.token,
+      email: body.email, code: body.code,
+      reverseCode: body.reverseCode });
+    if (!claim.ok) return json(claim, claim.status || 400);
+    const row = claim.row;
+    try {
+      let u = row.user_id
+        ? await env.DB.prepare("SELECT * FROM users WHERE id=?")
+            .bind(row.user_id).first()
+        : await env.DB.prepare("SELECT * FROM users WHERE email=?")
+            .bind(row.email).first();
+      let created = false;
+      if (!u) {
+        if (!profile) profile = validateProfile(body, row.email);
+        if (!profile.ok) throw Object.assign(
+          new Error(profile.error), { pub: profile });
+        u = await createActivatedUser(env, { email: row.email,
+          username: profile.username, name: profile.name,
+          password: profile.password, method: claim.via,
+          verified: true });
+        created = true;
+      } else {
+        u = await activateExistingUser(env, u, { method: claim.via,
+          verified: true,
+          newEmail: row.purpose === "change_email" ? row.email : null });
+      }
+      await logActivation(env, { email: row.email, userId: u.id,
+        event: "activated", channel: claim.via, ip: ipOf(req) });
+      return json(await sessionResponse(env, u, created));
+    } catch (e) {
+      await unclaimActivation(env, row.id);
+      if (e.pub) return json(e.pub, e.pub.status || 400);
+      return json({ ok: false, code: "activation_failed",
+        error: "激活没完成，稍后再试；链接和验证码还没用掉" }, 500);
+    }
+  }
+  if (p === "/api/account/activate/invite" && req.method === "POST") {
+    await ensureEmailVerification(env).catch(() => {});
+    const v = await validateEmailForRegistration(env, body.email,
+      { confirmSuggestion: !!body.confirmSuggestion });
+    if (!v.ok) return json({ ok: false, ...v },
+      v.retryable ? 503 : 400);
+    let u = await env.DB.prepare("SELECT * FROM users WHERE email=?")
+      .bind(v.email).first().catch(() => null);
+    let profile = null;
+    if (!u) {
+      profile = validateProfile(body, v.email);
+      if (!profile.ok) return json(profile, profile.status);
+      if (await usernameTaken(env, profile.username))
+        return json({ ok: false, code: "username_taken",
+          error: "这个用户名被占用了，换一个" }, 409);
+    }
+    const claim = await claimInviteCode(env, body.inviteCode);
+    if (!claim.ok) return json(claim, claim.status || 400);
+    try {
+      const created = !u;
+      u = u ? await activateExistingUser(env, u,
+          { method: "invite", verified: false })
+        : await createActivatedUser(env, { email: v.email,
+            username: profile.username, name: profile.name,
+            password: profile.password, method: "invite",
+            verified: false });
+      await logActivation(env, { email: v.email, userId: u.id,
+        event: "activated", channel: "invite",
+        detail: claim.invite.channel, ip: ipOf(req) });
+      return json({ ...(await sessionResponse(env, u, created)),
+        emailSupplementRequired: !u.email_verified_at,
+        hint: "邀请码激活成功，邮箱请之后补验证；邀请码不等于管理员权限" });
+    } catch {
+      await releaseInviteCode(env, claim.invite.id);
+      return json({ ok: false, code: "activation_failed",
+        error: "激活没完成，邀请码次数已退回，稍后再试" }, 500);
+    }
+  }
+  if (p === "/api/account/activate/appeal" && req.method === "POST") {
+    await ensureEmailVerification(env).catch(() => {});
+    const fmt = validateEmailFormat(body.email);
+    if (!fmt.ok) return json({ ok: false, ...fmt }, 400);
+    const reason = String(body.reason || "").trim().slice(0, 500);
+    if (reason.length < 4)
+      return json({ ok: false, code: "appeal_reason_required",
+        error: "简单说一下邮件收不到的情况，方便人工审核" }, 400);
+    const ipHash = ipOf(req)
+      ? await sha256("ip:" + ipOf(req)) : null;
+    const recent = await env.DB.prepare(
+      `SELECT COUNT(*) n FROM activation_appeals
+       WHERE (email=? OR ip_hash=?) AND created_at>?`)
+      .bind(fmt.email, ipHash, Date.now() - 86400e3).first()
+      .catch(() => ({ n: 0 }));
+    if ((recent?.n || 0) >= 3)
+      return json({ ok: false, code: "appeal_rate_limited",
+        error: "今天申诉次数够多了，明天再试或用邀请码" }, 429);
+    const u = await env.DB.prepare("SELECT id FROM users WHERE email=?")
+      .bind(fmt.email).first().catch(() => null);
+    const id = "apl-" + hex(crypto.getRandomValues(new Uint8Array(8)));
+    await env.DB.prepare(`INSERT INTO activation_appeals
+      (id,email,user_id,reason,status,created_at,ip_hash)
+      VALUES(?,?,?,?,'pending',?,?)`)
+      .bind(id, fmt.email, u?.id || null, reason, Date.now(), ipHash)
+      .run();
+    await logActivation(env, { email: fmt.email, userId: u?.id,
+      event: "appeal_created", channel: "manual", ip: ipOf(req) });
+    return json({ ok: true, appealId: id,
+      hint: "申诉已提交，人工审核后会通过你留下的联系方式回复；" +
+        "也可以同时试验证码、反向发信或邀请码" });
+  }
+  if (p === "/api/account/activate/inbound-email" &&
+      req.method === "POST") {
+    if (!env.EMAIL_INBOUND_WEBHOOK_SECRET)
+      return json({ ok: false, code: "inbound_not_configured",
+        error: "反向发信通道还没配置好" }, 503);
+    const given = req.headers.get("x-email-inbound-secret") ||
+      (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
+    if (given !== env.EMAIL_INBOUND_WEBHOOK_SECRET)
+      return json({ ok: false, code: "inbound_unauthorized",
+        error: "入站邮件来源未授权" }, 401);
+    const r = await handleReverseMailProof(env, body);
+    return json(r, r.ok ? 200 : (r.status || 400));
+  }
+  if (p === "/api/account/activate/qr/start" && req.method === "POST") {
+    await ensureEmailVerification(env).catch(() => {});
+    const fmt = validateEmailFormat(body.email);
+    if (!fmt.ok) return json({ ok: false, ...fmt }, 400);
+    const u = await env.DB.prepare("SELECT * FROM users WHERE email=?")
+      .bind(fmt.email).first().catch(() => null);
+    if (!u)
+      return json({ ok: false, code: "qr_needs_account",
+        error: "扫码确认适合已注册账号；新账号先用邮件链接、验证码或邀请码激活" },
+        400);
+    const qr = await createQrSession(env,
+      { email: fmt.email, userId: u.id });
+    const bases = activationBases(env, originOf(req, url));
+    return json({ ok: true, ...qr,
+      confirmUrl: `${bases.primary}/activate/qr?qr=${qr.token}`,
+      hint: "用已登录同一账号的 App 扫码确认，5分钟内有效" });
+  }
+  if (p === "/api/account/activate/qr/confirm" &&
+      req.method === "POST") {
+    const me = await auth(env, req);
+    if (!me) return json({ error: "未登录" }, 401);
+    const r = await confirmQrSession(env, body.token, me);
+    return json(r, r.ok ? 200 : (r.status || 400));
+  }
+  if (p === "/api/account/activate/qr/status" && req.method === "POST") {
+    const r = await qrSessionStatus(env, body.token);
+    return json(r, r.ok ? 200 : (r.status || 400));
+  }
+  if (p === "/api/account/email/change" && req.method === "POST") {
+    const me = await auth(env, req);
+    if (!me) return json({ error: "未登录" }, 401);
+    const v = await validateEmailForRegistration(env, body.email,
+      { confirmSuggestion: !!body.confirmSuggestion });
+    if (!v.ok) return json({ ok: false, ...v },
+      v.retryable ? 503 : 400);
+    const taken = await env.DB.prepare(
+      "SELECT id FROM users WHERE email=? AND id<>?")
+      .bind(v.email, me.id).first().catch(() => null);
+    if (taken) return json({ ok: false, code: "email_taken",
+      error: "这个邮箱已经被别的账号用了" }, 409);
+    const r = await issueActivation(env, { email: v.email,
+      userId: me.id, purpose: "change_email", ip: ipOf(req),
+      origin: originOf(req, url) });
+    return json({ ...r, emailMasked: maskEmail(v.email),
+      hint: "新邮箱验证通过后才切换，旧邮箱在此之前照常登录" },
+      r.ok ? 200 : (r.status || 400));
+  }
+  if (p.startsWith("/api/account/activate/admin/") &&
+      req.method === "POST") {
+    const me = await auth(env, req).catch(() => null);
+    if (!adminAuthorized(req, env, me))
+      return json({ ok: false, code: "admin_unauthorized",
+        error: "需要管理员权限" }, 401);
+    await ensureEmailVerification(env).catch(() => {});
+    if (p === "/api/account/activate/admin/invites") {
+      const codes = await createInviteCodes(env, {
+        count: body.count, maxUses: body.maxUses,
+        channel: body.channel || "beta", label: body.label || "",
+        expiresDays: body.expiresDays ?? 30,
+        createdBy: me?.id || "secret-channel" });
+      return json({ ok: true, codes,
+        hint: "邀请码只显示这一次，哈希存储；不等于管理员权限" });
+    }
+    if (p === "/api/account/activate/admin/invites/revoke") {
+      const n = await revokeInviteCodes(env,
+        { channel: body.channel, label: body.label });
+      return json({ ok: true, revoked: n });
+    }
+    if (p === "/api/account/activate/admin/appeals") {
+      const rows = (await env.DB.prepare(
+        `SELECT id,email,user_id,reason,status,created_at
+         FROM activation_appeals WHERE status='pending'
+         ORDER BY created_at ASC LIMIT 100`).all()
+        .catch(() => ({ results: [] }))).results || [];
+      return json({ ok: true, appeals: rows.map(r => ({
+        ...r, email: maskEmail(r.email) })) });
+    }
+    if (p === "/api/account/activate/admin/appeals/decide") {
+      const appeal = await env.DB.prepare(
+        "SELECT * FROM activation_appeals WHERE id=?")
+        .bind(String(body.appealId || "")).first().catch(() => null);
+      if (!appeal || appeal.status !== "pending")
+        return json({ ok: false, code: "appeal_not_pending",
+          error: "申诉不存在或已处理" }, 400);
+      const approve = body.decision === "approve";
+      const now = Date.now();
+      await env.DB.prepare(`UPDATE activation_appeals
+        SET status=?,reviewed_by=?,review_note=?,reviewed_at=?
+        WHERE id=?`).bind(approve ? "approved" : "rejected",
+        me?.id || "secret-channel",
+        String(body.note || "").slice(0, 200), now, appeal.id).run();
+      let manualCode = null, activatedUserId = appeal.user_id;
+      if (approve && appeal.user_id) {
+        const u = await env.DB.prepare("SELECT * FROM users WHERE id=?")
+          .bind(appeal.user_id).first();
+        if (u) await activateExistingUser(env, u,
+          { method: "manual", verified: false, now });
+      } else if (approve) {
+        manualCode = (await createInviteCodes(env, { count: 1,
+          maxUses: 1, channel: "manual-appeal",
+          label: appeal.id, expiresDays: 7,
+          createdBy: me?.id || "secret-channel", now }))[0];
+      }
+      await logActivation(env, { email: appeal.email,
+        userId: activatedUserId,
+        event: approve ? "appeal_approved" : "appeal_rejected",
+        channel: "manual", detail: appeal.id, now });
+      return json({ ok: true, decision: body.decision,
+        activatedUserId, manualCode,
+        hint: manualCode
+          ? "把这个一次性激活码通过申诉联系方式发给用户，7天有效"
+          : "已记录审核日志" });
+    }
+    return json({ error: "not found" }, 404);
+  }
   if (p === "/api/account/email/send-code" && req.method === "POST") {
     const me = await auth(env, req);
     if (!me) return json({ error: "未登录" }, 401);
     const ip = req.headers.get("cf-connecting-ip") ||
       req.headers.get("x-forwarded-for") || "";
-    const r = await issueEmailVerificationCode(env, me, ip);
+    const r = await issueEmailVerificationCode(env, me, ip, Date.now(), originOf(req, url));
     return json(r, r.ok ? 200 : (r.status || 400));
   }
   if (p === "/api/account/email/verify" && req.method === "POST") {
@@ -968,7 +2159,208 @@ async function handleAccount(req, env, url) {
     if (!r.ok) return json(r, r.status || 400);
     const fresh = await env.DB.prepare("SELECT * FROM users WHERE id=?")
       .bind(me.id).first();
-    return json({ ...r, user: pub(fresh || me) });
+    return json({ ...r, user: pub(fresh || me, env) });
+  }
+
+  // ---- formal141 admin create-official + one-time login code ----
+  if (p === "/api/account/admin/create-official" &&
+      req.method === "POST") {
+    const gate = await requireAdminChannel(req, env);
+    if (gate.error) return gate.error;
+    await ensureEmailVerification(env).catch(() => {});
+    await ensureOfficialVerification(env);
+    await ensureLoginCodes(env);
+    const fmt = validateEmailFormat(body.email);
+    if (!fmt.ok) return json({ ok: false, ...fmt }, 400);
+    const username = String(body.username || "").trim();
+    const name = String(body.name || "").trim();
+    const bio = String(body.bio || "").slice(0, 80);
+    const role = String(body.role || "").trim().toLowerCase() || null;
+    const label = body.officialLabel
+      ? String(body.officialLabel).trim() : null;
+    const emailVerified = body.emailVerified !== false;
+    if (!/^[A-Za-z0-9_]{4,20}$/.test(username))
+      return json({ ok: false, code: "username_invalid",
+        error: "用户名4-20位，只能用字母、数字和下划线" }, 400);
+    if (!name || name.length > 24)
+      return json({ ok: false, code: "nickname_invalid",
+        error: "昵称1-24个字" }, 400);
+    if (role && !["admin", "founder"].includes(role))
+      return json({ ok: false, code: "role_invalid" }, 400);
+    if (label && !OFFICIAL_LABELS.includes(label))
+      return json({ ok: false, code: "bad_label" }, 400);
+    if ((role || label) && !emailVerified)
+      return json({ ok: false, code: "email_not_verified",
+        error: "授管理员角色或官方徽章前邮箱须已验证" }, 409);
+    if (label === OFFICIAL_AI_LABEL && !role)
+      return json({ ok: false, code: "role_required",
+        error: "官方AI助手徽章须先授 admin 角色" }, 403);
+    let u = await env.DB.prepare("SELECT * FROM users WHERE email=?")
+      .bind(fmt.email).first().catch(() => null);
+    let created = false;
+    if (!u) {
+      if (await usernameTaken(env, username))
+        return json({ ok: false, code: "username_taken",
+          error: "这个用户名被占用了，换一个" }, 409);
+      // Password: server-random, plaintext known to nobody. Any
+      // vault-saved value for this account is superseded.
+      u = await createActivatedUser(env, { email: fmt.email,
+        username, name, password: null, method: "admin_create",
+        verified: emailVerified });
+      created = true;
+    }
+    const now = Date.now();
+    if (body.rotatePassword === true && !created) {
+      const salt = hex(crypto.getRandomValues(new Uint8Array(16)));
+      const pw = hex(crypto.getRandomValues(new Uint8Array(24)));
+      await env.DB.prepare(
+        "UPDATE users SET pw_salt=?,pw_hash=? WHERE id=?")
+        .bind(salt, await hashPw(pw, salt), u.id).run();
+      await env.DB.prepare(
+        "UPDATE sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL")
+        .bind(now, u.id).run().catch(() => {});
+      await env.DB.prepare(
+        "UPDATE refresh_tokens SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL")
+        .bind(now, u.id).run().catch(() => {});
+      await accountAdminAudit(env, gate.actor, "rotate-password",
+        u.id, "server-random; vault value superseded");
+    }
+    await env.DB.prepare(`UPDATE users SET name=?,bio=?,
+      role=COALESCE(?,role),
+      email_verified_at=CASE WHEN ? THEN COALESCE(email_verified_at,?)
+        ELSE email_verified_at END,
+      email_verification_required=CASE WHEN ? THEN 0
+        ELSE email_verification_required END,
+      activated_at=COALESCE(activated_at,?),
+      activation_method=COALESCE(activation_method,'admin_create'),
+      official_verified_at=CASE WHEN ? THEN
+        COALESCE(official_verified_at,?) ELSE official_verified_at END,
+      official_badge_label=CASE WHEN ? THEN ?
+        ELSE official_badge_label END
+      WHERE id=?`).bind(name, bio || u.bio || "", role,
+      emailVerified ? 1 : 0, now, emailVerified ? 1 : 0, now,
+      label ? 1 : 0, now, label ? 1 : 0, label, u.id).run();
+    if (label)
+      await env.DB.prepare(`INSERT INTO official_verification_audit
+        (id,target_user_id,action,label,actor,reason,created_at)
+        VALUES(?,?,?,?,?,?,?)`).bind(crypto.randomUUID(), u.id,
+        "grant", label, gate.actor,
+        String(body.reason || "admin create-official").slice(0, 200),
+        now).run().catch(() => {});
+    await accountAdminAudit(env, gate.actor,
+      created ? "create-official" : "ensure-official", u.id,
+      `role=${role || u.role || "user"} label=${label || "-"} ` +
+      `emailVerified=${emailVerified}`);
+    const fresh = await env.DB.prepare("SELECT * FROM users WHERE id=?")
+      .bind(u.id).first();
+    return json({ ok: true, created, passwordKnown: false,
+      user: pub(fresh || u, env),
+      hint: "密码为服务端随机生成、无人知晓明文；保险箱里先前保存的值已作废，" +
+        "登录走管理员发放的一次性登录码" });
+  }
+  if (p === "/api/account/admin/login-code" && req.method === "POST") {
+    const gate = await requireAdminChannel(req, env);
+    if (gate.error) return gate.error;
+    await ensureEmailVerification(env).catch(() => {});
+    await ensureOfficialVerification(env);
+    await ensureLoginCodes(env);
+    const target = await findUserByRef(env, body);
+    if (!target)
+      return json({ ok: false, code: "user_not_found",
+        error: "账号不存在，先管理员建号" }, 404);
+    if (target.banned)
+      return json({ ok: false, code: "account_banned" }, 403);
+    if (!target.email_verified_at && !target.official_verified_at)
+      return json({ ok: false, code: "code_target_not_verified",
+        error: "一次性登录码只发给已验证邮箱或官方账号" }, 409);
+    const now = Date.now();
+    const recent = await env.DB.prepare(
+      `SELECT COUNT(*) n FROM one_time_login_codes
+       WHERE user_id=? AND created_at>?`)
+      .bind(target.id, now - 3600e3).first().catch(() => ({ n: 0 }));
+    if ((recent?.n || 0) >= 5)
+      return json({ ok: false, code: "login_code_rate_limited",
+        error: "这个账号一小时内发的登录码够多了，稍后再发" }, 429);
+    await env.DB.prepare(`UPDATE one_time_login_codes
+      SET consumed_at=?,consumed_via='superseded'
+      WHERE user_id=? AND consumed_at IS NULL`)
+      .bind(now, target.id).run();
+    const code = newLoginCode();
+    const expiresAt = now + 10 * 60e3;
+    await env.DB.prepare(`INSERT INTO one_time_login_codes
+      (id,user_id,code_hash,expires_at,attempts,created_by,created_at)
+      VALUES(?,?,?,?,0,?,?)`).bind(
+      "otc-" + hex(crypto.getRandomValues(new Uint8Array(8))),
+      target.id, await loginCodeHash(target.id, code), expiresAt,
+      gate.actor, now).run();
+    await accountAdminAudit(env, gate.actor, "login-code-issued",
+      target.id, "10min single-use");
+    return json({ ok: true, code, expiresAt, userId: target.id,
+      emailMasked: maskEmail(target.email),
+      hint: "登录码只显示这一次，10分钟内在 App 登录页选一次性登录码输入邮箱+登录码；不是密码，用后即废" });
+  }
+  if (p === "/api/account/login-code" && req.method === "POST") {
+    await ensureLoginCodes(env);
+    const email = String(body.email || "").trim().toLowerCase();
+    const code = normalizeLoginCode(body.code);
+    const invalid = () => json({ ok: false,
+      code: "login_code_invalid",
+      error: "登录码不对或已过期，找管理员重新发放" }, 401);
+    if (!email || code.length !== 8) return invalid();
+    const u = await env.DB.prepare("SELECT * FROM users WHERE email=?")
+      .bind(email).first().catch(() => null);
+    if (!u) return invalid();
+    const row = await env.DB.prepare(
+      `SELECT * FROM one_time_login_codes
+       WHERE user_id=? AND consumed_at IS NULL
+       ORDER BY created_at DESC LIMIT 1`).bind(u.id).first()
+      .catch(() => null);
+    if (!row) return invalid();
+    const now = Date.now();
+    if (row.expires_at <= now) {
+      await env.DB.prepare(`UPDATE one_time_login_codes
+        SET consumed_at=?,consumed_via='expired' WHERE id=?`)
+        .bind(now, row.id).run().catch(() => {});
+      await accountAdminAudit(env, "login-code", "login-code-expired",
+        u.id, "");
+      return invalid();
+    }
+    if ((row.attempts || 0) >= 5) {
+      await env.DB.prepare(`UPDATE one_time_login_codes
+        SET consumed_at=?,consumed_via='locked' WHERE id=?`)
+        .bind(now, row.id).run().catch(() => {});
+      return json({ ok: false, code: "login_code_locked",
+        error: "登录码试错太多次已作废，找管理员重新发放" }, 429);
+    }
+    if ((await loginCodeHash(u.id, code)) !== row.code_hash) {
+      const attempts = (row.attempts || 0) + 1;
+      await env.DB.prepare(`UPDATE one_time_login_codes
+        SET attempts=?,consumed_at=?,consumed_via=? WHERE id=?`)
+        .bind(attempts, attempts >= 5 ? now : null,
+          attempts >= 5 ? "locked" : null, row.id).run()
+        .catch(() => {});
+      await accountAdminAudit(env, "login-code", "login-code-failed",
+        u.id, `attempts=${attempts}`);
+      return attempts >= 5
+        ? json({ ok: false, code: "login_code_locked",
+            error: "登录码试错太多次已作废，找管理员重新发放" }, 429)
+        : invalid();
+    }
+    if (u.banned)
+      return json({ ok: false, code: "account_banned",
+        error: "账号已被限制" }, 403);
+    const claim = await env.DB.prepare(`UPDATE one_time_login_codes
+      SET consumed_at=?,consumed_via='used',used_at=?
+      WHERE id=? AND consumed_at IS NULL`)
+      .bind(now, now, row.id).run();
+    if (!claim?.meta?.changes) return invalid();
+    await accountAdminAudit(env, "login-code", "login-code-used",
+      u.id, "");
+    const archive = await loadArchive(env, u);
+    const fresh = await env.DB.prepare("SELECT * FROM users WHERE id=?")
+      .bind(u.id).first();
+    return json({ ...(await sessionResponse(env, fresh || u, false,
+      archive)), loginMethod: "one_time_code" });
   }
   if (p === "/api/account/login-sync" && req.method === "POST") {
     const fmt = validateEmailFormat(body.email);
@@ -984,6 +2376,11 @@ async function handleAccount(req, env, url) {
     await ensureEmailVerification(env).catch(() => {});
     let u = await env.DB.prepare("SELECT * FROM users WHERE email=?").bind(email).first();
     let created = false;
+    if (!u && (emailSenderConfigured(env) ||
+        String(env.EMAIL_ACTIVATION_REQUIRED || "") === "1"))
+      return json({ ok: false, code: "activation_required",
+        error: "新账号先激活：填邮箱获取激活邮件，点链接或用验证码、" +
+          "邀请码、反向发信激活后再登录" }, 409);
     if (!u) {
       const v = await validateEmailForRegistration(env, body.email,
         { confirmSuggestion: !!body.confirmSuggestion });
@@ -1017,11 +2414,11 @@ async function handleAccount(req, env, url) {
       await saveArchive(env, u, archive);
     }
     const fresh = await env.DB.prepare("SELECT * FROM users WHERE id=?").bind(u.id).first();
-    return json({ ok: true, created, ...(await issue(env, u.id)), user: pub(fresh || u), archive, ...(await ownWorks(env, u.id)) });
+    return json({ ok: true, created, ...(await issue(env, u.id)), user: pub(fresh || u, env), archive, ...(await ownWorks(env, u.id)) });
   }
   if (p === "/api/me") {
     const me = await auth(env, req);
-    return me ? json({ user: pub(me) }) : json({ error: "未登录" }, 401);
+    return me ? json({ user: pub(me, env) }) : json({ error: "未登录" }, 401);
   }
   if (p === "/api/account/archive") {
     const me = await auth(env, req);
@@ -1029,7 +2426,7 @@ async function handleAccount(req, env, url) {
     if (req.method === "GET") {
       const archive = await loadArchive(env, me);
       return json({ ok: true, archive,
-        user: pub(me), ...(await ownWorks(env, me.id)) });
+        user: pub(me, env), ...(await ownWorks(env, me.id)) });
     }
     const incoming = cleanArchive(body.archive);
     if (!incoming) return json({ error: "存档无效或过大" }, 400);
@@ -1049,7 +2446,7 @@ async function handleAccount(req, env, url) {
        WHERE token_hash=? AND revoked_at IS NULL`)
       .bind(Date.now(), Date.now(), await sha256(rt)).run();
     if (!claim?.meta?.changes) return json({ error: "未登录" }, 401);
-    return json({ ok: true, ...(await issue(env, row.id)), user: pub(row) });
+    return json({ ok: true, ...(await issue(env, row.id)), user: pub(row, env) });
   }
   if (p === "/api/account/logout" && req.method === "POST") {
     const t = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
@@ -1094,6 +2491,7 @@ const authUser = auth;
 // Versioned: bump LEXICON_VERSION on any lexicon change; precheck
 // carries it so clients can roll back to a known pack. Admin
 // add/remove-term writes lexicon_custom, merged into checkText.
+
 
 
 
@@ -2563,8 +3961,9 @@ async function handleModeration(req, env, url) {
         return json({ error: "不能修改自己的角色",
           code: "role_self_change_forbidden" }, 403);
       await ensureEmailVerification(env).catch(() => {});
+      await ensureOfficialVerification(env);
       const target = await env.DB.prepare(
-        "SELECT id,email,role,email_verified_at FROM users WHERE id=?")
+        "SELECT * FROM users WHERE id=?")
         .bind(userId).first().catch(() => null);
       if (!target) return json({ error: "用户不存在" }, 404);
       const curRole = String(target.role || "").toLowerCase();
@@ -2580,7 +3979,16 @@ async function handleModeration(req, env, url) {
       await modAudit(env, "set-role", userId,
         `${curRole || "user"}->${role || "user"}`,
         body.actorUserId || "admin-secret");
+      // formal141: demotion out of privileged roles revokes the
+      // 官方AI助手 badge (+audit) so a content account cannot keep it.
+      let officialBadgeRevoked = false;
+      if (!isPrivileged({ role }))
+        officialBadgeRevoked = await revokeOfficialAiBadge(env, userId,
+          body.actorUserId || "admin-secret",
+          `set-role ${curRole || "user"}->${role || "user"}`)
+          .catch(() => false);
       return json({ ok: true, userId, role: role || null,
+        officialBadgeRevoked,
         updated: !!(r?.meta?.changes) });
     }
     if (p === "/api/moderation/admin/add-term" && req.method === "POST") {
@@ -5056,6 +6464,8 @@ async function handleMusic(req, env, url, fetchImpl = fetch) {
 
 
 
+
+
 const POST_KINDS = new Set(["comment", "danmaku"]);
 const REACT_KINDS = new Set(["like", "collect", "heat", "share"]);
 const SYNC_MAX_TEXT = 500, MAX_BATCH = 50, PUSH_PER_MIN = 30;
@@ -5114,6 +6524,20 @@ async function handleSync(req, env, url) {
         message: acct.message, state: acct.state, until: acct.until }, 403);
     const body = await req.json().catch(() => ({}));
     const entries = Array.isArray(body.entries) ? body.entries.slice(0, MAX_BATCH) : null;
+    // formal140 unverified gate (only after mainland delivery
+    // proven + 7d grace; privileged exempt). Rejected per-entry so
+    // the client outbox settles instead of retrying forever.
+    const gatePriv = await isPrivilegedAccount(env, me.id).catch(() => false);
+    const gateHit = (entries || []).find(e =>
+      emailGateBlocked(env, me, e?.kind, { privileged: gatePriv }));
+    if (gateHit) {
+      const g = emailGateBlocked(env, me, gateHit.kind,
+        { privileged: gatePriv });
+      return json({ ok: false, ...g,
+        rejected: entries.filter(e => POST_KINDS.has(e?.kind))
+          .map(e => ({ id: e.id, error: g.code, message: g.error })),
+        acked: [] }, 403);
+    }
     if (!entries) return json({ error: "entries required" }, 400);
     const now = Date.now();
     const recent = await env.DB.prepare(
@@ -5272,10 +6696,13 @@ async function handleSync(req, env, url) {
     const before = Number(url.searchParams.get("before")) || null;
     try { await ensureNotify(env); } catch {}
     await ensureModeration(env);
+    await ensureOfficialVerification(env);
     const rows = (await env.DB.prepare(
       `SELECT sp.id serverId, sp.client_id id, sp.kind, sp.item_key itemKey, sp.text, sp.color,
               sp.reply_to replyTo, sp.created_at at, sp.user_id userId,
-              COALESCE(u.name, sp.author_name) authorName, u.username authorUsername, sp.author_region authorRegion
+              COALESCE(u.name, sp.author_name) authorName, u.username authorUsername, sp.author_region authorRegion,
+              u.verified_at authorSelfieAt, u.official_verified_at authorOfficialAt,
+              u.official_badge_label authorOfficialLabel
        FROM sync_posts sp LEFT JOIN users u ON u.id=sp.user_id
        WHERE sp.item_key=? AND sp.deleted_at IS NULL
          AND COALESCE(sp.mod_status,'')<>'hidden'
@@ -5286,9 +6713,13 @@ async function handleSync(req, env, url) {
                  ...(before ? [before] : []), limit]).all()).results;
     const items = rows.reverse().map((r) => ({ ...r,
       author: { id: r.userId, name: r.authorName || "奈索拉用户",
-                username: r.authorUsername || "", region: r.authorRegion || "" },
+                username: r.authorUsername || "", region: r.authorRegion || "",
+                ...verificationPublicFields({
+                  verified_at: r.authorSelfieAt,
+                  official_verified_at: r.authorOfficialAt,
+                  official_badge_label: r.authorOfficialLabel }) },
       mine: !!user && r.userId === user.id }));
-    for (const i of items) { delete i.userId; delete i.authorName; delete i.authorUsername; delete i.authorRegion; }
+    for (const i of items) { delete i.userId; delete i.authorName; delete i.authorUsername; delete i.authorRegion; delete i.authorSelfieAt; delete i.authorOfficialAt; delete i.authorOfficialLabel; }
     return json({ ok: true, items, counts: await countsFor(env, itemKey) });
   }
 
@@ -5388,6 +6819,8 @@ async function handleSync(req, env, url) {
 //   POST /api/dm/read {peer}                 -> {ok}
 
 
+
+
 const DM_OFFICIALS = ["assistant", "nexora-official", "bot-jingxuan"];
 const DM_MAX_TEXT = 1000, SEND_PER_MIN = 20;
 const dmIdOk = (s) => typeof s === "string" && s.length >= 1 && s.length <= 128 &&
@@ -5448,6 +6881,9 @@ async function handleDm(req, env, url) {
     if (!dmIdOk(peer) || peer === me.id) return json({ error: "peer invalid" }, 400);
     if (!text || text.length > DM_MAX_TEXT)
       return json({ error: "text required, max 1000 chars" }, 400);
+    const gate = emailGateBlocked(env, me, "dm",
+      { privileged: await isPrivilegedAccount(env, me.id).catch(() => false) });
+    if (gate) return json(gate, 403);
     if (!(await allowed(env, me, peer)))
       return json({ error: "关注后才能私信", code: "follow-first" }, 403);
     const now = Date.now();
@@ -5605,6 +7041,8 @@ function maintenanceGate(req, env, url) {
 
 
 
+
+
 // formal134 (user 2026-12-24 clarified): new user uploads land in
 // Coritan Singapore; Cloudflare R2 takes no new video (maintenance
 // and distribution only).
@@ -5682,7 +7120,9 @@ function fastReviewVerdict(work, user) {
       "permanent"].includes(user?.accountState || ""))
     return { status: "review", reason: "账号状态异常",
       note: "已进入人工复核：账号状态需要确认。" };
-  if (!user?.verified_at)
+  // formal141: selfie gate single owner — official+admin exempt,
+  // official-only / plain users unchanged, minor never exempt.
+  if (!selfieGateDecision(user).pass)
     return { status: "review", reason: "账号未完成真人认证",
       note: "已进入人工复核：完成真人认证后，后续作品机器快审秒过。" };
   return { status: "approved", reason: "",
@@ -5718,6 +7158,10 @@ const workRow = (r) => {
     id: r.id, title: r.title, desc: r.desc, topic: r.topic,
     tags: safeJsonArr(r.tags), author: r.author,
     authorId: r.author_id, provider: r.provider,
+    authorVerification: verificationPublicFields({
+      verified_at: r.author_selfie_at,
+      official_verified_at: r.author_official_at,
+      official_badge_label: r.author_official_label }),
     featured: !!r.featured, status: r.status || "approved",
     visibility: r.visibility || "公开",
     kind, mediaType: r.media_type || "",
@@ -5762,7 +7206,10 @@ const WORK_COLS = `w.id,w.title,w.desc,w.topic,w.tags,w.media_key,
   s.exposures stats_exposures,s.completes stats_completes,
   s.follows_gained stats_follows,s.heat stats_heat,
   s.level stats_level,s.state stats_state,
-  u.name author,u.username author_id`;
+  u.name author,u.username author_id,
+  u.verified_at author_selfie_at,
+  u.official_verified_at author_official_at,
+  u.official_badge_label author_official_label`;
 const WORK_JOIN = `FROM user_works w JOIN users u ON u.id=w.user_id
   LEFT JOIN work_stats s ON s.work_id=w.id`;
 async function handlePublish(req, env, url, fetchImpl, ctx) {
@@ -5770,6 +7217,7 @@ async function handlePublish(req, env, url, fetchImpl, ctx) {
   if (!p.startsWith("/api/publish")) return null;
   if (req.method === "OPTIONS") return json({ ok: true });
   await ensureTable(env);
+  await ensureOfficialVerification(env);
   // Public pool feed: approved works only, newest first.
   if (p === "/api/publish/works" && req.method === "GET") {
     scheduleTrafficMaintenance(env, ctx);
@@ -5814,7 +7262,11 @@ async function handlePublish(req, env, url, fetchImpl, ctx) {
         .includes(url.searchParams.get("status"))
         ? url.searchParams.get("status") : "review";
       const rows = await env.DB.prepare(
-        `SELECT w.*,u.name author,u.username author_id FROM user_works w
+        `SELECT w.*,u.name author,u.username author_id,
+         u.verified_at author_selfie_at,
+         u.official_verified_at author_official_at,
+         u.official_badge_label author_official_label
+         FROM user_works w
          JOIN users u ON u.id=w.user_id WHERE w.status=?
          ORDER BY w.created_at ASC LIMIT 100`).bind(st).all();
       return json({ ok: true, status: st, works: (rows.results || [])
@@ -5940,6 +7392,9 @@ async function handlePublish(req, env, url, fetchImpl, ctx) {
   }
   if (p === "/api/publish/init" && req.method === "POST") {
     const b = await req.json().catch(() => ({}));
+    const gate = emailGateBlocked(env, me, "publish",
+      { privileged: await isPrivilegedAccount(env, me.id).catch(() => false) });
+    if (gate) return json(gate, 403);
     if (!clean(b.title, 80).trim()) return json({ error: "标题不能为空" }, 400);
     // v113: check title/desc/tags BEFORE creating the row or
     // accepting media bytes; block/suspect -> 422, no row.
@@ -5969,11 +7424,12 @@ async function handlePublish(req, env, url, fetchImpl, ctx) {
       : (b.width || b.height ? [{ width: b.width, height: b.height }] : []);
     if (dims.some((d) => exceeds8K(d?.width, d?.height)))
       return json({ error: "画质超过8K上限（7680×4320），请换8K以内的原片；平台不压缩你的作品" }, 413);
-    // formal113: server enforces the same 真人认证 gate as the client.
+    // formal113/141: server enforces the selfie gate single owner;
+    // official+admin (小兰) exempt, everyone else unchanged.
     try {
       const vu = await env.DB.prepare(
-        "SELECT verified_at FROM users WHERE id=?").bind(me.id).first();
-      if (vu && !vu.verified_at)
+        "SELECT * FROM users WHERE id=?").bind(me.id).first();
+      if (vu && !selfieGateDecision(vu).pass)
         return json({ error: "先完成真人认证再发作品" }, 403);
     } catch {
       return json({ error: "认证状态没查到，稍后再发" }, 503);
@@ -6036,7 +7492,7 @@ async function handlePublish(req, env, url, fetchImpl, ctx) {
     // Clean -> approved + traffic + AI queue (async, never blocks);
     // middle band -> review queue; block -> rejected with reason.
     const vu = await env.DB.prepare(
-      "SELECT verified_at,banned FROM users WHERE id=?")
+      "SELECT * FROM users WHERE id=?")
       .bind(me.id).first().catch(() => null);
     await refreshCustomLexicon(env);
     const acct = await getAccountState(env, me.id).catch(() => null);
@@ -6739,7 +8195,513 @@ function createSelfieVerify({ json, authUser, sha256, s3Fetch }) {
   };
 }
 
+// ===== src/oauth.js =====
+// Third-party login single owner (formal140): Google OIDC +
+// Microsoft Entra ID (Outlook/Hotmail/Live personal accounts and
+// optional work/school accounts share ONE Microsoft channel —
+// "微软邮箱" is not a second integration). Authorization code +
+// PKCE, server-side id_token verification (signature via provider
+// JWKS, iss/aud/exp/nonce). Provider subject is the identity key;
+// accounts merge by email ONLY when the provider asserts
+// email_verified — an unverified provider email never auto-merges
+// (account-takeover guard). Password login always stays as the
+// fallback. Founder/admin sensitive operations still require the
+// existing secret/role guards; OAuth alone never restores admin.
+// Instagram/Facebook are assessed, not faked: see oauthConfig().
+// Secrets live only in Worker env, never in code or chat.
+
+
+const oauthEnc = new TextEncoder();
+const oauthHex = b => [...new Uint8Array(b)]
+  .map(x => x.toString(16).padStart(2, "0")).join("");
+const oauthSha256 = async s => oauthHex(
+  await crypto.subtle.digest("SHA-256", oauthEnc.encode(s)));
+const b64urlBytes = b => btoa(String.fromCharCode(...new Uint8Array(b)))
+  .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const b64urlJson = part => JSON.parse(new TextDecoder().decode(
+  Uint8Array.from(atob(part.replace(/-/g, "+").replace(/_/g, "/")
+    .padEnd(Math.ceil(part.length / 4) * 4, "=")),
+    c => c.charCodeAt(0))));
+
+function oauthProviderConfig(env, provider) {
+  if (provider === "google") {
+    const clientId = env.GOOGLE_OAUTH_CLIENT_ID || "";
+    return { provider, label: "Google", clientId,
+      clientSecret: env.GOOGLE_OAUTH_CLIENT_SECRET || "",
+      redirectUri: env.GOOGLE_OAUTH_REDIRECT_URI || "",
+      authUrl: "https://accounts.google.com/o/oauth2/v2/auth",
+      tokenUrl: "https://oauth2.googleapis.com/token",
+      jwksUrl: "https://www.googleapis.com/oauth2/v3/certs",
+      issuers: ["https://accounts.google.com", "accounts.google.com"],
+      scope: "openid email profile",
+      enabled: !!(clientId && env.GOOGLE_OAUTH_CLIENT_SECRET &&
+        env.GOOGLE_OAUTH_REDIRECT_URI) };
+  }
+  if (provider === "microsoft") {
+    const tenant = env.MICROSOFT_OAUTH_TENANT || "common";
+    const clientId = env.MICROSOFT_OAUTH_CLIENT_ID || "";
+    return { provider, label: "Microsoft / Outlook", clientId,
+      clientSecret: env.MICROSOFT_OAUTH_CLIENT_SECRET || "",
+      redirectUri: env.MICROSOFT_OAUTH_REDIRECT_URI || "",
+      tenant,
+      authUrl: `https://login.microsoftonline.com/${tenant}/oauth2/v2.0/authorize`,
+      tokenUrl: `https://login.microsoftonline.com/${tenant}/oauth2/v2.0/token`,
+      jwksUrl: `https://login.microsoftonline.com/${tenant}/discovery/v2.0/keys`,
+      // common/consumers/organizations resolve to a tenant GUID iss.
+      issuerPattern:
+        /^https:\/\/login\.microsoftonline\.com\/[0-9a-f-]{36}\/v2\.0$/i,
+      scope: "openid email profile",
+      enabled: !!(clientId && env.MICROSOFT_OAUTH_CLIENT_SECRET &&
+        env.MICROSOFT_OAUTH_REDIRECT_URI) };
+  }
+  return null;
+}
+function oauthConfig(env) {
+  const g = oauthProviderConfig(env, "google");
+  const m = oauthProviderConfig(env, "microsoft");
+  return { ok: true, providers: [
+    { id: "google", label: "Google", enabled: g.enabled,
+      mainland: "unreliable_overseas_channel",
+      note: "大陆网络下 Google 常不可达，只作海外通道，不作唯一登录" },
+    { id: "microsoft", label: "Microsoft / Outlook",
+      enabled: m.enabled, mainland: "needs_live_test",
+      note: "Outlook/Hotmail/Live 与微软邮箱同一通道；大陆登录页可达性待实测" },
+    { id: "instagram", label: "Instagram", enabled: false,
+      status: "reserved_phase2",
+      note: "Instagram Login API 面向商家/创作者账号且需应用审核，" +
+        "通常拿不到邮箱，不能作邮箱验证主登录，二期评估" },
+    { id: "facebook", label: "Facebook", enabled: false,
+      status: "reserved_phase2",
+      note: "Meta 系备选：email 权限需应用审核，通过后可评估接入" },
+  ] };
+}
+let oauthSchemaReady = false;
+async function ensureOAuth(env) {
+  if (oauthSchemaReady) return;
+  await ensureEmailVerification(env);
+  for (const sql of [
+    "ALTER TABLE users ADD COLUMN password_login_enabled INTEGER DEFAULT 1",
+    `CREATE TABLE IF NOT EXISTS oauth_identities(
+      provider TEXT NOT NULL,subject TEXT NOT NULL,user_id TEXT NOT NULL,
+      email TEXT,email_verified INTEGER DEFAULT 0,
+      created_at INTEGER NOT NULL,last_login_at INTEGER,
+      PRIMARY KEY(provider,subject))`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_oauth_user_provider
+      ON oauth_identities(user_id,provider)`,
+    `CREATE TABLE IF NOT EXISTS oauth_states(
+      state_hash TEXT PRIMARY KEY,provider TEXT NOT NULL,
+      nonce TEXT NOT NULL,user_id TEXT,expires_at INTEGER NOT NULL,
+      consumed_at INTEGER,created_at INTEGER NOT NULL)`,
+    `CREATE TABLE IF NOT EXISTS oauth_pending(
+      ticket_hash TEXT PRIMARY KEY,provider TEXT NOT NULL,
+      subject TEXT NOT NULL,email TEXT,email_verified INTEGER DEFAULT 0,
+      name TEXT,expires_at INTEGER NOT NULL,consumed_at INTEGER,
+      created_at INTEGER NOT NULL)`,
+  ]) { try { await env.DB.prepare(sql).run(); } catch {} }
+  oauthSchemaReady = true;
+}
+const stateSecret = env => env.OAUTH_STATE_SECRET ||
+  env.MEDIA_UPLOAD_SECRET || "nexora-oauth-state";
+async function pkceVerifier(env, state) {
+  const digest = await crypto.subtle.digest("SHA-256",
+    oauthEnc.encode(`${stateSecret(env)}:pkce:${state}`));
+  return b64urlBytes(digest);
+}
+async function pkceChallenge(verifier) {
+  return b64urlBytes(await crypto.subtle.digest(
+    "SHA-256", oauthEnc.encode(verifier)));
+}
+const jwksCache = new Map();
+async function fetchJwks(env, cfg) {
+  if (env.OAUTH_JWKS_IMPL) return env.OAUTH_JWKS_IMPL(cfg.provider);
+  const hit = jwksCache.get(cfg.jwksUrl);
+  if (hit && hit.exp > Date.now()) return hit.keys;
+  const r = await fetch(cfg.jwksUrl);
+  if (!r.ok) throw new Error("jwks_fetch_failed");
+  const j = await r.json();
+  jwksCache.set(cfg.jwksUrl, { keys: j.keys || [],
+    exp: Date.now() + 3600e3 });
+  return j.keys || [];
+}
+// Verify RS256 id_token: signature, iss, aud, exp, nonce, sub.
+async function verifyIdToken(env, cfg, idToken, nonce,
+    now = Date.now()) {
+  const parts = String(idToken || "").split(".");
+  if (parts.length !== 3) throw new Error("id_token_malformed");
+  const header = b64urlJson(parts[0]);
+  const claims = b64urlJson(parts[1]);
+  if (header.alg !== "RS256") throw new Error("id_token_alg");
+  const keys = await fetchJwks(env, cfg);
+  const jwk = keys.find(k => k.kid === header.kid) || keys[0];
+  if (!jwk) throw new Error("id_token_no_key");
+  const key = await crypto.subtle.importKey("jwk", jwk,
+    { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]);
+  const sig = Uint8Array.from(atob(parts[2].replace(/-/g, "+")
+    .replace(/_/g, "/").padEnd(Math.ceil(parts[2].length / 4) * 4, "=")),
+    c => c.charCodeAt(0));
+  const ok = await crypto.subtle.verify("RSASSA-PKCS1-v1_5", key,
+    sig, oauthEnc.encode(`${parts[0]}.${parts[1]}`));
+  if (!ok) throw new Error("id_token_signature");
+  const issOk = cfg.issuers ? cfg.issuers.includes(claims.iss)
+    : cfg.issuerPattern.test(String(claims.iss || ""));
+  if (!issOk) throw new Error("id_token_issuer");
+  const aud = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
+  if (!aud.includes(cfg.clientId)) throw new Error("id_token_audience");
+  if (!claims.exp || claims.exp * 1000 <= now)
+    throw new Error("id_token_expired");
+  if (nonce && claims.nonce !== nonce) throw new Error("id_token_nonce");
+  if (!claims.sub) throw new Error("id_token_subject");
+  return claims;
+}
+function claimsEmail(claims) {
+  const raw = claims.email || claims.preferred_username || "";
+  const fmt = validateEmailFormat(raw);
+  if (!fmt.ok) return { email: null, emailVerified: false };
+  const verified = claims.email_verified === true ||
+    claims.email_verified === "true" || claims.xms_edov === true;
+  return { email: fmt.email, emailVerified: verified };
+}
+// deps: {json, authUser, issueSession(env,uid), pubUser(u,env),
+//        createUser(env,{email,username,name,method,verified}),
+//        validateProfile(body,email), usernameTaken(env,name)}
+
+function oauthCallbackHtml() {
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer"><title>奈索拉一键登录</title>
+<style>body{font-family:system-ui,sans-serif;margin:0;background:#f6f4fb;color:#221c35}
+main{max-width:420px;margin:0 auto;padding:28px 20px}label{display:block;margin:14px 0 6px}
+input{width:100%;box-sizing:border-box;padding:12px;border:1px solid #cfc8e6;
+border-radius:10px;font-size:16px}button{width:100%;margin-top:18px;padding:13px;
+border:0;border-radius:12px;background:#6d4bd8;color:#fff;font-size:16px}
+.msg{line-height:1.6;white-space:pre-wrap}.agree{display:flex;gap:8px}
+.agree input{width:auto}</style></head><body><main>
+<h1>奈索拉一键登录</h1><p class="msg" id="msg">正在确认第三方账号…</p>
+<form id="f" hidden><label>用户名（4-20位字母数字下划线）</label>
+<input name="username"><label>昵称</label><input name="name">
+<label class="agree"><input type="checkbox" name="agree">
+<span>我已阅读并同意《用户协议》与《隐私政策》</span></label>
+<button type="submit">完成建号</button></form></main>
+<script>
+var q=new URLSearchParams(location.search);
+var code=q.get("code")||"",state=q.get("state")||"";
+var provider=q.get("provider")||"";
+try{provider=provider||sessionStorage.getItem("nexora_oauth_provider")||""}catch(e){}
+history.replaceState(null,"",location.pathname);
+var msg=document.getElementById("msg"),f=document.getElementById("f"),ticket=null;
+function post(path,body){return fetch(path,{method:"POST",
+headers:{"content-type":"application/json"},body:JSON.stringify(body)})
+.then(function(r){return r.json().then(function(j){return{ok:r.ok,status:r.status,j:j}})})}
+function done(j){try{if(j.token&&j.user){localStorage.setItem("nexora2.session",
+JSON.stringify({email:j.user.email,token:j.token,refreshToken:j.refreshToken,
+user:j.user,at:Date.now()}));localStorage.setItem("nexora2.archiveOwner",
+JSON.stringify(j.user.email));}}catch(e){}
+f.hidden=true;msg.textContent="登录成功！回到奈索拉 App 即可继续使用。";}
+if(!code||!state||!provider){msg.textContent="登录状态不完整，回到 App 重新点一键登录，或用邮箱激活。";}
+else post("/api/account/oauth/complete",{provider:provider,code:code,state:state})
+.then(function(r){
+  if(r.ok&&r.j.token)return done(r.j);
+  if(r.status===428&&r.j.needsProfile){ticket=r.j.ticket;
+    msg.textContent="第三方账号已确认（"+r.j.emailMasked+"），补用户名和昵称即可。";
+    f.elements.name.value=r.j.suggestedName||"";f.hidden=false;return;}
+  msg.textContent=r.j.error||"第三方登录失败，回到 App 用邮箱激活。";
+}).catch(function(){msg.textContent="网络有点慢，回到 App 重试或用邮箱激活。";});
+f.onsubmit=function(e){e.preventDefault();var fd=new FormData(f);
+post("/api/account/oauth/complete-profile",{ticket:ticket,
+username:fd.get("username"),name:fd.get("name"),
+agree:fd.get("agree")==="on"}).then(function(r){
+if(r.ok&&r.j.token)done(r.j);else msg.textContent=r.j.error||"建号失败，检查后重试。";
+}).catch(function(){msg.textContent="网络有点慢，稍后重试。";});};
+</script></body></html>`;
+}
+async function handleOAuth(req, env, url, deps) {
+  const p = url.pathname;
+  if (!p.startsWith("/api/account/oauth/") &&
+      p !== "/oauth/callback") return null;
+  const { json } = deps;
+  if (p === "/oauth/callback" && req.method === "GET")
+    return new Response(oauthCallbackHtml(), { status: 200,
+      headers: { "content-type": "text/html; charset=utf-8",
+        "cache-control": "no-store",
+        "referrer-policy": "no-referrer",
+        "content-security-policy":
+          "default-src 'none'; style-src 'unsafe-inline'; " +
+          "script-src 'unsafe-inline'; connect-src 'self'; " +
+          "base-uri 'none'; form-action 'self'" } });
+  if (p === "/api/account/oauth/config" && req.method === "GET")
+    return json(oauthConfig(env));
+  const body = req.method === "POST"
+    ? await req.json().catch(() => ({})) : {};
+  await ensureOAuth(env);
+  if (p === "/api/account/oauth/start" && req.method === "POST") {
+    const provider = String(body.provider || "");
+    if (provider === "instagram" || provider === "facebook")
+      return json({ ok: false, code: "oauth_provider_reserved",
+        error: provider === "instagram"
+          ? "Instagram 登录还在评估审核资格，暂时不能一键登录；" +
+            "先用邮箱链接、验证码或邀请码"
+          : "Facebook 登录二期评估中；先用邮箱链接、验证码或邀请码" },
+        501);
+    const cfg = oauthProviderConfig(env, provider);
+    if (!cfg) return json({ ok: false, code: "oauth_provider_unknown",
+      error: "不支持的登录方式" }, 400);
+    if (!cfg.enabled)
+      return json({ ok: false, code: "oauth_not_configured",
+        error: `${cfg.label} 登录还没配置好，先用邮箱链接、验证码或邀请码` },
+        503);
+    const me = await deps.authUser(env, req).catch(() => null);
+    const state = b64urlBytes(crypto.getRandomValues(new Uint8Array(24)));
+    const nonce = b64urlBytes(crypto.getRandomValues(new Uint8Array(16)));
+    const now = Date.now();
+    await env.DB.prepare(`INSERT INTO oauth_states
+      (state_hash,provider,nonce,user_id,expires_at,created_at)
+      VALUES(?,?,?,?,?,?)`).bind(await oauthSha256(state), provider, nonce,
+      body.bind && me ? me.id : null, now + 600e3, now).run();
+    const u = new URL(cfg.authUrl);
+    u.searchParams.set("client_id", cfg.clientId);
+    u.searchParams.set("response_type", "code");
+    u.searchParams.set("redirect_uri", cfg.redirectUri);
+    u.searchParams.set("scope", cfg.scope);
+    u.searchParams.set("state", state);
+    u.searchParams.set("nonce", nonce);
+    u.searchParams.set("code_challenge",
+      await pkceChallenge(await pkceVerifier(env, state)));
+    u.searchParams.set("code_challenge_method", "S256");
+    if (provider === "microsoft")
+      u.searchParams.set("response_mode", "query");
+    return json({ ok: true, provider,
+      authorizationUrl: u.toString(), expiresInSec: 600 });
+  }
+  if (p === "/api/account/oauth/complete" && req.method === "POST") {
+    const provider = String(body.provider || "");
+    const cfg = oauthProviderConfig(env, provider);
+    if (!cfg?.enabled)
+      return json({ ok: false, code: "oauth_not_configured",
+        error: "第三方登录还没配置好" }, 503);
+    const stateHash = await oauthSha256(String(body.state || ""));
+    const st = await env.DB.prepare(
+      "SELECT * FROM oauth_states WHERE state_hash=?")
+      .bind(stateHash).first().catch(() => null);
+    if (!st || st.provider !== provider || st.consumed_at ||
+        st.expires_at <= Date.now())
+      return json({ ok: false, code: "oauth_state_invalid",
+        error: "登录请求过期或不对，重新点一次一键登录" }, 400);
+    await env.DB.prepare(`UPDATE oauth_states SET consumed_at=?
+      WHERE state_hash=? AND consumed_at IS NULL`)
+      .bind(Date.now(), stateHash).run();
+    let claims;
+    try {
+      const fetchImpl = env.OAUTH_FETCH || fetch;
+      const form = new URLSearchParams({
+        client_id: cfg.clientId, client_secret: cfg.clientSecret,
+        code: String(body.code || ""), grant_type: "authorization_code",
+        redirect_uri: cfg.redirectUri,
+        code_verifier: await pkceVerifier(env, String(body.state)) });
+      const r = await fetchImpl(cfg.tokenUrl, { method: "POST",
+        headers: { "content-type":
+          "application/x-www-form-urlencoded" }, body: form });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.id_token) throw new Error("token_exchange");
+      claims = await verifyIdToken(env, cfg, j.id_token, st.nonce);
+    } catch {
+      return json({ ok: false, code: "oauth_token_invalid",
+        error: "第三方登录验证没通过，重新试一次或用邮箱登录" }, 401);
+    }
+    const { email, emailVerified } = claimsEmail(claims);
+    const subject = String(claims.sub);
+    const now = Date.now();
+    const identity = await env.DB.prepare(
+      "SELECT * FROM oauth_identities WHERE provider=? AND subject=?")
+      .bind(provider, subject).first().catch(() => null);
+    // Bind flow: authenticated account proves ownership; subject
+    // must not already belong to someone else (串号拒绝).
+    if (st.user_id) {
+      if (identity && identity.user_id !== st.user_id)
+        return json({ ok: false, code: "oauth_identity_taken",
+          error: "这个第三方账号已绑定别的奈索拉账号" }, 409);
+      await env.DB.prepare(`INSERT INTO oauth_identities
+        (provider,subject,user_id,email,email_verified,created_at,
+         last_login_at) VALUES(?,?,?,?,?,?,?)
+        ON CONFLICT(provider,subject) DO UPDATE SET
+          email=excluded.email,email_verified=excluded.email_verified,
+          last_login_at=excluded.last_login_at`)
+        .bind(provider, subject, st.user_id, email,
+          emailVerified ? 1 : 0, now, now).run();
+      const u = await env.DB.prepare("SELECT * FROM users WHERE id=?")
+        .bind(st.user_id).first();
+      await logActivation(env, { email: u?.email, userId: st.user_id,
+        event: "oauth_bound", channel: provider, now });
+      return json({ ok: true, bound: true, provider,
+        user: deps.pubUser(u, env) });
+    }
+    if (identity) {
+      const u = await env.DB.prepare("SELECT * FROM users WHERE id=?")
+        .bind(identity.user_id).first();
+      if (!u || u.banned)
+        return json({ ok: false, code: "account_unavailable",
+          error: "账号不可用" }, 403);
+      await env.DB.prepare(`UPDATE oauth_identities
+        SET last_login_at=?,email=?,email_verified=?
+        WHERE provider=? AND subject=?`)
+        .bind(now, email, emailVerified ? 1 : 0, provider, subject)
+        .run().catch(() => {});
+      return json(await deps.sessionResponse(env, u, false));
+    }
+    // Merge by email ONLY on provider-verified email.
+    if (email && emailVerified) {
+      const existing = await env.DB.prepare(
+        "SELECT * FROM users WHERE email=?").bind(email).first()
+        .catch(() => null);
+      if (existing) {
+        if (existing.banned)
+          return json({ ok: false, code: "account_unavailable",
+            error: "账号不可用" }, 403);
+        const clash = await env.DB.prepare(
+          `SELECT subject FROM oauth_identities
+           WHERE user_id=? AND provider=?`)
+          .bind(existing.id, provider).first().catch(() => null);
+        if (clash)
+          return json({ ok: false, code: "oauth_identity_taken",
+            error: "这个账号已绑定另一个第三方账号，先登录后在设置里处理" },
+            409);
+        await env.DB.prepare(`INSERT INTO oauth_identities
+          (provider,subject,user_id,email,email_verified,created_at,
+           last_login_at) VALUES(?,?,?,?,?,?,?)`)
+          .bind(provider, subject, existing.id, email, 1, now, now)
+          .run();
+        const fresh = await deps.activateExisting(env, existing,
+          { method: `oauth_${provider}`, verified: true, now });
+        await logActivation(env, { email, userId: existing.id,
+          event: "oauth_merged", channel: provider, now });
+        return json(await deps.sessionResponse(env, fresh, false));
+      }
+    }
+    if (email && !emailVerified) {
+      const existing = await env.DB.prepare(
+        "SELECT id FROM users WHERE email=?").bind(email).first()
+        .catch(() => null);
+      if (existing)
+        return json({ ok: false, code: "oauth_email_unverified",
+          error: "第三方账号的邮箱未验证，不能自动合并到已有账号；" +
+            "先用密码登录，再在设置里绑定" }, 409);
+    }
+    if (!email)
+      return json({ ok: false, code: "oauth_email_missing",
+        error: "第三方账号没提供邮箱，先用邮箱链接或邀请码注册" }, 400);
+    // New user: park identity in a one-time ticket, collect
+    // username + agreement, then create (verified iff provider did).
+    const ticket = b64urlBytes(crypto.getRandomValues(new Uint8Array(24)));
+    await env.DB.prepare(`INSERT INTO oauth_pending
+      (ticket_hash,provider,subject,email,email_verified,name,
+       expires_at,created_at) VALUES(?,?,?,?,?,?,?,?)`)
+      .bind(await oauthSha256(ticket), provider, subject, email,
+        emailVerified ? 1 : 0,
+        String(claims.name || "").slice(0, 24), now + 600e3, now).run();
+    return json({ ok: true, needsProfile: true, ticket,
+      provider, emailMasked: email.replace(/^(.?).*(@.*)$/, "$1***$2"),
+      suggestedName: String(claims.name || "").slice(0, 24),
+      emailVerified }, 428);
+  }
+  if (p === "/api/account/oauth/complete-profile" &&
+      req.method === "POST") {
+    const ticketHash = await oauthSha256(String(body.ticket || ""));
+    const pend = await env.DB.prepare(
+      "SELECT * FROM oauth_pending WHERE ticket_hash=?")
+      .bind(ticketHash).first().catch(() => null);
+    if (!pend || pend.consumed_at || pend.expires_at <= Date.now())
+      return json({ ok: false, code: "oauth_ticket_invalid",
+        error: "一键登录票据过期了，重新点一次" }, 400);
+    const profile = deps.validateProfile(
+      { ...body, password: body.password || "Oauth9-pass",
+        passwordConfirm: body.passwordConfirm || body.password ||
+          "Oauth9-pass" }, pend.email);
+    // OAuth new users need no password now; validate username/agree
+    // only by checking those fields directly.
+    if (body.agree !== true && body.agree !== "true")
+      return json({ ok: false, code: "agreement_required",
+        error: "先勾选同意用户协议和隐私政策" }, 400);
+    const username = String(body.username || "").trim();
+    const name = String(body.name || pend.name || "").trim();
+    if (!/^[A-Za-z0-9_]{4,20}$/.test(username))
+      return json({ ok: false, code: "username_invalid",
+        error: "用户名4-20位，只能用字母、数字和下划线" }, 400);
+    if (!name || name.length > 24)
+      return json({ ok: false, code: "nickname_invalid",
+        error: "昵称1-24个字" }, 400);
+    if (await deps.usernameTaken(env, username))
+      return json({ ok: false, code: "username_taken",
+        error: "这个用户名被占用了，换一个" }, 409);
+    const claim = await env.DB.prepare(`UPDATE oauth_pending
+      SET consumed_at=? WHERE ticket_hash=? AND consumed_at IS NULL`)
+      .bind(Date.now(), ticketHash).run();
+    if (!((claim?.meta?.changes ?? claim?.changes ?? 0) > 0))
+      return json({ ok: false, code: "oauth_ticket_used",
+        error: "票据已经用过了" }, 410);
+    try {
+      const u = await deps.createUser(env, { email: pend.email,
+        username, name, password: null,
+        method: `oauth_${pend.provider}`,
+        verified: !!pend.email_verified });
+      await env.DB.prepare(
+        "UPDATE users SET password_login_enabled=0 WHERE id=?")
+        .bind(u.id).run().catch(() => {});
+      await env.DB.prepare(`INSERT INTO oauth_identities
+        (provider,subject,user_id,email,email_verified,created_at,
+         last_login_at) VALUES(?,?,?,?,?,?,?)`)
+        .bind(pend.provider, pend.subject, u.id, pend.email,
+          pend.email_verified, Date.now(), Date.now()).run();
+      await logActivation(env, { email: pend.email, userId: u.id,
+        event: "activated", channel: `oauth_${pend.provider}` });
+      const fresh = await env.DB.prepare(
+        "SELECT * FROM users WHERE id=?").bind(u.id).first();
+      return json(await deps.sessionResponse(env, fresh || u, true));
+    } catch {
+      await env.DB.prepare(`UPDATE oauth_pending
+        SET consumed_at=NULL WHERE ticket_hash=?`)
+        .bind(ticketHash).run().catch(() => {});
+      return json({ ok: false, code: "oauth_create_failed",
+        error: "建号没完成，稍后再试" }, 500);
+    }
+  }
+  if (p === "/api/account/oauth/unbind" && req.method === "POST") {
+    const me = await deps.authUser(env, req);
+    if (!me) return json({ error: "未登录" }, 401);
+    const provider = String(body.provider || "");
+    const rows = (await env.DB.prepare(
+      "SELECT provider FROM oauth_identities WHERE user_id=?")
+      .bind(me.id).all().catch(() => ({ results: [] }))).results || [];
+    if (!rows.some(r => r.provider === provider))
+      return json({ ok: false, code: "oauth_not_bound",
+        error: "这个登录方式还没绑定" }, 400);
+    if (me.password_login_enabled === 0 && rows.length <= 1)
+      return json({ ok: false, code: "oauth_last_login_method",
+        error: "这是唯一的登录方式，先设置密码或绑定另一个方式再解绑" },
+        403);
+    await env.DB.prepare(
+      "DELETE FROM oauth_identities WHERE user_id=? AND provider=?")
+      .bind(me.id, provider).run();
+    await logActivation(env, { email: me.email, userId: me.id,
+      event: "oauth_unbound", channel: provider });
+    return json({ ok: true, unbound: provider,
+      hint: "已解绑，邮箱密码登录照常可用" });
+  }
+  if (p === "/api/account/oauth/identities" && req.method === "GET") {
+    const me = await deps.authUser(env, req);
+    if (!me) return json({ error: "未登录" }, 401);
+    const rows = (await env.DB.prepare(
+      `SELECT provider,email,email_verified,created_at,last_login_at
+       FROM oauth_identities WHERE user_id=?`).bind(me.id).all()
+      .catch(() => ({ results: [] }))).results || [];
+    return json({ ok: true, identities: rows,
+      passwordLoginEnabled: me.password_login_enabled !== 0 });
+  }
+  return null;
+}
+
 // ===== src/index.js =====
+const handleOfficialVerification =
+  createOfficialVerificationHandler({ authUser });
+
 const handleVerify = createSelfieVerify({ json, authUser, sha256, s3Fetch });
 
 // Durable Object class must be exported from the Worker entry.
@@ -6766,6 +8728,10 @@ export default { async fetch(req, env, ctx) {
     (await handleModeration(req, env, url)) ||
     (await handleSync(req, env, url)) ||
     (await handleDm(req, env, url)) ||
+    (await handleOAuth(req, env, url, { json, authUser,
+      sessionResponse, pubUser, createUser, activateExisting,
+      validateProfile, usernameTaken })) ||
+    (await handleOfficialVerification(req, env, url)) ||
     (await handleVerify(req, env, url)) ||
     (await handleAccount(req, env, url)) ||
     new Response(JSON.stringify({ error: "not found" }), { status: 404,
