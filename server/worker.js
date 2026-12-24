@@ -192,12 +192,12 @@ async function archiveKey(env) {
   } catch { return null; }
 }
 const userObjectKey = async uid =>
-  `users/v1/${await sha256hex("nexora-user:" + uid)}.json.storageEnc`;
+  `users/v1/${await sha256hex("nexora-user:" + uid)}.json.enc`;
 // Second key by email hash: if D1 loses the users row, re-registering
 // mints a NEW uid and the uid-keyed object is unreachable. The email
 // key lets login restore the same archive into the new uid.
 const emailObjectKey = async email =>
-  `users/v1/by-email/${await sha256hex("nexora-email:" + String(email).trim().toLowerCase())}.json.storageEnc`;
+  `users/v1/by-email/${await sha256hex("nexora-email:" + String(email).trim().toLowerCase())}.json.enc`;
 
 async function mirrorUserArchive(env, uid, archive, fetchImpl, email) {
   const key = await archiveKey(env);
@@ -1364,7 +1364,7 @@ function selfieGateDecision(user) {
 
 
 const officialJson = (o, status = 200) => new Response(JSON.stringify(o),
-  { status, headers: { "content-type": "application/officialJson" } });
+  { status, headers: { "content-type": "application/json" } });
 
 // Admin-secret endpoint factory (inject officialJson/authUser for the real
 // worker; defaults keep it unit-testable standalone).
@@ -1393,7 +1393,7 @@ function createOfficialVerificationHandler({ authUser } = {}) {
       return officialJson({ ok: false, code: "unauthorized" }, 401);
 
     let body = {};
-    try { body = await req.officialJson(); } catch {}
+    try { body = await req.json(); } catch {}
     const action = body.action;
     if (!["grant", "revoke"].includes(action))
       return officialJson({ ok: false, code: "bad_action" }, 400);
@@ -2576,6 +2576,9 @@ async function handleAccount(req, env, url) {
 
 // Shared with sync.js/dm.js: one auth mechanism, one JSON/CORS shape.
 const authUser = auth;
+const pubUser = pub;
+const createUser = createActivatedUser;
+const activateExisting = activateExistingUser;
 
 // ===== src/moderation.js =====
 // Moderation: SOLE owner of the lexicon, text verdicts and account
@@ -6405,7 +6408,7 @@ function normalizeHot(rows, kind = "weibo") {
 }
 
 const hotJson = (body, status = 200) => new Response(JSON.stringify(body), {
-  status, headers: { "content-type": "application/hotJson",
+  status, headers: { "content-type": "application/json",
     "access-control-allow-origin": "*",
     ...(status === 200 ? { "cache-control": "public, max-age=300" } : {}) } });
 
@@ -6417,7 +6420,7 @@ async function handleHot(req, url, fetchImpl = fetch) {
   try {
     const res = await fetchImpl(route.url, { headers: route.headers });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const items = normalizeHot(route.pick(await res.hotJson()), m[1]);
+    const items = normalizeHot(route.pick(await res.json()), m[1]);
     if (items.length < 5) throw new Error("empty");
     return hotJson({ items, source: `nexora-worker-${m[1]}`, at: Date.now() });
   } catch {
