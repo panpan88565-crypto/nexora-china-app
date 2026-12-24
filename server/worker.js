@@ -6879,9 +6879,15 @@ function isSeedAccountId(id) {
 // people: relationFor adds the EXACT real-user delta on top, so
 // follow-back moves 粉丝 by exactly +1 and unfollow by -1.
 function seedDisplayCounts(id) {
+  // formal218 calibration, byte-identical to client counts.js
+  // seedProfileCounts(id) no-works base: modest skewed 粉丝
+  // (head ~183), 关注 3..26 (profile page caps by scale). Profile page further bounds 粉丝
+  // by the account's works/获赞 scale; relation adds only the
+  // exact real-follower delta on top of that calibrated base.
   const h = nhash(String(id || ""));
-  return { followers: 120 + (h % 2200),
-    following: 3 + ((h >>> 7) % 60) };
+  const u = (h % 100000) / 100000;
+  return { followers: 3 + Math.floor(Math.pow(u, 2.6) * 180),
+    following: 3 + ((h >>> 7) % 24) };
 }
 async function relationFor(env, me, accountId) {
   await ensureNotify(env);
@@ -6924,6 +6930,18 @@ async function relationFor(env, me, accountId) {
     out.followingCount = Math.max(base.following,
       seedFollowingReal?.n || 0);
     out.seedFollowingReal = seedFollowingReal?.n || 0;
+  } else if (!target) {
+    // formal218 local official/content account （精选 bot-jingxuan
+    // etc., not a DB user): 粉丝 = real user_follows rows only,
+    // 关注 = 0 (it follows nobody). 获赞 is the client's exact
+    // works like-sum. No hash popularity, no dash.
+    const realFans = await env.DB.prepare(
+      "SELECT COUNT(DISTINCT user_id) n FROM user_follows WHERE account_id IN (?,?)")
+      .bind(id, username || id).first().catch(() => ({ n: 0 }));
+    out.followers = realFans?.n || 0;
+    out.realFollowers = realFans?.n || 0;
+    out.followingCount = 0;
+    out.localOfficial = true;
   }
   return out;
 }
@@ -7339,15 +7357,47 @@ async function handleNotify(req, env, url, ctx) {
     let user = me;
     if (authorId && authorId !== me.id && authorId !== me.username) {
       user = await env.DB.prepare(
+        "SELECT id,name,username,role,official_verified_at,official_badge_label,show_mutual FROM users WHERE id=? OR username=? LIMIT 1")
+        .bind(authorId, authorId).first().catch(() => null)
+        || await env.DB.prepare(
         "SELECT id,name,username,role,official_verified_at,official_badge_label FROM users WHERE id=? OR username=? LIMIT 1")
         .bind(authorId, authorId).first().catch(() => null);
-      if (!user) return json({ error: "用户不存在" }, 404);
+      if (!user) {
+        // formal218: local official / seed account (not a DB
+        // user) still answers real counts — 粉丝 from
+        // user_follows rows (+ calibrated seed base), 关注
+        // modest/0, 获赞 null = client works like-sum owns it.
+        // Unknown ids still 404; no invented numbers.
+        const seed = isSeedAccountId(authorId);
+        const localOfficial = /^(bot-|nexora-)/.test(authorId) ||
+          authorId === "assistant";
+        if (!seed && !localOfficial)
+          return json({ error: "用户不存在" }, 404);
+        const realFans = await env.DB.prepare(
+          "SELECT COUNT(DISTINCT user_id) n FROM user_follows WHERE account_id=?")
+          .bind(authorId).first().catch(() => ({ n: 0 }));
+        const base = seed ? seedDisplayCounts(authorId)
+          : { followers: 0, following: 0 };
+        return json({ ok: true, stats: {
+          // formal219 showcase 获赞 = own works only = 0;
+          // creator official/seed null = client own-works sum.
+          likedTotal: SHOWCASE_OFFICIAL_IDS.has(authorId) ? 0 : null,
+          views: 0,
+          followers: base.followers + (realFans?.n || 0),
+          following: base.following, mutual: 0,
+          seed, localOfficial } });
+      }
       scheduleTrafficMaintenance(env, ctx, user.id);
     }
     const stats = await statsFor(env, user);
     if (user.id !== me.id) {
       delete stats.seedFollowers; delete stats.realFollowers;
       delete stats.fanBase; // base is internal, never shown as people
+      // formal218 privacy: 互关 count only when owner explicitly
+      // opened it (show_mutual=1, default private formal209).
+      // 获赞/关注/粉丝 counts stay public like the benchmark;
+      // the lists behind them keep their own privacy gates.
+      if (user.show_mutual !== 1) delete stats.mutual;
     }
     return json({ ok: true, stats });
   }
@@ -8070,6 +8120,192 @@ async function handleMusic(req, env, url, fetchImpl = fetch) {
   }
 }
 
+
+// ===== formal219 flame streaks （续火花） + showcase officials =====
+// Showcase official accounts display other authors' works; their
+// 获赞 is own works only = 0 (client counts.js same set). Flame:
+// mutual/friend REAL users only — either side's DM / share of
+// the other's work / comment on the other's work on a calendar
+// day (user's own timezone) renews +1. Today not yet renewed =
+// pending grey; a missed day breaks to 0 and can restart.
+// Seeds/local officials never carry or fake a real-user flame.
+// Founder<->Xiaolan起算 from their real DM history (backfill).
+const SHOWCASE_OFFICIAL_IDS = new Set(["bot-jingxuan",
+  "nexora-meishi", "nexora-mall", "nexora-groupbuy",
+  "nexora-official", "bot-shijing", "nexora-psa", "assistant"]);
+const LOCAL_OFFICIAL_NAMES = {
+  "bot-jingxuan": "奈索拉精选", "nexora-meishi": "奈索拉美食局",
+  "nexora-mall": "奈索拉商城", "nexora-groupbuy": "奈索拉团购",
+  "nexora-official": "奈索拉", "bot-shijing": "市井烟火",
+  "bot-lily": "莉莉的山海日记", "bot-shanhai": "山海旅行号",
+  "bot-yuanshan": "远山来信", "nexora-psa": "奈索拉公益官方号",
+  "assistant": "奈索拉小助手" };
+function flameDayKey(at, tz) {
+  const fmt = (zone) => new Intl.DateTimeFormat("en-CA",
+    { timeZone: zone, year: "numeric", month: "2-digit",
+      day: "2-digit" }).format(new Date(at));
+  try { return fmt(tz || "Asia/Shanghai"); }
+  catch { return fmt("Asia/Shanghai"); }
+}
+function flamePrevDay(dayKey) {
+  const d = new Date(`${dayKey}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - 1);
+  return d.toISOString().slice(0, 10);
+}
+async function ensureFlame(env) {
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS flame_streaks(
+    a_id TEXT NOT NULL,b_id TEXT NOT NULL,days INTEGER NOT NULL,
+    last_day TEXT NOT NULL,tz TEXT,updated_at INTEGER,
+    PRIMARY KEY(a_id,b_id))`).run().catch(() => {});
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS friend_links(
+    a_id TEXT NOT NULL,b_id TEXT NOT NULL,requester_id TEXT,
+    status TEXT NOT NULL DEFAULT 'pending',close_by TEXT,
+    created_at INTEGER,updated_at INTEGER,
+    PRIMARY KEY(a_id,b_id))`).run().catch(() => {});
+}
+const flamePair = (a, b) => [String(a), String(b)].sort();
+async function flameEligible(env, aId, bId) {
+  if (!aId || !bId || aId === bId) return null;
+  if (/^(seed|bot-|nexora-)/.test(String(bId)) ||
+      bId === "assistant") return null;
+  const rows = (await env.DB.prepare(
+    "SELECT id,username FROM users WHERE id IN (?,?) OR username IN (?,?)")
+    .bind(aId, bId, aId, bId).all().catch(() => ({ results: [] })))
+    .results || [];
+  const ua = rows.find((u) => u.id === aId || u.username === aId);
+  const ub = rows.find((u) => u.id === bId || u.username === bId);
+  if (!ua || !ub || ua.id === ub.id) return null;
+  const fol = await env.DB.prepare(
+    `SELECT COUNT(*) n FROM user_follows WHERE
+      (user_id=? AND account_id IN (?,?)) OR
+      (user_id=? AND account_id IN (?,?))`)
+    .bind(ua.id, ub.id, ub.username || "", ub.id, ua.id,
+      ua.username || "").first().catch(() => null);
+  let ok = (fol?.n || 0) >= 2;
+  if (!ok) {
+    const [x, y] = flamePair(ua.id, ub.id);
+    const fr = await env.DB.prepare(
+      `SELECT COUNT(*) n FROM friend_links WHERE a_id=? AND b_id=?
+       AND status='accepted'`).bind(x, y).first().catch(() => null);
+    ok = (fr?.n || 0) > 0;
+  }
+  return ok ? { a: ua.id, b: ub.id } : null;
+}
+function flameView(days, lastDay, tz, at = Date.now()) {
+  const today = flameDayKey(at, tz);
+  if (!days || !lastDay ||
+      (lastDay !== today && lastDay !== flamePrevDay(today)))
+    return { days: 0, pending: false, lastDay: lastDay || null,
+      today };
+  return { days, pending: lastDay !== today, lastDay, today };
+}
+async function flameBackfill(env, a, b, tz) {
+  // Real DM history only: distinct interaction days, streak
+  // ending today/yesterday. No invented days.
+  const rows = (await env.DB.prepare(
+    `SELECT created_at FROM dm_messages WHERE
+      (sender_id=? AND peer_id=?) OR (sender_id=? AND peer_id=?)
+     ORDER BY created_at DESC LIMIT 600`)
+    .bind(a, b, b, a).all().catch(() => ({ results: [] })))
+    .results || [];
+  if (!rows.length) return null;
+  const days = new Set(rows.map((r) => flameDayKey(r.created_at, tz)));
+  const today = flameDayKey(Date.now(), tz);
+  let cur = days.has(today) ? today
+    : days.has(flamePrevDay(today)) ? flamePrevDay(today) : null;
+  if (!cur) return null;
+  let n = 0, lastDay = cur;
+  while (days.has(cur)) { n++; lastDay = n === 1 ? cur : lastDay;
+    cur = flamePrevDay(cur); }
+  const [x, y] = flamePair(a, b);
+  await env.DB.prepare(
+    `INSERT INTO flame_streaks(a_id,b_id,days,last_day,tz,updated_at)
+     VALUES(?,?,?,?,?,?) ON CONFLICT(a_id,b_id) DO UPDATE SET
+     days=excluded.days,last_day=excluded.last_day,
+     tz=excluded.tz,updated_at=excluded.updated_at`)
+    .bind(x, y, n, lastDay, tz || "", Date.now()).run()
+    .catch(() => {});
+  return flameView(n, lastDay, tz);
+}
+async function flameState(env, meId, otherId, tz) {
+  try {
+    await ensureFlame(env);
+    const pair = await flameEligible(env, meId, otherId);
+    if (!pair) return null;
+    const [x, y] = flamePair(pair.a, pair.b);
+    const row = await env.DB.prepare(
+      "SELECT days,last_day FROM flame_streaks WHERE a_id=? AND b_id=?")
+      .bind(x, y).first().catch(() => null);
+    if (row) return flameView(row.days || 0, row.last_day, tz);
+    return await flameBackfill(env, pair.a, pair.b, tz);
+  } catch { return null; }
+}
+async function flameTouch(env, meId, otherId, kind, tz) {
+  try {
+    await ensureFlame(env);
+    const pair = await flameEligible(env, meId, otherId);
+    if (!pair) return null;
+    const [x, y] = flamePair(pair.a, pair.b);
+    const today = flameDayKey(Date.now(), tz);
+    let row = await env.DB.prepare(
+      "SELECT days,last_day FROM flame_streaks WHERE a_id=? AND b_id=?")
+      .bind(x, y).first().catch(() => null);
+    if (!row) {
+      const bf = await flameBackfill(env, pair.a, pair.b, tz);
+      if (bf?.days) row = { days: bf.days, last_day: bf.lastDay };
+    }
+    if (row?.last_day === today)
+      return flameView(row.days || 1, today, tz);
+    const days = row?.last_day === flamePrevDay(today)
+      ? (row.days || 0) + 1 : 1;
+    await env.DB.prepare(
+      `INSERT INTO flame_streaks(a_id,b_id,days,last_day,tz,updated_at)
+       VALUES(?,?,?,?,?,?) ON CONFLICT(a_id,b_id) DO UPDATE SET
+       days=excluded.days,last_day=excluded.last_day,
+       tz=excluded.tz,updated_at=excluded.updated_at`)
+      .bind(x, y, days, today, tz || "", Date.now()).run();
+    return flameView(days, today, tz);
+  } catch { return null; }
+}
+async function flameMapFor(env, meId, tz) {
+  const map = new Map();
+  try {
+    await ensureFlame(env);
+    const rows = (await env.DB.prepare(
+      `SELECT a_id,b_id,days,last_day FROM flame_streaks
+       WHERE a_id=? OR b_id=?`).bind(meId, meId)
+      .all().catch(() => ({ results: [] }))).results || [];
+    for (const r of rows) {
+      const other = r.a_id === meId ? r.b_id : r.a_id;
+      const v = flameView(r.days || 0, r.last_day, tz);
+      if (v.days > 0) map.set(other, v);
+    }
+  } catch {}
+  return map;
+}
+// Seed row from any stored id format — never skip a fan row
+// because its id is seeduser-<idx> / seed-<name> (all-zero
+// relations root cause class).
+function seedRowFromId(id) {
+  const s = String(id || "");
+  const m = /^seed(?:user)?-(\d{1,4})$/.exec(s);
+  if (m) { const p = seedPersona(Number(m[1]));
+    return { id: s, name: p.name, username: "", publicId: "",
+      avatar: "", bio: "", seed: true, serverUser: false,
+      region: p.region }; }
+  if (/^seed-/.test(s)) return { id: s, name: s.slice(5),
+    username: "", publicId: "", avatar: "", bio: "",
+    seed: true, serverUser: false, region: "" };
+  return null;
+}
+function localOfficialRow(id) {
+  const name = LOCAL_OFFICIAL_NAMES[id];
+  if (!name) return null;
+  return { id, name, username: "", publicId: "", avatar: "",
+    bio: "", seed: false, official: true, serverUser: false,
+    region: "" };
+}
+
 // ===== src/sync.js =====
 // Server sync: sole owner of comment/danmaku posts, reactions
 // (like/collect/heat/share) and follows in D1. Matches the client
@@ -8306,6 +8542,15 @@ async function handleSync(req, env, url) {
         await notifyRealEvent(env, { actor: me, type: e.kind,
           workId: e.itemKey, text, commentId: `${me.id}:${e.id}`,
           replyTo: syncIdOk(e.replyTo) ? e.replyTo : "" });
+        // formal219 comment on a mutual/friend's work renews flame
+        if (e.kind === "comment") {
+          const w = await env.DB.prepare(
+            "SELECT user_id FROM user_works WHERE id=?")
+            .bind(e.itemKey).first().catch(() => null);
+          if (w?.user_id && w.user_id !== me.id)
+            await flameTouch(env, me.id, w.user_id, "comment",
+              body.tz || "");
+        }
       }
     }
     return json({ ok: rejected.length === 0, acked, rejected },
@@ -8499,9 +8744,20 @@ async function handleSync(req, env, url) {
     if (dbChanged(r))
       await notifyRealEvent(env, { actor: me, type: body.kind,
         workId: body.itemKey, on: !!body.on });
+    // formal219 sharing a mutual/friend's work renews flame
+    // (per-day idempotent inside flameTouch).
+    let flame = null;
+    if (body.on && body.kind === "share") {
+      const w = await env.DB.prepare(
+        "SELECT user_id FROM user_works WHERE id=?")
+        .bind(body.itemKey).first().catch(() => null);
+      if (w?.user_id && w.user_id !== me.id)
+        flame = await flameTouch(env, me.id, w.user_id, "share",
+          body.tz || "");
+    }
     await ensureModeration(env);
     return json({ ok: true, kind: body.kind, on: !!body.on,
-                  counts: await countsFor(env, body.itemKey) });
+                  flame, counts: await countsFor(env, body.itemKey) });
   }
 
   if (p === "/api/sync/follow" && req.method === "POST") {
@@ -8762,9 +9018,19 @@ async function handleSync(req, env, url) {
     if (!syncIdOk(accountId)) return json({ error: "accountId invalid" }, 400);
     await ensureNotify(env).catch(() => {});
     await normalizeFollowAliases(env).catch(() => {});
-    const target = await env.DB.prepare(
-      "SELECT * FROM users WHERE id=? OR username=?")
-      .bind(accountId, accountId).first().catch(() => null);
+    // formal219 exact resolution: id first, then username, then
+    // public_id. The old id-OR-username first-row could pick a
+    // legacy duplicate row, so every list queried a dead id and
+    // read 0人 under 关注2/粉丝56 stats.
+    let target = await env.DB.prepare(
+      "SELECT * FROM users WHERE id=? LIMIT 1")
+      .bind(accountId).first().catch(() => null)
+      || await env.DB.prepare(
+        "SELECT * FROM users WHERE username=? LIMIT 1")
+        .bind(accountId).first().catch(() => null)
+      || await env.DB.prepare(
+        "SELECT * FROM users WHERE public_id=? LIMIT 1")
+        .bind(accountId).first().catch(() => null);
     const tid = target?.id || accountId;
     // formal206 privacy gate (server-enforced, not client paint):
     // self always; following/fans closed = owner only; mutual
@@ -8799,7 +9065,9 @@ async function handleSync(req, env, url) {
       if (hidden) return json({ ok: true, kind, accountId: tid,
         name: target.name || "", hidden: true, privacy, users: [] });
     }
-    const aliases = [...new Set([tid, target?.username].filter(Boolean))];
+    const aliases = [...new Set([tid, target?.username,
+      target?.public_id, accountId].filter(Boolean))];
+    const tz = url.searchParams.get("tz") || "";
     const ph = aliases.map(() => "?").join(",");
     const mine = new Set(((await env.DB.prepare(
       "SELECT account_id FROM user_follows WHERE user_id=?")
@@ -8832,8 +9100,9 @@ async function handleSync(req, env, url) {
       const folRows = (await env.DB.prepare(
         `SELECT u.* FROM user_follows f
            JOIN users u ON u.id=f.account_id OR u.username=f.account_id
-          WHERE f.user_id=? LIMIT 200`)
-        .bind(tid).all().catch(() => ({ results: [] }))).results || [];
+            OR u.public_id=f.account_id
+          WHERE f.user_id IN (${ph}) LIMIT 200`)
+        .bind(...aliases).all().catch(() => ({ results: [] }))).results || [];
       const fanIds = new Set(((await env.DB.prepare(
         `SELECT user_id FROM user_follows WHERE account_id IN (${ph})`)
         .bind(...aliases).all().catch(() => ({ results: [] }))).results || [])
@@ -8843,22 +9112,18 @@ async function handleSync(req, env, url) {
         fanIds.has(u.id) && !seenM.has(u.id) && seenM.add(u.id))
         .map((u) => flagReal({ ...pubSearchUser(u), mutual: true }));
       const seedFanIds = new Set(((await env.DB.prepare(
-        "SELECT seed_id FROM seed_follows WHERE user_id=? LIMIT 400")
-        .bind(tid).all().catch(() => ({ results: [] }))).results || [])
+        `SELECT seed_id FROM seed_follows WHERE user_id IN (${ph})
+         LIMIT 400`)
+        .bind(...aliases).all().catch(() => ({ results: [] }))).results || [])
         .map((r) => r.seed_id));
       const seedFol = (await env.DB.prepare(
-        `SELECT account_id FROM user_follows WHERE user_id=?
-           AND account_id LIKE 'seed-%' LIMIT 200`)
-        .bind(tid).all().catch(() => ({ results: [] }))).results || [];
+        `SELECT account_id FROM user_follows WHERE user_id IN (${ph})
+           AND account_id LIKE 'seed%' LIMIT 200`)
+        .bind(...aliases).all().catch(() => ({ results: [] }))).results || [];
       for (const sr of seedFol) {
         if (!seedFanIds.has(sr.account_id)) continue;
-        const idx = Number(String(sr.account_id).replace(/^seed-/, ""));
-        if (!Number.isFinite(idx)) continue;
-        const persona = seedPersona(idx);
-        users.push(flag({ id: sr.account_id, name: persona.name,
-          username: "", publicId: "", avatar: "", bio: "",
-          seed: true, serverUser: false, region: persona.region,
-          mutual: true }));
+        const row = seedRowFromId(sr.account_id);
+        if (row) users.push(flag({ ...row, mutual: true }));
       }
     } else if (kind === "fans") {
       const rows = (await env.DB.prepare(
@@ -8870,44 +9135,59 @@ async function handleSync(req, env, url) {
       users = rows.filter((u) => !u.banned && !u.is_minor)
         .map((u) => flagReal({ ...pubSearchUser(u), relAt: u.rel_at || null }));
       const seeds = (await env.DB.prepare(
-        `SELECT seed_id, created_at FROM seed_follows WHERE user_id=?
+        `SELECT seed_id, created_at FROM seed_follows
+          WHERE user_id IN (${ph})
           ORDER BY created_at DESC LIMIT 200`)
-        .bind(tid).all().catch(() => ({ results: [] }))).results || [];
+        .bind(...aliases).all().catch(() => ({ results: [] }))).results || [];
       for (const sf of seeds) {
-        const idx = Number(String(sf.seed_id).replace(/^seed-/, ""));
-        if (!Number.isFinite(idx)) continue;
-        const persona = seedPersona(idx);
-        users.push(flag({ id: sf.seed_id, name: persona.name,
-          username: "", publicId: "", avatar: "", bio: "",
-          seed: true, serverUser: false, region: persona.region,
+        const row = seedRowFromId(sf.seed_id);
+        if (row) users.push(flag({ ...row,
           relAt: sf.created_at || null }));
       }
     } else {
       const rows = (await env.DB.prepare(
         `SELECT u.*, f.created_at AS rel_at FROM user_follows f
            JOIN users u ON u.id=f.account_id OR u.username=f.account_id
-          WHERE f.user_id=?
+            OR u.public_id=f.account_id
+          WHERE f.user_id IN (${ph})
           ORDER BY f.created_at DESC LIMIT 200`)
-        .bind(tid).all().catch(() => ({ results: [] }))).results || [];
+        .bind(...aliases).all().catch(() => ({ results: [] }))).results || [];
       const seen = new Set();
       users = rows.filter((u) => !u.banned && !u.is_minor &&
         !seen.has(u.id) && seen.add(u.id))
         .map((u) => flagReal(pubSearchUser(u)));
-      const seedRows = (await env.DB.prepare(
-        `SELECT account_id FROM user_follows WHERE user_id=?
-           AND account_id LIKE 'seed-%' LIMIT 200`)
-        .bind(tid).all().catch(() => ({ results: [] }))).results || [];
-      for (const sr of seedRows) {
-        const idx = Number(String(sr.account_id).replace(/^seed-/, ""));
-        if (!Number.isFinite(idx)) continue;
-        const persona = seedPersona(idx);
-        users.push(flag({ id: sr.account_id, name: persona.name,
-          username: "", publicId: "", avatar: "", bio: "",
-          seed: true, serverUser: false, region: persona.region }));
+      // formal219 non-DB follow targets (local official 精选/
+      // 美食局， seed authors any format) are real follow rows —
+      // synthesize their row instead of dropping them to 0人.
+      const extraRows = (await env.DB.prepare(
+        `SELECT account_id, created_at FROM user_follows
+          WHERE user_id IN (${ph}) ORDER BY created_at DESC LIMIT 200`)
+        .bind(...aliases).all().catch(() => ({ results: [] }))).results || [];
+      for (const sr of extraRows) {
+        if (seen.has(sr.account_id)) continue;
+        const row = localOfficialRow(sr.account_id) ||
+          seedRowFromId(sr.account_id);
+        if (!row || seen.has(row.id)) continue;
+        seen.add(row.id);
+        users.push(flag({ ...row, relAt: sr.created_at || null }));
       }
     }
+    // formal219 flame on real mutual rows (viewer-relative):
+    // stored streaks first, DM-history backfill for mutuals
+    // without a row yet （创始人↔小兰真实互动起算）.
+    try {
+      const fmap = await flameMapFor(env, me.id, tz);
+      for (const u of users) {
+        if (u.seed || u.official || u.isMe) continue;
+        let fl = fmap.get(u.id) || null;
+        if (!fl && u.mutual)
+          fl = await flameState(env, me.id, u.id, tz);
+        if (fl?.days > 0) u.flame = fl;
+      }
+    } catch {}
     return json({ ok: true, kind, accountId: tid,
-      name: target?.name || "", privacy, users });
+      name: target?.name || "", privacy, users,
+      total: users.length });
   }
 
   // formal172: user reports are a real server route into the
@@ -10736,6 +11016,14 @@ async function handleDm(req, env, url) {
           lastAt: 0, unread: 0, pinned: true });
       }
     }
+    try {
+      const fmap = await flameMapFor(env, me.id,
+        url.searchParams.get("tz") || "");
+      for (const c of conversations) {
+        const fl = fmap.get(c.peer);
+        if (fl?.days > 0) c.flame = fl;
+      }
+    } catch {}
     return json({ ok: true, conversations,
       unreadTotal: conversations.reduce((a, c) => a + (c.unread || 0), 0) });
   }
@@ -10797,6 +11085,8 @@ async function handleDm(req, env, url) {
       .bind(peer, me.id, peer).first().catch(() => null);
     return json({ ok: true, peer, messages, hasMore,
       peerAccount: peerRow ? dmPeerAccount(peerRow) : null,
+      flame: await flameState(env, me.id, peer,
+        url.searchParams.get("tz") || ""),
       peerReadAt: peerRow?.peer_read_at || 0 });
   }
 
@@ -10869,7 +11159,12 @@ async function handleDm(req, env, url) {
         .bind(peer, me.id, text, now));
       await env.DB.batch(stmts);
     }
-    return json({ ok: true, id: clientId, at: now, duplicate: !inserted });
+    // formal219 DM between mutual/friends renews flame today.
+    const flame = inserted
+      ? await flameTouch(env, me.id, peer, "dm", body.tz || "")
+      : null;
+    return json({ ok: true, id: clientId, at: now,
+      duplicate: !inserted, flame });
   }
 
   if (p === "/api/dm/read" && req.method === "POST") {
