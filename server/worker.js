@@ -1651,6 +1651,25 @@ function mergeArchive(oldA, incoming) {
   out.watchHistory = [...byId.values()]
     .sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, 300);
   out.settings = { ...asObj(old.settings), ...asObj(inc.settings) };
+  // formal176 boardOrder: newer boardOrderAt wins; value must be
+  // a complete permutation of the ten boards (missing appended in
+  // default order, unknown/duplicate dropped — never deletable).
+  {
+    const BOARDS = ["同城","热点","团购","直播","关注","商城","广场","精选","经验","推荐"];
+    const norm = (order) => {
+      const seen = new Set(), list = [];
+      for (const b of Array.isArray(order) ? order : [])
+        if (BOARDS.includes(b) && !seen.has(b)) { seen.add(b); list.push(b); }
+      for (const b of BOARDS) if (!seen.has(b)) list.push(b);
+      return list;
+    };
+    const os = asObj(old.settings), is2 = asObj(inc.settings);
+    const winner = (is2.boardOrderAt || 0) >= (os.boardOrderAt || 0) ? is2 : os;
+    if (Array.isArray(winner.boardOrder)) {
+      out.settings.boardOrder = norm(winner.boardOrder);
+      out.settings.boardOrderAt = winner.boardOrderAt || 0;
+    }
+  }
   // Wallet: an empty fresh-install wallet must never zero the server
   // copy. Points/aiChats take max, ledger unions, signDay latest.
   const ow = asObj(old.wallet), iw = asObj(inc.wallet);
@@ -2083,9 +2102,11 @@ async function logAuthEvent(env, userId, event, detail = "") {
       Date.now()).run();
   } catch {}
 }
+// formal172: no known-string fallback pepper (anyone reading the
+// bundle could forge captcha MACs). Enforced without a real secret
+// fails closed as not-configured instead of faking verification.
 const captchaPepper = (env) => env.CAPTCHA_PEPPER ||
-  env.EMAIL_CODE_PEPPER || env.MEDIA_UPLOAD_SECRET ||
-  "nexora-captcha-fallback";
+  env.EMAIL_CODE_PEPPER || env.MEDIA_UPLOAD_SECRET || "";
 const CAPTCHA_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 async function issueCaptcha(env) {
   const code = [...crypto.getRandomValues(new Uint8Array(4))]
@@ -2115,6 +2136,9 @@ async function issueCaptcha(env) {
 // captcha is always verified, enforced or not.
 async function captchaGate(env, body) {
   const enforced = String(env.CAPTCHA_ENFORCED || "") === "1";
+  if (enforced && !captchaPepper(env))
+    return json({ ok: false, code: "captcha_not_configured",
+      error: "人机验证未配置完成，稍后再试" }, 503);
   const token = String(body?.captchaToken || "");
   const answer = String(body?.captchaAnswer || "").trim().toUpperCase();
   if (!token && !enforced) return null;
@@ -2212,6 +2236,9 @@ async function handleAccount(req, env, url) {
   const body = req.method === "POST" ? await req.json().catch(() => ({})) : {};
   // /api/health is owned by maintenance.js (live shape preserved).
   if (p === "/api/account/captcha" && req.method === "GET") {
+    if (String(env.CAPTCHA_ENFORCED || "") === "1" && !captchaPepper(env))
+      return json({ ok: false, code: "captcha_not_configured",
+        error: "人机验证未配置完成，稍后再试" }, 503);
     return json({ ok: true, ...(await issueCaptcha(env)) });
   }
   if (p === "/api/account/email/check" && req.method === "POST") {
@@ -7277,6 +7304,8 @@ async function handleHot(req, url, fetchImpl = fetch) {
 //   class_name = "PlazaRoom"  (+ a DO migration)
 // Until the Worker is deployed with that binding, /api/plaza/ws
 // answers 501 and the client keeps its labelled seed room.
+
+
 const PLAZA_MAX_TEXT = 500, MAX_NAME = 40, HISTORY = 100, MIN_GAP_MS = 800;
 
 class PlazaRoom {
@@ -7288,7 +7317,8 @@ class PlazaRoom {
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
     this.state.acceptWebSocket(server); // hibernation API
-    server.serializeAttachment({ lastAt: 0 });
+    server.serializeAttachment({ lastAt: 0,
+      name: req.headers.get("x-nexora-plaza-name") || "奈索拉用户" });
     const history = (await this.state.storage.get("history")) || [];
     server.send(JSON.stringify({ type: "history", messages: history }));
     return new Response(null, { status: 101, webSocket: client });
@@ -7299,13 +7329,19 @@ class PlazaRoom {
     try { data = JSON.parse(String(raw)); } catch { return; }
     const text = String(data?.text || "").trim().slice(0, PLAZA_MAX_TEXT);
     if (!text) return;
+    if (checkText({ surface: "plaza", text })?.verdict === "block") {
+      try { ws.send(JSON.stringify({ type: "blocked",
+        message: "这条含违禁内容，没发出去" })); } catch {}
+      return;
+    }
     const now = Date.now();
     const att = ws.deserializeAttachment() || { lastAt: 0 };
     if (now - att.lastAt < MIN_GAP_MS) return; // per-socket rate limit
     ws.serializeAttachment({ lastAt: now });
+    // formal172: name is server-verified at upgrade (attachment),
+    // never client-sent — no impersonating founder/小兰 in plaza.
     const msg = { type: "msg",
-      name: String(data?.name || "奈索拉用户").trim().slice(0, MAX_NAME)
-        || "奈索拉用户",
+      name: String(att.name || "奈索拉用户").slice(0, MAX_NAME),
       text, at: now };
     const history = (await this.state.storage.get("history")) || [];
     history.push(msg);
@@ -7323,13 +7359,19 @@ class PlazaRoom {
 
 async function handlePlaza(req, env, url) {
   if (url.pathname !== "/api/plaza/ws") return null;
-  if (!env?.PLAZA_ROOM)
-    return new Response(JSON.stringify(
-      { error: "plaza room binding not configured" }),
-      { status: 501, headers: { "content-type": "application/json",
-        "access-control-allow-origin": "*" } });
+  // formal172: binding alone never opens the room. Live requires
+  // PLAZA_LIVE=1 AND a real session; until then 501 + labelled
+  // seed room on the client (no seed activity as real people).
+  if (!env?.PLAZA_ROOM || String(env.PLAZA_LIVE || "") !== "1")
+    return json({ error: "plaza_live_not_open",
+      message: "实时广场筹备中" }, 501);
+  const me = await authUser(env, req);
+  if (!me) return json({ error: "未登录" }, 401);
+  if (me.banned) return json({ error: "账号已被限制" }, 403);
   const id = env.PLAZA_ROOM.idFromName("global");
-  return env.PLAZA_ROOM.get(id).fetch(req);
+  const headers = new Headers(req.headers);
+  headers.set("x-nexora-plaza-name", String(me.name || me.username || "奈索拉用户"));
+  return env.PLAZA_ROOM.get(id).fetch(new Request(req, { headers }));
 }
 
 // ===== src/translate.js =====
@@ -7982,6 +8024,103 @@ async function handleSync(req, env, url) {
     return json({ ok: true, accountId, on: !!body.on });
   }
 
+  // formal172 friends: 朋友/密友 need BOTH sides to confirm.
+  // friend_links one row per unordered pair; status pending ->
+  // accepted (only the non-requester can accept); close friend
+  // needs a second request+accept (close_by). Seed demo accounts
+  // can never become friends — no impersonation.
+  if (p === "/api/sync/friend" && req.method === "POST") {
+    const me = await authUser(env, req);
+    if (!me) return json({ error: "未登录" }, 401);
+    if (me.banned) return json({ error: "账号已被限制" }, 403);
+    const body = await req.json().catch(() => ({}));
+    if (!syncIdOk(body.accountId)) return json({ error: "accountId invalid" }, 400);
+    const action = ["request","accept","decline","close-request",
+      "close-accept","remove"].includes(body.action) ? body.action : "";
+    if (!action) return json({ error: "action invalid" }, 400);
+    await ensureNotify(env).catch(() => {});
+    const { id: accountId, target } = await resolveAccount(env, body.accountId);
+    if (!target || isSeedAccountId(accountId))
+      return json({ ok: false, code: "demo_account",
+        error: "演示账号不能加朋友" }, 403);
+    if (accountId === me.id) return json({ error: "不能加自己" }, 400);
+    if (await isBlocked(env, accountId, me.id) ||
+        await isBlocked(env, me.id, accountId))
+      return json({ ok: false, code: "blocked", error: "已拉黑，不能加朋友" }, 403);
+    await env.DB.prepare(`CREATE TABLE IF NOT EXISTS friend_links(
+      a_id TEXT NOT NULL,b_id TEXT NOT NULL,requester_id TEXT,
+      status TEXT NOT NULL DEFAULT 'pending',close_by TEXT,
+      created_at INTEGER,updated_at INTEGER,PRIMARY KEY(a_id,b_id))`).run();
+    const [a, b] = [me.id, accountId].sort();
+    const row = await env.DB.prepare(
+      "SELECT * FROM friend_links WHERE a_id=? AND b_id=?")
+      .bind(a, b).first().catch(() => null);
+    const now = Date.now();
+    const state = (r) => !r ? "none"
+      : r.status === "accepted"
+        ? (r.close_by === "both" ? "close"
+          : r.close_by ? (r.close_by === me.id ? "close-pending-out" : "close-pending-in")
+          : "friend")
+        : r.requester_id === me.id ? "pending-out" : "pending-in";
+    const save = async (status, requester, closeBy) => {
+      await env.DB.prepare(`INSERT INTO friend_links
+        (a_id,b_id,requester_id,status,close_by,created_at,updated_at)
+        VALUES(?,?,?,?,?,?,?) ON CONFLICT(a_id,b_id) DO UPDATE SET
+        requester_id=excluded.requester_id,status=excluded.status,
+        close_by=excluded.close_by,updated_at=excluded.updated_at`)
+        .bind(a, b, requester, status, closeBy, row?.created_at || now, now).run();
+      return { a_id: a, b_id: b, requester_id: requester,
+        status, close_by: closeBy };
+    };
+    let next = row;
+    if (action === "request") {
+      if (row?.status === "accepted") next = row;
+      else if (row && row.requester_id !== me.id)
+        next = await save("accepted", row.requester_id, null); // mutual ask = confirm
+      else next = await save("pending", me.id, null);
+    } else if (action === "accept") {
+      if (!row || row.status !== "pending" || row.requester_id === me.id)
+        return json({ ok: false, code: "no_pending",
+          error: "没有待确认的朋友申请" }, 409);
+      next = await save("accepted", row.requester_id, null);
+    } else if (action === "decline" || action === "remove") {
+      await env.DB.prepare("DELETE FROM friend_links WHERE a_id=? AND b_id=?")
+        .bind(a, b).run();
+      next = null;
+    } else if (action === "close-request") {
+      if (row?.status !== "accepted")
+        return json({ ok: false, code: "not_friend",
+          error: "先成为朋友，才能申请密友" }, 409);
+      next = row.close_by && row.close_by !== me.id && row.close_by !== "both"
+        ? await save("accepted", row.requester_id, "both")
+        : await save("accepted", row.requester_id,
+            row.close_by === "both" ? "both" : me.id);
+    } else if (action === "close-accept") {
+      if (row?.status !== "accepted" || !row.close_by ||
+          row.close_by === me.id || row.close_by === "both")
+        return json({ ok: false, code: "no_close_pending",
+          error: "没有待确认的密友申请" }, 409);
+      next = await save("accepted", row.requester_id, "both");
+    }
+    return json({ ok: true, accountId, friendState: state(next) });
+  }
+  if (p === "/api/sync/friends" && req.method === "GET") {
+    const me = await authUser(env, req);
+    if (!me) return json({ error: "未登录" }, 401);
+    await env.DB.prepare(`CREATE TABLE IF NOT EXISTS friend_links(
+      a_id TEXT NOT NULL,b_id TEXT NOT NULL,requester_id TEXT,
+      status TEXT NOT NULL DEFAULT 'pending',close_by TEXT,
+      created_at INTEGER,updated_at INTEGER,PRIMARY KEY(a_id,b_id))`).run()
+      .catch(() => {});
+    const rows = (await env.DB.prepare(
+      "SELECT * FROM friend_links WHERE a_id=? OR b_id=?")
+      .bind(me.id, me.id).all().catch(() => ({ results: [] }))).results || [];
+    return json({ ok: true, links: rows.map((r) => ({
+      accountId: r.a_id === me.id ? r.b_id : r.a_id,
+      status: r.status, requesterId: r.requester_id,
+      closeBy: r.close_by || null })) });
+  }
+
   // formal165: one relation read for profile/search/DM surfaces.
   // Seed fan who followed me + my follow-back = mutual, computed
   // across seed_follows x user_follows in notify.js relationFor.
@@ -8048,7 +8187,7 @@ async function handleSync(req, env, url) {
           ORDER BY f.created_at DESC LIMIT 200`)
         .bind(...aliases).all().catch(() => ({ results: [] }))).results || [];
       users = rows.filter((u) => !u.banned && !u.is_minor)
-        .map((u) => flagReal(pubSearchUser(u)));
+        .map((u) => flagReal({ ...pubSearchUser(u), relAt: u.rel_at || null }));
       const seeds = (await env.DB.prepare(
         `SELECT seed_id, created_at FROM seed_follows WHERE user_id=?
           ORDER BY created_at DESC LIMIT 200`)
@@ -8059,7 +8198,8 @@ async function handleSync(req, env, url) {
         const persona = seedPersona(idx);
         users.push(flag({ id: sf.seed_id, name: persona.name,
           username: "", publicId: "", avatar: "", bio: "",
-          seed: true, serverUser: false, region: persona.region }));
+          seed: true, serverUser: false, region: persona.region,
+          relAt: sf.created_at || null }));
       }
     } else {
       const rows = (await env.DB.prepare(
@@ -8087,6 +8227,269 @@ async function handleSync(req, env, url) {
     }
     return json({ ok: true, kind, accountId: tid,
       name: target?.name || "", users });
+  }
+
+  // formal172: user reports are a real server route into the
+  // existing moderation_queue (was local outbox + fake 举报已收到).
+  // Idempotent on clientId, rate-capped per reporter, additive
+  // columns only — no existing row is rewritten or deleted.
+  if (p === "/api/sync/report" && req.method === "POST") {
+    const me = await authUser(env, req);
+    if (!me) return json({ error: "未登录" }, 401);
+    if (me.banned) return json({ error: "账号已被限制" }, 403);
+    const body = await req.json().catch(() => ({}));
+    const targetType = ["work","account","comment","feedback"]
+      .includes(body.targetType) ? body.targetType : "";
+    const targetId = String(body.targetId || "").slice(0, 128);
+    const detail = String(body.detail || body.text || "").trim().slice(0, 500);
+    const clientId = String(body.clientId || "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64);
+    if (!targetType || (targetType !== "feedback" && !syncIdOk(targetId)))
+      return json({ ok: false, error: "举报对象不对" }, 400);
+    if (targetType === "feedback" && !detail)
+      return json({ ok: false, error: "先写一句问题描述" }, 400);
+    await ensureModeration(env);
+    for (const col of ["reporter_id TEXT", "detail TEXT"])
+      try { await env.DB.prepare(
+        `ALTER TABLE moderation_queue ADD COLUMN ${col}`).run(); } catch {}
+    const now = Date.now();
+    const recent = await env.DB.prepare(
+      `SELECT COUNT(*) n FROM moderation_queue
+       WHERE reporter_id=? AND created_at>?`).bind(me.id, now - 3600e3)
+      .first().catch(() => ({ n: 0 }));
+    if ((recent?.n || 0) >= 20)
+      return json({ ok: false, code: "rate_limited",
+        error: "举报太频繁了，稍后再试" }, 429);
+    const id = clientId ? `rp-${me.id}-${clientId}`.slice(0, 128)
+      : "rp-" + [...crypto.getRandomValues(new Uint8Array(9))]
+        .map((x) => x.toString(16).padStart(2, "0")).join("");
+    const ins = await env.DB.prepare(
+      `INSERT OR IGNORE INTO moderation_queue
+       (id,kind,ref_id,category,rule_id,status,orig_status,created_at,reporter_id,detail)
+       VALUES(?,'user_report',?,?,?,'pending','',?,?,?)`)
+      .bind(id, targetId || "feedback", targetType,
+        String(body.reason || "user_report").slice(0, 64), now, me.id, detail)
+      .run().catch(() => null);
+    if (!ins) return json({ ok: false, error: "举报没提交上，稍后再试" }, 503);
+    return json({ ok: true, id, duplicate: dbChanges(ins, 1) === 0 });
+  }
+
+
+  // formal174 groupbuy UGC loop: real-user reviews, shop
+  // submissions, price/hours corrections, server drafts.
+  // Additive tables only; text passes the existing lexicon
+  // (checkText), images land in moderation_queue for review,
+  // coordinates are never accepted/stored, anonymous reviews
+  // are masked server-side. Approved real reviews preview
+  // first on the client; experience-officer reviews fill only
+  // until three real ones exist.
+  if (p.startsWith("/api/sync/gb/")) {
+    const gbTables = async () => {
+      await env.DB.prepare(`CREATE TABLE IF NOT EXISTS gb_reviews(
+        id TEXT PRIMARY KEY, user_id TEXT, shop_id TEXT, shop_name TEXT,
+        taste INT, service INT, value INT, text TEXT, per_capita TEXT,
+        dishes TEXT, visit_date TEXT, anonymous INT, images_json TEXT,
+        status TEXT, quality INT, created_at INT)`).run();
+      await env.DB.prepare(`CREATE TABLE IF NOT EXISTS gb_shop_submissions(
+        id TEXT PRIMARY KEY, user_id TEXT, name TEXT, norm_key TEXT,
+        city TEXT, address TEXT, category TEXT, per_capita TEXT,
+        dishes TEXT, reason TEXT, eaten INT, link TEXT, images_json TEXT,
+        status TEXT, dup_count INT, contributor TEXT, created_at INT)`).run();
+      await env.DB.prepare(`CREATE TABLE IF NOT EXISTS gb_corrections(
+        id TEXT PRIMARY KEY, user_id TEXT, shop_id TEXT, field TEXT,
+        new_value TEXT, note TEXT, status TEXT, created_at INT)`).run();
+      await env.DB.prepare(`CREATE TABLE IF NOT EXISTS gb_drafts(
+        user_id TEXT, kind TEXT, payload TEXT, updated_at INT,
+        PRIMARY KEY(user_id, kind))`).run();
+    };
+    const gbId = (pre) => pre + [...crypto.getRandomValues(
+      new Uint8Array(9))].map((x) =>
+      x.toString(16).padStart(2, "0")).join("");
+    const gbImages = (v) => (Array.isArray(v) ? v : []).slice(0, 9)
+      .filter((x) => typeof x === "string" &&
+        /^data:image\/(jpeg|png|webp);base64,/.test(x) &&
+        x.length <= 450000);
+    const gbQueue = async (kind, refId, detail) => {
+      await ensureModeration(env);
+      for (const col of ["reporter_id TEXT", "detail TEXT"])
+        try { await env.DB.prepare(
+          `ALTER TABLE moderation_queue ADD COLUMN ${col}`).run(); } catch {}
+      await env.DB.prepare(
+        `INSERT OR IGNORE INTO moderation_queue
+         (id,kind,ref_id,category,rule_id,status,orig_status,created_at,reporter_id,detail)
+         VALUES(?,?,?,?,?,'pending','',?,?,?)`)
+        .bind(gbId("gbq-"), kind, refId, "groupbuy", kind, Date.now(),
+          "", String(detail || "").slice(0, 300)).run().catch(() => null);
+    };
+    await gbTables();
+
+    if (p === "/api/sync/gb/reviews" && req.method === "GET") {
+      const rows = (await env.DB.prepare(
+        `SELECT id,shop_id,shop_name,taste,service,value,text,per_capita,
+         dishes,visit_date,anonymous,quality,created_at FROM gb_reviews
+         WHERE status='approved' ORDER BY quality DESC, created_at DESC
+         LIMIT 200`).all().catch(() => ({ results: [] }))).results || [];
+      return json({ ok: true, reviews: rows.map((r) => ({
+        id: r.id, shopId: r.shop_id, shopName: r.shop_name,
+        name: r.anonymous ? "匿名真人" : "真人体验用户",
+        taste: r.taste, service: r.service, value: r.value,
+        text: r.text, perCapita: r.per_capita, dishes: r.dishes,
+        visitDate: r.visit_date, quality: !!r.quality,
+        createdAt: r.created_at })) });
+    }
+
+    const me = await authUser(env, req);
+    if (!me) return json({ error: "未登录" }, 401);
+    if (me.banned) return json({ error: "账号已被限制" }, 403);
+    const body = req.method === "POST"
+      ? await req.json().catch(() => ({})) : {};
+    const textBlocked = (t) =>
+      checkText({ surface: "comment", text: t })?.verdict === "block";
+
+    if (p === "/api/sync/gb/review" && req.method === "POST") {
+      const shopId = String(body.shopId || "").slice(0, 128);
+      const shopName = String(body.shopName || "").trim().slice(0, 80);
+      const text = String(body.text || "").trim().slice(0, 2000);
+      const rate = (v) => Math.min(5, Math.max(1, Number(v) || 0));
+      if ((!shopId && !shopName) || text.length < 5)
+        return json({ ok: false, error: "选店并写至少一句体验" }, 400);
+      if (!body.rightsAgreed)
+        return json({ ok: false, error: "先确认图片为本人拍摄并授权站内展示" }, 400);
+      if (textBlocked(text) || textBlocked(shopName))
+        return json({ ok: false, code: "blocked",
+          error: "内容含违禁词，改一下再提交" }, 422);
+      const images = gbImages(body.images);
+      const id = gbId("gbr-");
+      await env.DB.prepare(
+        `INSERT INTO gb_reviews VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+        .bind(id, me.id, shopId, shopName, rate(body.taste),
+          rate(body.service), rate(body.value), text,
+          String(body.perCapita || "").slice(0, 32),
+          String(body.dishes || "").slice(0, 200),
+          String(body.visitDate || "").slice(0, 16),
+          body.anonymous ? 1 : 0, JSON.stringify(images),
+          "pending", 0, Date.now()).run();
+      await gbQueue("gb_review", id, text);
+      for (let i = 0; i < images.length; i++)
+        await gbQueue("gb_review_image", `${id}#${i}`, "实拍图待图片审核");
+      return json({ ok: true, id, status: "pending",
+        statusLabel: "待审核", images: images.length });
+    }
+
+    if (p === "/api/sync/gb/submit-shop" && req.method === "POST") {
+      const name = String(body.name || "").trim().slice(0, 80);
+      const city = String(body.city || "").trim().slice(0, 32);
+      const reason = String(body.reason || "").trim().slice(0, 1000);
+      if (!name || !city || reason.length < 5)
+        return json({ ok: false, error: "店名、城市、推荐理由都要填" }, 400);
+      if (textBlocked(name + reason))
+        return json({ ok: false, code: "blocked",
+          error: "内容含违禁词，改一下再提交" }, 422);
+      const norm = (name + "|" + city).toLowerCase()
+        .replace(/[\s（）()·・-]/g, "");
+      const existing = await env.DB.prepare(
+        "SELECT id,status,dup_count FROM gb_shop_submissions WHERE norm_key=?")
+        .bind(norm).first().catch(() => null);
+      if (existing) {
+        await env.DB.prepare(
+          "UPDATE gb_shop_submissions SET dup_count=dup_count+1 WHERE id=?")
+          .bind(existing.id).run().catch(() => null);
+        return json({ ok: true, id: existing.id, duplicate: true,
+          status: existing.status,
+          statusLabel: { pending_review: "待审核",
+            pending_taste: "待开发者品尝", listed: "已上榜" }
+            [existing.status] || existing.status,
+          note: "这家已有人提交，已合并计数，不重复建条" });
+      }
+      const images = gbImages(body.images);
+      const id = gbId("gbs-");
+      await env.DB.prepare(
+        `INSERT INTO gb_shop_submissions VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+        .bind(id, me.id, name, norm, city,
+          String(body.address || "").slice(0, 200),
+          String(body.category || "").slice(0, 64),
+          String(body.perCapita || "").slice(0, 32),
+          String(body.dishes || "").slice(0, 200), reason,
+          body.eaten ? 1 : 0, String(body.link || "").slice(0, 500),
+          JSON.stringify(images), "pending_review", 1,
+          String(body.contributor || "真人推荐").slice(0, 64),
+          Date.now()).run();
+      await gbQueue("gb_shop_submission", id, name + " " + reason);
+      for (let i = 0; i < images.length; i++)
+        await gbQueue("gb_shop_image", `${id}#${i}`, "投稿实拍图待图片审核");
+      return json({ ok: true, id, status: "pending_review",
+        statusLabel: "待审核",
+        note: "审核后进入待开发者品尝，品尝后升级开发者吃过" });
+    }
+
+    if (p === "/api/sync/gb/correction" && req.method === "POST") {
+      const shopId = String(body.shopId || "").slice(0, 128);
+      const field = ["price", "hours", "address", "other"]
+        .includes(body.field) ? body.field : "";
+      const newValue = String(body.newValue || "").trim().slice(0, 200);
+      if (!shopId || !field || !newValue)
+        return json({ ok: false, error: "选店、选字段、写新值" }, 400);
+      const id = gbId("gbc-");
+      await env.DB.prepare("INSERT INTO gb_corrections VALUES(?,?,?,?,?,?,?,?)")
+        .bind(id, me.id, shopId, field, newValue,
+          String(body.note || "").slice(0, 500), "pending", Date.now()).run();
+      await gbQueue("gb_correction", id, field + ": " + newValue);
+      return json({ ok: true, id, status: "pending", statusLabel: "待审核" });
+    }
+
+    if (p === "/api/sync/gb/draft" && req.method === "POST") {
+      const kind = ["review", "submit"].includes(body.kind) ? body.kind : "";
+      const payload = JSON.stringify(body.payload || {});
+      if (!kind || payload.length > 20000)
+        return json({ ok: false, error: "草稿不对" }, 400);
+      await env.DB.prepare(
+        `INSERT INTO gb_drafts VALUES(?,?,?,?)
+         ON CONFLICT(user_id,kind) DO UPDATE SET
+         payload=excluded.payload, updated_at=excluded.updated_at`)
+        .bind(me.id, kind, payload, Date.now()).run();
+      return json({ ok: true, kind, savedAt: Date.now() });
+    }
+
+    if (p === "/api/sync/gb/mine" && req.method === "GET") {
+      const pick = async (sql) => (await env.DB.prepare(sql)
+        .bind(me.id).all().catch(() => ({ results: [] }))).results || [];
+      return json({ ok: true,
+        submissions: await pick(
+          `SELECT id,name,city,status,dup_count,created_at
+           FROM gb_shop_submissions WHERE user_id=?
+           ORDER BY created_at DESC LIMIT 50`),
+        reviews: await pick(
+          `SELECT id,shop_id,shop_name,status,quality,created_at
+           FROM gb_reviews WHERE user_id=?
+           ORDER BY created_at DESC LIMIT 50`),
+        corrections: await pick(
+          `SELECT id,shop_id,field,status,created_at
+           FROM gb_corrections WHERE user_id=?
+           ORDER BY created_at DESC LIMIT 50`),
+        drafts: await pick(
+          "SELECT kind,payload,updated_at FROM gb_drafts WHERE user_id=?") });
+    }
+
+    if (p === "/api/sync/gb/admin/status" && req.method === "POST") {
+      if (!["admin", "founder"].includes(
+          String(me.role || "").toLowerCase()))
+        return json({ ok: false, error: "只有管理员能改状态" }, 403);
+      const tables = { review: ["gb_reviews",
+          ["pending", "approved", "rejected"]],
+        submission: ["gb_shop_submissions",
+          ["pending_review", "pending_taste", "listed", "rejected"]],
+        correction: ["gb_corrections",
+          ["pending", "approved", "rejected"]] };
+      const spec = tables[body.kind];
+      if (!spec || !spec[1].includes(body.status) || !body.id)
+        return json({ ok: false, error: "状态不对" }, 400);
+      await env.DB.prepare(`UPDATE ${spec[0]} SET status=? WHERE id=?`)
+        .bind(body.status, String(body.id).slice(0, 128)).run();
+      if (body.kind === "review" && body.quality != null)
+        await env.DB.prepare("UPDATE gb_reviews SET quality=? WHERE id=?")
+          .bind(body.quality ? 1 : 0, String(body.id).slice(0, 128)).run();
+      return json({ ok: true, kind: body.kind, status: body.status });
+    }
+    return json({ error: "not found" }, 404);
   }
 
   if (p === "/api/sync/state" && req.method === "GET") {
@@ -8912,6 +9315,28 @@ async function handleSeedMedia(req, env, url, ctx, fetchImpl) {
 // may carry official wording in its own signature. Founder edits
 // own bio here like any real user — this never touches seeds.
 async function handleOwnBio(req, env, url) {
+  // formal172: nickname direct API (was archive-settings mirror only,
+  // eventual consistency + old archive could resurrect an old name).
+  if (url.pathname === "/api/account/name") {
+    if (req.method === "OPTIONS") return json({ ok: true });
+    if (req.method !== "PUT" && req.method !== "POST")
+      return json({ error: "not found" }, 404);
+    const me = await authUser(env, req);
+    if (!me) return json({ error: "未登录" }, 401);
+    if (me.banned) return json({ error: "账号已被限制" }, 403);
+    const body = await req.json().catch(() => ({}));
+    const name = String(body.name || "").trim().replace(/\s+/g, " ");
+    if (!name || [...name].length > 24)
+      return json({ ok: false, error: "名字 1–24 个字" }, 400);
+    if (/官方|奈索拉官方|小兰/.test(name) && !me.official_verified_at)
+      return json({ ok: false, error: "这个名字容易让人误会是官方账号，换一个" }, 400);
+    const verdict = checkText({ surface: "profile", text: name });
+    if (verdict?.verdict === "block")
+      return json({ ok: false, error: "这个名字不能用，换一个" }, 400);
+    await env.DB.prepare("UPDATE users SET name=? WHERE id=?")
+      .bind(name, me.id).run();
+    return json({ ok: true, name });
+  }
   if (url.pathname !== "/api/account/bio") return null;
   if (req.method === "OPTIONS") return json({ ok: true });
   if (req.method !== "PUT" && req.method !== "POST")
@@ -8993,7 +9418,7 @@ function pubSearchUser(u) {
 
 // Pure ranking/filter over candidate rows (unit-testable; SQL only
 // narrows candidates, this decides who is shown and in what order).
-function rankUserMatches(rows, rawQuery, limit = USER_SEARCH_LIMIT) {
+function rankUserMatches(rows, rawQuery, limit = USER_SEARCH_LIMIT, offset = 0) {
   const q = String(rawQuery || "").trim().replace(/^@+/, "").toLowerCase();
   if (!q) return [];
   const scored = [];
@@ -9010,6 +9435,9 @@ function rankUserMatches(rows, rawQuery, limit = USER_SEARCH_LIMIT) {
     else if (username.startsWith(q) && q.length >= 2) score = 3;
     else if (name.includes(q)) score = 4;                 // fuzzy display name
     if (score == null) continue;
+    // Private accounts: discoverable by exact handle/奈索拉号
+    // only, never by fuzzy name scan (formal177 privacy gate).
+    if ((u.is_private || u.private) && score > 0) continue;
     // Official accounts ahead of plain matches within the same band,
     // and an official fuzzy hit still beats a plain prefix hit.
     if (u.official_verified_at && score >= 3) score -= 1;
@@ -9019,7 +9447,9 @@ function rankUserMatches(rows, rawQuery, limit = USER_SEARCH_LIMIT) {
   }
   scored.sort((a, b) => a.score - b.score || a.official - b.official ||
     a.created - b.created || String(a.u.id).localeCompare(String(b.u.id)));
-  return scored.slice(0, Math.max(1, Math.min(USER_SEARCH_LIMIT, limit)))
+  const start = Math.max(0, Math.min(200, Number(offset) || 0));
+  return scored.slice(start,
+    start + Math.max(1, Math.min(USER_SEARCH_LIMIT, limit)))
     .map(({ u }) => pubSearchUser(u));
 }
 
@@ -9048,6 +9478,8 @@ async function handleUserSearch(req, env, url) {
   await ensureOfficialVerification(env).catch(() => {});
   const limit = Math.max(1, Math.min(USER_SEARCH_LIMIT,
     Number(url.searchParams.get("limit")) || USER_SEARCH_LIMIT));
+  const offset = Math.max(0, Math.min(200,
+    Number(url.searchParams.get("offset")) || 0));
   const like = `%${likeEscape(q.toLowerCase())}%`;
   const prefix = `${likeEscape(q.toLowerCase())}%`;
   // Candidate narrowing only; rankUserMatches re-checks every row
@@ -9073,7 +9505,7 @@ async function handleUserSearch(req, env, url) {
     const hit = rows.find((r) => r.id === oldRow.id);
     if (hit) hit._oldHandle = q;
   }
-  const users = rankUserMatches(rows, q, limit);
+  const users = rankUserMatches(rows, q, limit, offset);
   // Attach profile counts (followers/following/likedTotal only —
   // fanBase/seed/real breakdown stays internal). Failure leaves the
   // fields absent; the client then shows —, never a hash number.
@@ -9105,7 +9537,8 @@ async function handleUserSearch(req, env, url) {
       u.isMe = u.id === viewer.id;
     }
   }
-  return searchJson({ ok: true, query: q, users });
+  return searchJson({ ok: true, query: q, users, limit, offset,
+    hasMore: users.length === limit });
 }
 
 // ===== src/dm.js =====
@@ -9598,6 +10031,10 @@ async function ensureTable(env) {
   try { await env.DB.prepare("ALTER TABLE user_works ADD COLUMN music TEXT").run(); } catch {}
   try { await env.DB.prepare("ALTER TABLE user_works ADD COLUMN reject_reason TEXT").run(); } catch {}
   try { await env.DB.prepare("ALTER TABLE user_works ADD COLUMN pinned INTEGER DEFAULT 0").run(); } catch {}
+  // formal172 限时日常: daily flag + expiry actually land (client
+  // promised 24h auto-hide, server used to drop both fields).
+  try { await env.DB.prepare("ALTER TABLE user_works ADD COLUMN daily INTEGER DEFAULT 0").run(); } catch {}
+  try { await env.DB.prepare("ALTER TABLE user_works ADD COLUMN expires_at INTEGER").run(); } catch {}
   ensured = true;
 }
 const clean = (v, n) => String(v || "").slice(0, n);
@@ -9645,7 +10082,7 @@ function fastReviewVerdict(work, user) {
     return { status: "review", reason: "账号未完成真人认证",
       note: "已进入人工复核：完成真人认证后，后续作品机器快审秒过。" };
   return { status: "approved", reason: "",
-    note: "机器快审已通过，已进推荐，流量会慢慢涨。" };
+    note: "机器快审（文字）已通过，已进推荐，流量会慢慢涨；媒体内容抽检复核中。" };
 }
 
 // formal125 (user 20:36 动图/视频/图片/文字四大内容): one kind
@@ -9716,11 +10153,13 @@ const workRow = (r) => {
     shareCount: r.stats_shares == null ? null
       : Math.min(2850, r.stats_shares || 0),
     viewCount: r.stats_views == null ? null : (r.stats_views || 0),
-    city: r.city || "", createdAt: r.created_at };
+    city: r.city || "", createdAt: r.created_at,
+    daily: !!r.daily, expiresAt: r.expires_at || null,
+    expired: !!(r.expires_at && r.expires_at <= Date.now()) };
 };
 const WORK_COLS = `w.id,w.title,w.desc,w.topic,w.tags,w.media_key,
   w.cover_key,w.provider,w.featured,w.status,w.visibility,w.pinned,
-  w.created_at,w.media_keys,w.music,w.city,w.media_type,w.reject_reason,
+  w.created_at,w.media_keys,w.music,w.city,w.media_type,w.reject_reason,w.daily,w.expires_at,
   s.likes stats_likes,s.comments stats_comments,s.danmaku stats_danmaku,
   s.collects stats_collects,s.shares stats_shares,s.views stats_views,
   s.exposures stats_exposures,s.completes stats_completes,
@@ -9744,7 +10183,8 @@ async function handlePublish(req, env, url, fetchImpl, ctx) {
     const rows = await env.DB.prepare(
       `SELECT ${WORK_COLS} ${WORK_JOIN}
        WHERE w.status='approved' AND w.visibility='公开'
-       ORDER BY w.created_at DESC LIMIT 100`).all();
+         AND (w.expires_at IS NULL OR w.expires_at>?)
+       ORDER BY w.created_at DESC LIMIT 100`).bind(Date.now()).all();
     return json({ ok: true, works: (rows.results || []).map(workRow) });
   }
   // Public profile works (formal128, user 21:17 审核通过给我上
@@ -9759,9 +10199,10 @@ async function handlePublish(req, env, url, fetchImpl, ctx) {
     const rows = await env.DB.prepare(
       `SELECT ${WORK_COLS} ${WORK_JOIN}
        WHERE w.status='approved' AND w.visibility='公开'
+         AND (w.expires_at IS NULL OR w.expires_at>?)
          AND (u.username=? OR u.id=?)
        ORDER BY w.pinned DESC,w.created_at DESC LIMIT 200`)
-      .bind(authorId, authorId).all();
+      .bind(Date.now(), authorId, authorId).all();
     return json({ ok: true,
       works: (rows.results || []).map(workRow) });
   }
@@ -9982,14 +10423,15 @@ async function handlePublish(req, env, url, fetchImpl, ctx) {
           Number(bm.settings?.volume ?? 70) || 0)) } }) : null;
     await env.DB.prepare(`INSERT INTO user_works(id,user_id,title,desc,topic,
       tags,partition,copyright,source,declaration,city,visibility,provider,
-      status,created_at,updated_at,music) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      status,created_at,updated_at,music,daily,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
       .bind(id, me.id, clean(b.title, 80), clean(b.desc, 5000),
         clean(b.topic || b.partition || "日常", 40),
         JSON.stringify((Array.isArray(b.tags) ? b.tags : []).slice(0, 20).map((t) => clean(t, 40))),
         clean(b.partition, 40), clean(b.copyright, 10), clean(b.source, 200),
         clean(b.declaration, 80), clean(b.city, 40),
         b.visibility === "仅自己" ? "仅自己" : "公开", PUBLISH_PROVIDER,
-        "uploading", now, now, music).run();
+        "uploading", now, now, music, b.daily ? 1 : 0,
+        b.daily ? now + 24 * 3600e3 : null).run();
     return json({ ok: true, workId: id, provider: PUBLISH_PROVIDER });
   }
   const m = p.match(/^\/api\/publish\/([\w-]+)\/(media|complete)$/);
@@ -10032,7 +10474,7 @@ async function handlePublish(req, env, url, fetchImpl, ctx) {
           severity: verdict.severity },
         surface: "publish",
         text: `${work.title || ""} ${work.desc || ""}` }).catch(() => {});
-    if (verdict.status === "review" && verdict.category) {
+    if (verdict.status === "review") {
       await ensureModeration(env).catch(() => {});
       await env.DB.prepare(
         `INSERT INTO moderation_queue(id,kind,ref_id,category,rule_id,
@@ -10040,7 +10482,8 @@ async function handlePublish(req, env, url, fetchImpl, ctx) {
          VALUES(?,?,?,?,?,'pending','uploading',?)`)
         .bind("mq-" + [...crypto.getRandomValues(new Uint8Array(9))]
           .map((x) => x.toString(16).padStart(2, "0")).join(""),
-          "work", work.id, verdict.category, verdict.ruleId, Date.now())
+          "work", work.id, verdict.category || "manual_review",
+          verdict.ruleId || "", Date.now())
         .run().catch(() => {});
     }
     const upd = await env.DB.prepare(
