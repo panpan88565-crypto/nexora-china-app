@@ -426,6 +426,11 @@ async function handleStorageProbe(req, env, url, fetchImpl) {
     out.probe = { provider: name, wired: true, putOk: true,
       getOk: got === body, deleteOk: !!(del && (del.ok || del.status === 404)),
       key, size: body.length, at: Date.now() };
+    // formal209: B2 write proven -> migrate D1-staged avatar/
+    // background objects to B2 same-key, delete staging rows.
+    if (name === "b2" && typeof migrateProfileStaging === "function")
+      out.staging = await migrateProfileStaging(env, fetchImpl)
+        .catch(() => ({ migrated: 0, remaining: -1 }));
   }
   return json(out);
 }
@@ -454,6 +459,23 @@ async function handleMedia(req, env, url, fetchImpl) {
   } else if (!MEDIA_PREFIXES.some(p => key.startsWith(p)) ||
       key.includes("..") || key.includes("\\") || key.endsWith("/"))
     return new Response("not found", { status: 404 });
+  // formal209: staged profile media decrypts straight from D1
+  // (same formal /media/b2/<key> URL) until B2 migration lands.
+  if (isB2Profile && ["GET", "HEAD"].includes(req.method) &&
+      typeof readProfileStaging === "function") {
+    const staged = await readProfileStaging(env, key).catch(() => null);
+    if (staged) {
+      const out = new Headers({
+        "content-type": staged.type,
+        "content-length": String(staged.bytes.length),
+        "cache-control": "public, max-age=31536000, immutable",
+        "x-content-type-options": "nosniff",
+        "access-control-allow-origin": "*",
+        "x-nexora-storage": "d1-staged" });
+      return new Response(req.method === "HEAD" ? null : staged.bytes,
+        { status: 200, headers: out });
+    }
+  }
   try {
     if (req.method === "DELETE") {
       // formal134: warehouse probe cleanup — same upload-secret
@@ -2003,21 +2025,25 @@ async function syncProfile(env, user, archive) {
   if ("privateAccount" in st) priv.push(["is_private", st.privateAccount ? 1 : 0]);
   if ("dmMutualOnly" in st) priv.push(["dm_mutual_only", st.dmMutualOnly === false ? 0 : 1]);
   if ("showLikes" in st) priv.push(["show_likes", st.showLikes === false ? 0 : 1]);
-  // formal206 relations privacy: default public, owner toggles in
-  // 设置·隐私设置； self always sees all, mutual list closed stays
-  // visible to mutual counterparts (enforced in relations route).
+  // formal206/209 relations privacy: following/fans default
+  // public; mutual DEFAULT PRIVATE — only explicit owner opt-in
+  // (showMutualList===true) plus a mutual viewer may see it.
+  // Self always sees all (enforced in relations route).
   if ("showFollowingList" in st) priv.push(["show_following", st.showFollowingList === false ? 0 : 1]);
   if ("showFansList" in st) priv.push(["show_fans", st.showFansList === false ? 0 : 1]);
-  if ("showMutualList" in st) priv.push(["show_mutual", st.showMutualList === false ? 0 : 1]);
+  if ("showMutualList" in st) priv.push(["show_mutual", st.showMutualList === true ? 1 : 0]);
   if (priv.length) {
     for (const col of ["is_private", "dm_mutual_only", "show_likes"])
       try { await env.DB.prepare(
         `ALTER TABLE users ADD COLUMN ${col} INTEGER DEFAULT 0`).run(); }
       catch {}
-    for (const col of ["show_following", "show_fans", "show_mutual"])
+    for (const col of ["show_following", "show_fans"])
       try { await env.DB.prepare(
         `ALTER TABLE users ADD COLUMN ${col} INTEGER DEFAULT 1`).run(); }
       catch {}
+    try { await env.DB.prepare(
+      `ALTER TABLE users ADD COLUMN show_mutual INTEGER DEFAULT 0`).run(); }
+    catch {}
     await env.DB.prepare(
       `UPDATE users SET ${priv.map(([c]) => `${c}=?`).join(",")} WHERE id=?`)
       .bind(...priv.map(([, v]) => v), user.id).run().catch(() => {});
@@ -8042,6 +8068,24 @@ async function workVisible(env, itemKey, user) {
     return w.status === "approved" && w.visibility === "公开";
   } catch { return true; }
 }
+// formal209 v154 heat: server counts.heat = seed baseline +
+// real heat reactions, cap 2850, shown as-is below the cap.
+// Baseline formula mirrors src/heat.js seedHeatBaseline exactly
+// (same FNV hash/skew; featured hotter). Featured seed ids are
+// the library featured set (190) so the server — not the
+// client — decides the hotter baseline. User works (non
+// internal-* keys) get NO baseline: real reactions only.
+const HEAT_FEATURED_N = new Set([622, 623, 624, 625, 626, 629, 633, 641, 643, 651, 653, 655, 656, 657, 658, 659, 660, 661, 663, 664, 665, 666, 667, 668, 669, 670, 671, 672, 673, 674, 675, 676, 677, 678, 679, 681, 682, 683, 684, 776, 777, 810, 877, 985, 990, 991, 993, 996, 999, 1002, 1003, 1005, 1006, 1008, 1009, 1010, 1047, 1054, 1057, 1064, 1069, 1076, 1081, 1088, 1095, 1097, 1103, 1111, 1112, 1117, 1121, 1133, 1139, 1141, 1153, 1154, 1157, 1159, 1165, 1167, 1168, 1170, 1173, 1174, 1175, 1178, 1179, 1180, 1183, 1186, 1187, 1188, 1189, 1190, 1191, 1192, 1193, 1194, 1195, 1197, 1198, 1199, 1200, 1201, 1203, 1252, 1257, 1260, 1262, 1267, 1272, 1273, 1276, 1281, 1288, 1289, 1292, 1293, 1296, 1303, 1304, 1305, 1308, 1311, 1313, 1314, 1319, 1326, 1327, 1332, 1334, 1337, 1341, 1345, 1346, 1347, 1349, 1352, 1355, 1356, 1358, 1362, 1365, 1369, 1371, 1375, 1378, 1382, 1386, 1392, 1402, 1406, 1413, 1416, 1428, 1429, 1433, 1439, 1442, 1445, 1446, 1453, 1456, 1457, 1460, 1461, 1463, 1464, 1468, 1477, 1480, 1483, 1486, 1490, 1493, 1496, 1497, 1502, 1503, 1506, 1508, 1511, 1514, 1517, 1519, 1522, 1524, 1525, 1529, 1531]);
+function seedHeatBaseline(itemKey) {
+  const m = /^internal-(\d+)$/.exec(String(itemKey || ""));
+  if (!m) return 0;
+  let h = 2166136261;
+  for (const c of `${itemKey}:heat`) { h ^= c.codePointAt(0); h = Math.imul(h, 16777619); }
+  const u = ((h >>> 0) % 100000) / 100000;
+  return HEAT_FEATURED_N.has(Number(m[1]))
+    ? 420 + Math.floor(Math.pow(u, 1.6) * (2849 - 420 + 1))
+    : 24 + Math.floor(Math.pow(u, 2.6) * (2100 - 24 + 1));
+}
 async function countsFor(env, itemKey) {
   const r = await env.DB.prepare(
     `SELECT
@@ -8053,7 +8097,9 @@ async function countsFor(env, itemKey) {
        (SELECT COUNT(*) FROM sync_reactions WHERE item_key=? AND kind='share') share`)
     .bind(itemKey, itemKey, itemKey, itemKey, itemKey, itemKey).first();
   return { comment: r.comment, danmaku: r.danmaku, like: r.like,
-           collect: r.collect, heat: r.heat, share: r.share };
+           collect: r.collect, share: r.share,
+           heat: Math.min(2850, seedHeatBaseline(itemKey) + (r.heat || 0)),
+           heatReal: r.heat || 0 };
 }
 
 // Optional auth: no header -> guest (null); a header that does not
@@ -8640,18 +8686,21 @@ async function handleSync(req, env, url) {
     // formal206 privacy gate (server-enforced, not client paint):
     // self always; following/fans closed = owner only; mutual
     // closed = owner + people mutual with the owner.
-    for (const col of ["show_following", "show_fans", "show_mutual"])
+    for (const col of ["show_following", "show_fans"])
       try { await env.DB.prepare(
         `ALTER TABLE users ADD COLUMN ${col} INTEGER DEFAULT 1`).run(); }
       catch {}
+    try { await env.DB.prepare(
+      `ALTER TABLE users ADD COLUMN show_mutual INTEGER DEFAULT 0`).run(); }
+    catch {}
     const privacy = {
       following: target?.show_following !== 0,
       fans: target?.show_fans !== 0,
-      mutual: target?.show_mutual !== 0,
+      mutual: target?.show_mutual === 1, // formal209 default private
     };
     if (target && tid !== me.id) {
       let viewerMutual = false;
-      if (kind === "mutual" && !privacy.mutual) {
+      if (kind === "mutual") {
         const both = await env.DB.prepare(
           `SELECT COUNT(*) AS n FROM user_follows
             WHERE (user_id=? AND account_id IN (?,?))
@@ -8663,7 +8712,7 @@ async function handleSync(req, env, url) {
       }
       const hidden = (kind === "following" && !privacy.following) ||
         (kind === "fans" && !privacy.fans) ||
-        (kind === "mutual" && !privacy.mutual && !viewerMutual);
+        (kind === "mutual" && !(privacy.mutual && viewerMutual));
       if (hidden) return json({ ok: true, kind, accountId: tid,
         name: target.name || "", hidden: true, privacy, users: [] });
     }
@@ -9166,7 +9215,101 @@ async function ensureProfileMediaSchema(env) {
       id TEXT PRIMARY KEY, user_id TEXT NOT NULL, old_handle TEXT,
       new_handle TEXT, changed_at INTEGER)`).run();
   } catch {}
+
   pmEnsured.add(env.DB);
+}
+
+// formal209 v154 D1 encrypted staging fallback: when the US B2
+// PUT fails (e.g. SignatureDoesNotMatch while credentials are
+// being fixed) the cropped avatar/background must still save
+// and display — never lose the founder's new image to a
+// warehouse signature. Bytes are AES-GCM encrypted under
+// USER_ARCHIVE_KEY (same owner as archive mirror/selfie
+// payload_enc) into profile_media_staging under the SAME
+// object key the B2 object will later have; users pointer
+// writes the formal /media/b2/<key> URL immediately, gateway
+// decrypts staging first, and once the storage probe proves
+// B2 writes again, migrateProfileStaging PUTs each staged
+// object to B2 under its key and deletes the staging row.
+// storage:"d1-staged" is reported honestly — 已保存待同步美国仓，
+// never claimed as already in the US warehouse.
+async function ensureProfileStaging(env) {
+  if (!env?.DB) return false;
+  try {
+    await env.DB.prepare(`CREATE TABLE IF NOT EXISTS profile_media_staging(
+      object_key TEXT PRIMARY KEY, user_id TEXT NOT NULL,
+      kind TEXT NOT NULL, type TEXT NOT NULL, size INTEGER,
+      payload_enc TEXT NOT NULL, created_at INTEGER,
+      updated_at INTEGER)`).run();
+    return true;
+  } catch { return false; }
+}
+async function stageProfileMedia(env, { key, userId, kind, type, bytes, now }) {
+  const keyObj = await archiveKey(env);
+  if (!keyObj || !(await ensureProfileStaging(env))) return false;
+  try {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const cipher = await crypto.subtle.encrypt(
+      { name: "AES-GCM", iv }, keyObj, bytes);
+    const payload = JSON.stringify({ v: 1, iv: b64(iv), data: b64(cipher) });
+    await env.DB.prepare(
+      `INSERT INTO profile_media_staging(object_key,user_id,kind,type,size,payload_enc,created_at,updated_at)
+       VALUES(?,?,?,?,?,?,?,?)
+       ON CONFLICT(object_key) DO UPDATE SET type=excluded.type,
+         size=excluded.size,payload_enc=excluded.payload_enc,
+         updated_at=excluded.updated_at`)
+      .bind(key, userId, kind, type, bytes.length, payload, now, now).run();
+    // One staged image per user+kind: superseded staged keys go.
+    await env.DB.prepare(
+      `DELETE FROM profile_media_staging
+       WHERE user_id=? AND kind=? AND object_key<>?`)
+      .bind(userId, kind, key).run().catch(() => {});
+    return true;
+  } catch { return false; }
+}
+async function readProfileStaging(env, key) {
+  if (!env?.DB) return null;
+  try {
+    const row = await env.DB.prepare(
+      "SELECT type,payload_enc FROM profile_media_staging WHERE object_key=?")
+      .bind(key).first();
+    if (!row?.payload_enc) return null;
+    const keyObj = await archiveKey(env);
+    if (!keyObj) return null;
+    const { iv, data } = JSON.parse(row.payload_enc);
+    const plain = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: unb64(iv) }, keyObj, unb64(data));
+    return { type: row.type || "image/jpeg",
+      bytes: new Uint8Array(plain) };
+  } catch { return null; }
+}
+// Probe-proven B2 recovery -> migrate staged objects same-key,
+// delete staging rows only after the B2 PUT lands.
+async function migrateProfileStaging(env, fetchImpl, limit = 20) {
+  if (!env?.DB || !(await ensureProfileStaging(env)))
+    return { migrated: 0, remaining: 0 };
+  const rows = (await env.DB.prepare(
+    `SELECT object_key,type FROM profile_media_staging
+     ORDER BY created_at ASC LIMIT ?`).bind(limit)
+    .all().catch(() => ({ results: [] }))).results || [];
+  let migrated = 0;
+  for (const row of rows) {
+    const staged = await readProfileStaging(env, row.object_key);
+    if (!staged) continue;
+    const res = await s3Fetch(env, "b2", "PUT", row.object_key,
+      { body: staged.bytes, headers: { "content-type": staged.type },
+        fetchImpl }).catch(() => null);
+    if (!res?.ok) break; // B2 still refusing: keep every staged row
+    try { await res.body?.cancel(); } catch {}
+    await env.DB.prepare(
+      "DELETE FROM profile_media_staging WHERE object_key=?")
+      .bind(row.object_key).run().catch(() => {});
+    migrated++;
+  }
+  const left = await env.DB.prepare(
+    "SELECT COUNT(*) c FROM profile_media_staging").first()
+    .catch(() => null);
+  return { migrated, remaining: left?.c ?? rows.length - migrated };
 }
 
 // ---- image sniff + EXIF strip (pure, unit-tested) ----------------
@@ -9428,6 +9571,10 @@ async function handleProfileMedia(req, env, url, ctx, fetchImpl) {
         `UPDATE users SET ${col}='',${keyCol}='',` +
         `${kind}_updated_at=? WHERE id=?`)
         .bind(now, me.id).run();
+      if (await ensureProfileStaging(env))
+        await env.DB.prepare(
+          `DELETE FROM profile_media_staging WHERE user_id=? AND kind=?`)
+          .bind(me.id, kind).run().catch(() => {});
       clearOld();
       return json({ ok: true, kind, url: "", storage: "b2-us",
         version: now });
@@ -9451,22 +9598,34 @@ async function handleProfileMedia(req, env, url, ctx, fetchImpl) {
     const clean = stripImageMetadata(buf, type);
     const key = await userProfileKey(me.id, kind, now, EXT_OF[type]);
     const res = await s3Fetch(env, PROFILE_MEDIA_PROVIDER, "PUT", key, {
-      body: clean, headers: { "content-type": type }, fetchImpl });
-    if (!res) return json({ error: "美国仓未接通，图没同步上，稍后再试",
-      code: "b2_not_wired" }, 503);
-    if (!res.ok) {
-      const diag = await upstreamDiag(res);
-      return json({ error: "上传到美国仓失败，图没同步上，稍后再试" +
-        (diag.upstreamCode ? `（${diag.upstreamCode}）` : ""),
-        code: "b2_put_failed", ...diag }, 502);
+      body: clean, headers: { "content-type": type }, fetchImpl })
+      .catch(() => null);
+    // formal209: B2 refusal (signature/credential/not wired)
+    // falls back to D1 encrypted staging — new image saves and
+    // displays now, migrates to B2 when the probe passes.
+    // Internal upstream codes stay in diag fields only, never
+    // in the user-facing error/message text.
+    let storage = "b2-us", diag = {};
+    if (!res?.ok) {
+      if (res) diag = await upstreamDiag(res);
+      const staged = await stageProfileMedia(env,
+        { key, userId: me.id, kind, type, bytes: clean, now });
+      if (!staged) return json({
+        error: "图没保存上，稍后再点上传保存重试（旧图还在）",
+        code: res ? "b2_put_failed" : "b2_not_wired", ...diag }, 502);
+      storage = "d1-staged";
+    } else {
+      try { await res.body?.cancel(); } catch {}
+      // B2 writes again: drain any staged rows in background.
+      const mig = migrateProfileStaging(env, fetchImpl).catch(() => null);
+      if (ctx?.waitUntil) ctx.waitUntil(mig);
     }
-    try { await res.body?.cancel(); } catch {}
     const mediaUrl = `/media/b2/${key}?v=${now}`;
     await env.DB.prepare(
       `UPDATE users SET ${col}=?,${keyCol}=?,${kind}_updated_at=? ` +
       `WHERE id=?`)
       .bind(mediaUrl, key, now, me.id).run();
-    clearOld();
+    if (storage === "b2-us") clearOld();
     // Review queue (existing moderation owner): format machine-check
     // passed; a human/小兰 can clear a reported avatar/background.
     // Never blocks the save, never fakes an image verdict.
@@ -9476,8 +9635,10 @@ async function handleProfileMedia(req, env, url, ctx, fetchImpl) {
        VALUES(?,?,?,?,?,'pending','profile_media',?)`)
       .bind("mq-" + pmId(), `profile_${kind}`, me.id, "profile_media",
         "profile-media-upload", now).run().catch(() => {});
-    return json({ ok: true, kind, url: mediaUrl, key,
-      storage: "b2-us", version: now }, 201);
+    return json({ ok: true, kind, url: mediaUrl, key, storage,
+      ...(storage === "d1-staged" ? { staged: true,
+        message: "已保存，待同步美国仓", ...diag } : {}),
+      version: now }, 201);
   }
   return json({ error: "not found" }, 404);
 }
@@ -9606,8 +9767,7 @@ async function handleDraftMedia(req, env, url, ctx, fetchImpl) {
       code: "b2_not_wired" }, 503);
     if (!res.ok) {
       const diag = await upstreamDiag(res);
-      return json({ error: "草稿备份到美国仓失败，稍后再试" +
-        (diag.upstreamCode ? `（${diag.upstreamCode}）` : ""),
+      return json({ error: "草稿备份没成功，稍后再试（本机草稿还在）",
         code: "b2_put_failed", ...diag }, 502);
     }
     try { await res.body?.cancel(); } catch {}
@@ -10158,7 +10318,7 @@ function pubSearchUser(u) {
     role: u.role || null, serverUser: true,
     ipLocation: publicIpLocation(u),
     privacy: { following: u.show_following !== 0,
-      fans: u.show_fans !== 0, mutual: u.show_mutual !== 0 },
+      fans: u.show_fans !== 0, mutual: u.show_mutual === 1 },
     ...verificationPublicFields(u) };
 }
 
