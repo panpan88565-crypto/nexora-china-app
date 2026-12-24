@@ -26,6 +26,82 @@ function dbChanges(result, fallback = 0) {
 }
 const dbChanged = (result) => dbChanges(result) > 0;
 
+// ===== src/ip-location.js =====
+// IP属地 server single owner (founder final 2026-12-24):
+// actual request-IP coarse geo from Cloudflare req.cf only.
+// Store country/region/dialing code snapshots (coarse city
+// internal only for same-city/news routing); public interfaces
+// never return city or the full IP. 魔法 shows the exit属地.
+const IP_DIAL = { CN:"+86", HK:"+852", MO:"+853", TW:"+886",
+  US:"+1", CA:"+1", JP:"+81", KR:"+82", SG:"+65", MY:"+60",
+  TH:"+66", VN:"+84", ID:"+62", PH:"+63", IN:"+91", GB:"+44",
+  FR:"+33", DE:"+49", ES:"+34", IT:"+39", NL:"+31", CH:"+41",
+  SE:"+46", RU:"+7", TR:"+90", AE:"+971", SA:"+966", EG:"+20",
+  ZA:"+27", AU:"+61", NZ:"+64", BR:"+55", MX:"+52", AR:"+54" };
+const ipClean = (v) => {
+  const t = String(v || "").split(";")[0].trim().slice(0, 40);
+  return /[区县縣街道路号號]/.test(t) ? "" : t;
+};
+function ipLocationFromRequest(req) {
+  const country = String(req?.cf?.country
+    || req?.headers?.get?.("cf-ipcountry") || "").trim().toUpperCase();
+  const iso = /^[A-Z]{2}$/.test(country)
+    && country !== "XX" && country !== "T1" ? country : "";
+  return { country:iso, region:ipClean(req?.cf?.region),
+    city:ipClean(req?.cf?.city), dial:IP_DIAL[iso] || "" };
+}
+function publicIpLocation(row, prefix = "") {
+  if (!row) return null;
+  // Public shape stops at province/region + dialing code: city is
+  // internal coarse routing data and never leaves the server.
+  if (!prefix && row.ipLocation && typeof row.ipLocation === "object") {
+    const loc = row.ipLocation;
+    const country = String(loc.country || "").trim().toUpperCase();
+    const region = ipClean(loc.region || loc.province);
+    const dial = String(loc.dial || IP_DIAL[country] || "");
+    return country || region ? { country, region, dial } : null;
+  }
+  const country = String(row[`${prefix}ip_country`] || "")
+    .trim().toUpperCase();
+  const region = ipClean(row[`${prefix}ip_region`]);
+  const dial = String(row[`${prefix}ip_dial`] || IP_DIAL[country] || "");
+  return country || region ? { country, region, dial } : null;
+}
+const ensuredByDb = new WeakMap();
+async function ensureIpLocationColumns(env, tables) {
+  if (!env?.DB) return;
+  let done = ensuredByDb.get(env.DB);
+  if (!done) { done = new Set(); ensuredByDb.set(env.DB, done); }
+  for (const table of tables || []) {
+    if (done.has(table)) continue;
+    try {
+      const info = await env.DB.prepare(
+        `PRAGMA table_info(${table})`).all();
+      const cols = new Set((info.results || []).map((r) => r.name));
+      if (!cols.size) continue; // table not created yet; retry later
+      for (const [col, type] of [["ip_country","TEXT"],
+          ["ip_region","TEXT"], ["ip_city","TEXT"],
+          ["ip_dial","TEXT"], ["ip_location_updated_at","INTEGER"]])
+        if (!cols.has(col))
+          await env.DB.prepare(
+            `ALTER TABLE ${table} ADD COLUMN ${col} ${type}`).run();
+      done.add(table);
+    } catch { /* additive migration retry on next write */ }
+  }
+}
+async function updateUserIpLocation(env, userId, req) {
+  const loc = ipLocationFromRequest(req);
+  if (!env?.DB || !userId || !loc.country) return loc;
+  try {
+    await ensureIpLocationColumns(env, ["users"]);
+    await env.DB.prepare(`UPDATE users SET ip_country=?,ip_region=?,
+      ip_city=?,ip_dial=?,ip_location_updated_at=? WHERE id=?`)
+      .bind(loc.country, loc.region, loc.city, loc.dial,
+        Date.now(), userId).run();
+  } catch { /*属地 snapshot never blocks login/post/comment */ }
+  return loc;
+}
+
 // ===== src/storage.js =====
 // Storage: sole owner for every registered private bucket (formal45+).
 // All warehouses connect through this one gateway/table/signer:
@@ -1220,20 +1296,17 @@ async function qrSessionStatus(env, token, now = Date.now()) {
 }
 
 // ===== src/admin-auth.js =====
-// formal144 admin-auth: sole owner for admin secret channels.
-// MEDIA_UPLOAD_SECRET is write-only in the Cloudflare console and
-// cannot be read back, and rotating it would break media upload,
-// maintenance and email-code HMAC channels that share it. So admin
-// interfaces additionally accept an independent, temporary ops
-// secret: env.ADMIN_OPS_SECRET via header x-admin-ops-secret,
-// equal in power for admin endpoints only, unset = channel closed
-// (401). Intended flow: set a random ADMIN_OPS_SECRET in the
-// console, call create-official/login-code, delete the variable
-// immediately. The value never enters reports, chat, code or
-// audit rows — audit records only the channel type
-// ("ops-secret" / "media-secret"). Storage upload and internal
-// job channels keep MEDIA_UPLOAD_SECRET only; the ops secret does
-// not gain media-upload or HMAC powers.
+// formal144 admin-auth: sole owner for the admin secret channel.
+// formal182 seal: the temporary ops channel is DELETED, not
+// just unset — code no longer reads that env var or header, so a
+// leftover console variable is inert. The one remaining secret
+// channel is MEDIA_UPLOAD_SECRET (write-only in the Cloudflare
+// console; rotating it would break media upload, maintenance and
+// email-code HMAC channels that share it), plus privileged
+// founder/admin sessions checked by callers. Unset = channel
+// closed (401). Audit rows record only the channel type;
+// historical rows labelled with the retired temporary channel
+// name stay readable in old data, no new row can carry it.
 const timingSafeEq = (got, want) => {
   if (!want || !got) return false;
   let diff = got.length ^ want.length;
@@ -1241,11 +1314,8 @@ const timingSafeEq = (got, want) => {
     diff |= (got.charCodeAt(i) || 0) ^ (want.charCodeAt(i) || 0);
   return diff === 0;
 };
-// Returns "ops-secret" | "media-secret" | null.
+// Returns "media-secret" | null. Single channel, single spelling.
 function adminAuthChannel(req, env) {
-  if (env?.ADMIN_OPS_SECRET && timingSafeEq(
-      req.headers.get("x-admin-ops-secret") || "",
-      env.ADMIN_OPS_SECRET)) return "ops-secret";
   if (env?.MEDIA_UPLOAD_SECRET && timingSafeEq(
       req.headers.get("x-media-upload-secret") || "",
       env.MEDIA_UPLOAD_SECRET)) return "media-secret";
@@ -1253,19 +1323,16 @@ function adminAuthChannel(req, env) {
 }
 const adminSecretOk = (req, env) =>
   adminAuthChannel(req, env) !== null;
-// True when at least one admin secret channel is wired; endpoints
-// fail closed (503 admin not wired) only when neither is set.
+// True when the admin secret channel is wired; endpoints fail
+// closed (503 admin not wired) when it is not set.
 const adminChannelWired = (env) =>
-  Boolean(env?.MEDIA_UPLOAD_SECRET || env?.ADMIN_OPS_SECRET);
+  Boolean(env?.MEDIA_UPLOAD_SECRET);
 
-// formal144 R1 audit actor naming, single definition:
-// secret channels are exactly "ops-secret" | "media-secret";
-// a privileged session is "<role>:<userId>" (founder/admin/...).
-// Legacy labels "secret-admin"/"admin-secret" are retired —
-// historical audit rows with those values mean the media-secret
-// channel. Unknown/internal callers fall back to media-secret,
-// never a third spelling.
-const ADMIN_ACTOR_CHANNELS = ["ops-secret", "media-secret"];
+// Audit actor naming, single definition: the secret channel is
+// exactly "media-secret"; a privileged session is
+// "<role>:<userId>" (founder/admin/...). Unknown/internal callers
+// fall back to media-secret, never a second spelling.
+const ADMIN_ACTOR_CHANNELS = ["media-secret"];
 const ADMIN_ACTOR_FALLBACK = "media-secret";
 function adminActorLabel(req, env, me = null) {
   if (me?.id && me?.role) return `${me.role}:${me.id}`;
@@ -1477,6 +1544,7 @@ function createOfficialVerificationHandler({ authUser } = {}) {
 
 
 
+
 const enc = new TextEncoder();
 const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, "0")).join("");
 const sha256 = async s => hex(await crypto.subtle.digest("SHA-256", enc.encode(s)));
@@ -1527,6 +1595,7 @@ const pub = (u, env = {}) => ({ id: u.id, email: u.email, name: u.name, username
   emailGrandfathered: emailGateState(u).grandfathered,
   activated: !!u.activated_at || !!u.email_verified_at,
   activationMethod: u.activation_method || null,
+  ipLocation: publicIpLocation(u),
   emailGate: emailGateDecision(env, u) });
 async function issue(env, uid, req = null) {
   const token = hex(crypto.getRandomValues(new Uint8Array(32)));
@@ -1816,8 +1885,9 @@ async function ownWorks(env, uid) {
 }
 
 // ---- formal140 activation finalize (account single owner) ------
-const ipOf = (req) => req.headers.get("cf-connecting-ip") ||
-  req.headers.get("x-forwarded-for") || "";
+// formal182: cf-connecting-ip only — forwarded-for headers are client-
+// spoofable and must never key rate limits / session ip_hash.
+const ipOf = (req) => req.headers.get("cf-connecting-ip") || "";
 const originOf = (req, url) => req.headers.get("origin") || url.origin;
 function validateProfile(body, email) {
   const username = String(body.username || "").trim();
@@ -1862,6 +1932,10 @@ async function createActivatedUser(env, { email, username, name,
 }
 async function sessionResponse(env, u, created, archive = null,
     req = null) {
+  // Login updates the account IP属地 snapshot (coarse only).
+  if (req) { const loc = await updateUserIpLocation(env, u.id, req);
+    if (loc.country) Object.assign(u, { ip_country:loc.country,
+      ip_region:loc.region, ip_city:loc.city, ip_dial:loc.dial }); }
   return { ok: true, created,
     activated: !!u.activated_at || !!u.email_verified_at,
     ...(await issue(env, u.id, req)), user: pub(u, env),
@@ -2109,6 +2183,8 @@ const captchaPepper = (env) => env.CAPTCHA_PEPPER ||
   env.EMAIL_CODE_PEPPER || env.MEDIA_UPLOAD_SECRET || "";
 const CAPTCHA_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 async function issueCaptcha(env) {
+  // formal182 seal: never sign with an empty pepper (forgeable MAC).
+  if (!captchaPepper(env)) return null;
   const code = [...crypto.getRandomValues(new Uint8Array(4))]
     .map(b => CAPTCHA_CHARS[b % CAPTCHA_CHARS.length]).join("");
   const exp = Date.now() + 300e3;
@@ -2136,7 +2212,7 @@ async function issueCaptcha(env) {
 // captcha is always verified, enforced or not.
 async function captchaGate(env, body) {
   const enforced = String(env.CAPTCHA_ENFORCED || "") === "1";
-  if (enforced && !captchaPepper(env))
+  if (!captchaPepper(env) && (enforced || body?.captchaToken))
     return json({ ok: false, code: "captcha_not_configured",
       error: "人机验证未配置完成，稍后再试" }, 503);
   const token = String(body?.captchaToken || "");
@@ -2236,10 +2312,11 @@ async function handleAccount(req, env, url) {
   const body = req.method === "POST" ? await req.json().catch(() => ({})) : {};
   // /api/health is owned by maintenance.js (live shape preserved).
   if (p === "/api/account/captcha" && req.method === "GET") {
-    if (String(env.CAPTCHA_ENFORCED || "") === "1" && !captchaPepper(env))
+    const issued = await issueCaptcha(env);
+    if (!issued)
       return json({ ok: false, code: "captcha_not_configured",
         error: "人机验证未配置完成，稍后再试" }, 503);
-    return json({ ok: true, ...(await issueCaptcha(env)) });
+    return json({ ok: true, ...issued });
   }
   if (p === "/api/account/email/check" && req.method === "POST") {
     const fmt = validateEmailFormat(body.email);
@@ -2698,8 +2775,7 @@ async function handleAccount(req, env, url) {
   if (p === "/api/account/email/send-code" && req.method === "POST") {
     const me = await auth(env, req);
     if (!me) return json({ error: "未登录" }, 401);
-    const ip = req.headers.get("cf-connecting-ip") ||
-      req.headers.get("x-forwarded-for") || "";
+    const ip = ipOf(req);
     const r = await issueEmailVerificationCode(env, me, ip, Date.now(), originOf(req, url));
     return json(r, r.ok ? 200 : (r.status || 400));
   }
@@ -7329,7 +7405,7 @@ class PlazaRoom {
     try { data = JSON.parse(String(raw)); } catch { return; }
     const text = String(data?.text || "").trim().slice(0, PLAZA_MAX_TEXT);
     if (!text) return;
-    if (checkText({ surface: "plaza", text })?.verdict === "block") {
+    if (["block","suspect"].includes(checkText({ surface: "plaza", text })?.verdict)) {
       try { ws.send(JSON.stringify({ type: "blocked",
         message: "这条含违禁内容，没发出去" })); } catch {}
       return;
@@ -7556,6 +7632,7 @@ async function handleMusic(req, env, url, fetchImpl = fetch) {
 
 
 
+
 const POST_KINDS = new Set(["comment", "danmaku"]);
 const REACT_KINDS = new Set(["like", "collect", "heat", "share"]);
 const SYNC_MAX_TEXT = 500, MAX_BATCH = 50, PUSH_PER_MIN = 30;
@@ -7634,6 +7711,8 @@ async function handleSync(req, env, url) {
       "SELECT COUNT(*) n FROM sync_posts WHERE user_id=? AND created_at>?")
       .bind(me.id, now - 60000).first();
     if (recent.n >= PUSH_PER_MIN) return json({ error: "rate limited" }, 429);
+    await ensureIpLocationColumns(env, ["sync_posts", "users"]);
+    const ipLoc = ipLocationFromRequest(req);
     const acked = [], stmts = [], fresh = [], rejected = [];
     const seenIds = new Set(), gateCache = new Map();
     for (const e of entries) {
@@ -7680,12 +7759,14 @@ async function handleSync(req, env, url) {
       if (!gateCache.get(e.itemKey)) { acked.push(e.id); continue; }
       fresh.push(e);
       stmts.push(env.DB.prepare(
-        `INSERT INTO sync_posts(id,user_id,client_id,kind,item_key,text,color,reply_to,client_at,created_at)
-         VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id,client_id) DO NOTHING`)
+        `INSERT INTO sync_posts(id,user_id,client_id,kind,item_key,text,color,reply_to,client_at,created_at,
+          ip_country,ip_region,ip_city,ip_dial,ip_location_updated_at)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id,client_id) DO NOTHING`)
         .bind(`${me.id}:${e.id}`, me.id, e.id, e.kind, e.itemKey, text,
               e.color ? String(e.color).slice(0, 32) : null,
               syncIdOk(e.replyTo) ? e.replyTo : null,
-              Number.isFinite(e.at) ? e.at : null, now));
+              Number.isFinite(e.at) ? e.at : null, now,
+              ipLoc.country, ipLoc.region, ipLoc.city, ipLoc.dial, now));
       acked.push(e.id);
     }
     // Idempotency (formal133): insert one by one and notify ONLY
@@ -7697,6 +7778,7 @@ async function handleSync(req, env, url) {
       if (dbChanged(r)) inserted.push(fresh[i]);
     }
     if (inserted.length) {
+      await updateUserIpLocation(env, me.id, req);
       await ensureNotify(env);
       for (const e of inserted) {
         const text = String(e.text || "").trim();
@@ -7804,12 +7886,17 @@ async function handleSync(req, env, url) {
     try { await ensureNotify(env); } catch {}
     await ensureModeration(env);
     await ensureOfficialVerification(env);
+    await ensureIpLocationColumns(env, ["sync_posts", "users"]);
     const rows = (await env.DB.prepare(
       `SELECT sp.id serverId, sp.client_id id, sp.kind, sp.item_key itemKey, sp.text, sp.color,
               sp.reply_to replyTo, sp.created_at at, sp.user_id userId,
               COALESCE(u.name, sp.author_name) authorName, u.username authorUsername, sp.author_region authorRegion,
               u.verified_at authorSelfieAt, u.official_verified_at authorOfficialAt,
-              u.official_badge_label authorOfficialLabel
+              u.official_badge_label authorOfficialLabel,
+              sp.ip_country post_ip_country, sp.ip_region post_ip_region,
+              sp.ip_city post_ip_city, sp.ip_dial post_ip_dial,
+              u.ip_country author_ip_country, u.ip_region author_ip_region,
+              u.ip_city author_ip_city, u.ip_dial author_ip_dial
        FROM sync_posts sp LEFT JOIN users u ON u.id=sp.user_id
        WHERE sp.item_key=? AND sp.deleted_at IS NULL
          AND COALESCE(sp.mod_status,'')<>'hidden'
@@ -7821,12 +7908,14 @@ async function handleSync(req, env, url) {
     const items = rows.reverse().map((r) => ({ ...r,
       author: { id: r.userId, name: r.authorName || "奈索拉用户",
                 username: r.authorUsername || "", region: r.authorRegion || "",
+                ipLocation: publicIpLocation(r, "post_")
+                  || publicIpLocation(r, "author_"),
                 ...verificationPublicFields({
                   verified_at: r.authorSelfieAt,
                   official_verified_at: r.authorOfficialAt,
                   official_badge_label: r.authorOfficialLabel }) },
       mine: !!user && r.userId === user.id }));
-    for (const i of items) { delete i.userId; delete i.authorName; delete i.authorUsername; delete i.authorRegion; delete i.authorSelfieAt; delete i.authorOfficialAt; delete i.authorOfficialLabel; }
+    for (const i of items) { delete i.userId; delete i.authorName; delete i.authorUsername; delete i.authorRegion; delete i.authorSelfieAt; delete i.authorOfficialAt; delete i.authorOfficialLabel; delete i.post_ip_country; delete i.post_ip_region; delete i.post_ip_city; delete i.post_ip_dial; delete i.author_ip_country; delete i.author_ip_region; delete i.author_ip_city; delete i.author_ip_dial; }
     return json({ ok: true, items, counts: await countsFor(env, itemKey) });
   }
 
@@ -8428,6 +8517,9 @@ async function handleSync(req, env, url) {
       const newValue = String(body.newValue || "").trim().slice(0, 200);
       if (!shopId || !field || !newValue)
         return json({ ok: false, error: "选店、选字段、写新值" }, 400);
+      if (textBlocked(newValue + " " + String(body.note || "")))
+        return json({ ok: false, code: "blocked",
+          error: "内容含违禁词，改一下再提交" }, 422);
       const id = gbId("gbc-");
       await env.DB.prepare("INSERT INTO gb_corrections VALUES(?,?,?,?,?,?,?,?)")
         .bind(id, me.id, shopId, field, newValue,
@@ -9383,6 +9475,7 @@ async function handleOwnBio(req, env, url) {
 
 
 
+
 const searchJson = (o, status = 200) => new Response(JSON.stringify(o),
   { status, headers: { "content-type": "application/json",
     "access-control-allow-origin": "*",
@@ -9413,6 +9506,7 @@ function pubSearchUser(u) {
     avatar: /default-avatar\./i.test(u.avatar || "") ? "" : (u.avatar || ""), backgroundUrl: publicBackgroundOf(u),
     bio: u.bio || "", ...(u._oldHandle ? { matchedOldHandle: u._oldHandle } : {}),
     role: u.role || null, serverUser: true,
+    ipLocation: publicIpLocation(u),
     ...verificationPublicFields(u) };
 }
 
@@ -9463,8 +9557,7 @@ async function handleUserSearch(req, env, url) {
   const q = String(url.searchParams.get("q") || "").trim()
     .replace(/^@+/, "").slice(0, 40);
   if (!q) return searchJson({ ok: true, query: q, users: [] });
-  const ip = req.headers.get("cf-connecting-ip") ||
-    req.headers.get("x-forwarded-for") || "";
+  const ip = req.headers.get("cf-connecting-ip") || "";
   if (userSearchRateLimited(ip))
     return searchJson({ ok: false, code: "search_rate_limited",
       error: "搜太快了，稍后再试", users: [] }, 429);
@@ -9476,6 +9569,7 @@ async function handleUserSearch(req, env, url) {
       error: "这个关键词不能搜，换个词试试" });
   if (!env?.DB) return searchJson({ ok: true, query: q, users: [] });
   await ensureOfficialVerification(env).catch(() => {});
+  await ensureIpLocationColumns(env, ["users"]).catch(() => {});
   const limit = Math.max(1, Math.min(USER_SEARCH_LIMIT,
     Number(url.searchParams.get("limit")) || USER_SEARCH_LIMIT));
   const offset = Math.max(0, Math.min(200,
@@ -9826,6 +9920,23 @@ async function handleDm(req, env, url) {
     if (gate) return json(gate, 403);
     if (!(await allowed(env, me, peer)))
       return json({ error: "关注后才能私信", code: "follow-first" }, 403);
+    // Same moderation single owner as publish/comment (113.3).
+    // Founder/admin test hits are recorded 0-point exempt by
+    // recordBlock — content still blocked, account never banned.
+    let verdict;
+    try { verdict = checkText({ surface: "dm", text }); }
+    catch { verdict = { verdict: "suspect", category: "sensitive",
+      ruleId: "check-error", points: 2, severity: "low",
+      message: "这条可能含违规表达，换个说法再发吧" }; }
+    if (verdict.verdict !== "allow") {
+      if (verdict.verdict !== "care")
+        await recordBlock(env, { userId: me.id, result: verdict,
+          surface: "dm", text }).catch(() => {});
+      return json({ ok: false,
+        code: verdict.verdict === "care" ? "care_notice" : "content_blocked",
+        category: verdict.category, message: verdict.message,
+        error: verdict.message }, 422);
+    }
     const now = Date.now();
     const recent = await env.DB.prepare(
       "SELECT COUNT(*) n FROM dm_messages WHERE sender_id=? AND created_at>?")
@@ -9956,14 +10067,12 @@ function maintenanceGate(req, env, url) {
       !url.pathname.startsWith("/media/")) return null;
   // Authorized upload/admin channels stay open during maintenance
   // (path-scoped, formal133 — secret no longer bypasses every API).
-  // Media secret opens /media/ + /admin/; the temporary ops
-  // secret opens /admin/ only (no media-upload power).
+  // The one secret channel (media-secret, formal182: temporary
+  // ops channel deleted) opens /media/ + /admin/ only.
   const adminChannel = adminAuthChannel(req, env);
   if (adminChannel === "media-secret" &&
       (url.pathname.startsWith("/media/") ||
        url.pathname.includes("/admin/"))) return null;
-  if (adminChannel === "ops-secret" &&
-      url.pathname.includes("/admin/")) return null;
   // formal133: edition is client-reported, so the gate cannot trust
   // it — if either edition is under maintenance, business APIs gate.
   // (Edition-specific display still uses maintenanceState above.)
@@ -9985,6 +10094,7 @@ function maintenanceGate(req, env, url) {
 // and enter the pool at once; middle-band hits wait in the human
 // queue; block hits are rejected with the reason. Only
 // status=approved rows are served to the recommendation pool.
+
 
 
 
@@ -10035,6 +10145,7 @@ async function ensureTable(env) {
   // promised 24h auto-hide, server used to drop both fields).
   try { await env.DB.prepare("ALTER TABLE user_works ADD COLUMN daily INTEGER DEFAULT 0").run(); } catch {}
   try { await env.DB.prepare("ALTER TABLE user_works ADD COLUMN expires_at INTEGER").run(); } catch {}
+  await ensureIpLocationColumns(env, ["user_works", "users"]);
   ensured = true;
 }
 const clean = (v, n) => String(v || "").slice(0, n);
@@ -10154,6 +10265,8 @@ const workRow = (r) => {
       : Math.min(2850, r.stats_shares || 0),
     viewCount: r.stats_views == null ? null : (r.stats_views || 0),
     city: r.city || "", createdAt: r.created_at,
+    ipLocation: publicIpLocation(r, "work_")
+      || publicIpLocation(r, "author_"),
     daily: !!r.daily, expiresAt: r.expires_at || null,
     expired: !!(r.expires_at && r.expires_at <= Date.now()) };
 };
@@ -10168,7 +10281,11 @@ const WORK_COLS = `w.id,w.title,w.desc,w.topic,w.tags,w.media_key,
   u.name author,u.username author_id,u.id author_user_id,
   u.verified_at author_selfie_at,
   u.official_verified_at author_official_at,
-  u.official_badge_label author_official_label`;
+  u.official_badge_label author_official_label,
+  w.ip_country work_ip_country,w.ip_region work_ip_region,
+  w.ip_city work_ip_city,w.ip_dial work_ip_dial,
+  u.ip_country author_ip_country,u.ip_region author_ip_region,
+  u.ip_city author_ip_city,u.ip_dial author_ip_dial`;
 const WORK_JOIN = `FROM user_works w JOIN users u ON u.id=w.user_id
   LEFT JOIN work_stats s ON s.work_id=w.id`;
 async function handlePublish(req, env, url, fetchImpl, ctx) {
@@ -10421,9 +10538,13 @@ async function handlePublish(req, env, url, fetchImpl, ctx) {
         enabled: bm.settings?.enabled !== false,
         volume: Math.min(100, Math.max(0,
           Number(bm.settings?.volume ?? 70) || 0)) } }) : null;
+    const ipLoc = ipLocationFromRequest(req);
+    await updateUserIpLocation(env, me.id, req);
     await env.DB.prepare(`INSERT INTO user_works(id,user_id,title,desc,topic,
       tags,partition,copyright,source,declaration,city,visibility,provider,
-      status,created_at,updated_at,music,daily,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      status,created_at,updated_at,music,daily,expires_at,
+      ip_country,ip_region,ip_city,ip_dial,ip_location_updated_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
       .bind(id, me.id, clean(b.title, 80), clean(b.desc, 5000),
         clean(b.topic || b.partition || "日常", 40),
         JSON.stringify((Array.isArray(b.tags) ? b.tags : []).slice(0, 20).map((t) => clean(t, 40))),
@@ -10431,7 +10552,8 @@ async function handlePublish(req, env, url, fetchImpl, ctx) {
         clean(b.declaration, 80), clean(b.city, 40),
         b.visibility === "仅自己" ? "仅自己" : "公开", PUBLISH_PROVIDER,
         "uploading", now, now, music, b.daily ? 1 : 0,
-        b.daily ? now + 24 * 3600e3 : null).run();
+        b.daily ? now + 24 * 3600e3 : null,
+        ipLoc.country, ipLoc.region, ipLoc.city, ipLoc.dial, now).run();
     return json({ ok: true, workId: id, provider: PUBLISH_PROVIDER });
   }
   const m = p.match(/^\/api\/publish\/([\w-]+)\/(media|complete)$/);
@@ -10696,32 +10818,18 @@ function detectProxyRegion(input = {}) {
       && asnKind === "access") signals.push("ip-matches-device-access");
   const proxyLikely = score >= 3 ? "likely"
     : score >= 1 ? "possible" : "none";
-  // Country-region judgement: SIM home first (stable identity
-  // region, 魔法 does not move it), then network+timezone agreement
-  // (attachment country corroborated), then IP — labelled as IP,
-  // and when a proxy is likely the IP country is the exit country,
-  // never dressed up as the real region.
-  let countryRegion = "", regionSource = "none";
-  if (simCountry) { countryRegion = simCountry; regionSource = "sim"; }
-  else if (networkCountry && tzCountry && networkCountry === tzCountry) {
-    countryRegion = networkCountry; regionSource = "network";
-  } else if (ipCountry) {
-    countryRegion = ipCountry; regionSource = "ip";
-  }
+  // Display/routing judgement is actual IP only. SIM/device
+  // disagreement above only raises proxy likelihood for a soft
+  // safety notice — never blocks, punishes, or publicly marks.
+  const countryRegion = ipCountry;
+  const regionSource = ipCountry ? "ip" : "none";
   return {
     proxyLikely, proxySignals: signals, proxyScore: score,
     countryRegion, regionSource,
     simCountry, networkCountry, ipCountry,
     roaming: Boolean(simCountry && networkCountry
       && simCountry !== networkCountry),
-    // Display contract: with SIM, show SIM country+区号 (plus a
-    // small 网络代理中 when likely); without SIM and proxy suspected,
-    // the IP属地 must carry 可能经代理. No signal -> no属地 shown.
-    display: !countryRegion ? "none"
-      : regionSource === "sim"
-        ? (proxyLikely === "likely" ? "sim-proxy" : "sim")
-        : regionSource === "network" ? "network"
-        : proxyLikely === "none" ? "ip" : "ip-proxy",
+    display: !countryRegion ? "none" : "ip",
     // Honest boundary, shipped in the payload so no UI copy can
     // overclaim: country-region level only, no precise address.
     precision: "country-region",
@@ -10738,6 +10846,7 @@ function detectProxyRegion(input = {}) {
 // the user picked. Free no-key OSM sources only: Nominatim
 // reverse/search + Overpass POI (two mirrors). Short in-memory
 // cache per rounded point keeps repeat taps off the upstreams.
+
 
 
 
@@ -10893,7 +11002,7 @@ async function handleLocation(req, env, url, fetchImpl = fetch) {
     return json({ error: "not found" }, 404);
   // formal126: IP region for属地/dialing-code display. Cloudflare
   // edge geo (req.cf) first, cf-ipcountry header fallback; only the
-  // country ISO + region/city names leave here, never the IP. The
+  // country ISO + region name leave here, never city/IP. The
   // client maps ISO -> name/dialing code/flag (HK/MO/TW five-star)
   // and prefers the SIM bridge when the shell provides one.
   // formal144: server IP/ASN evidence (req.cf country/asn/
@@ -10902,13 +11011,14 @@ async function handleLocation(req, env, url, fetchImpl = fetch) {
   // only, 魔法 hint-only never blocked, network country is
   // returned to the owner device only and never rendered publicly.
   if (isRegion) {
-    const ipIso = String(req.cf?.country
-      || req.headers.get("cf-ipcountry") || "").toUpperCase();
+    const loc = ipLocationFromRequest(req);
     let dev = {};
     if (req.method === "POST")
       dev = await req.json().catch(() => ({})) || {};
+    // SIM/device/ASN signals only judge proxy likelihood for the
+    // soft safety notice; display/routing country is actual IP.
     const det = detectProxyRegion({
-      ipCountry: ipIso,
+      ipCountry: loc.country,
       asOrganization: req.cf?.asOrganization || "",
       asn: req.cf?.asn || null,
       simCountry: dev.simCountry, networkCountry: dev.networkCountry,
@@ -10916,11 +11026,13 @@ async function handleLocation(req, env, url, fetchImpl = fetch) {
       shellVpn: dev.shellVpn === true,
       systemProxy: dev.systemProxy === true,
     });
-    if (!det.countryRegion)
-      return json({ error: "没检测到属地", ...det }, 502);
-    return json({ ok: true, iso: det.countryRegion,
-      source: det.regionSource, ...det,
-      region: locClean(req.cf?.region), city: locClean(req.cf?.city) });
+    return json({ ok:true, iso:loc.country, source:"ip",
+      ipCountry:loc.country, region:loc.region,
+      ipLocation:publicIpLocation({ ipLocation:loc }),
+      proxyLikely:det.proxyLikely,
+      proxySignals:det.proxySignals, roaming:det.roaming,
+      countryRegion:loc.country, regionSource:"ip",
+      display:loc.country ? "ip" : "none", precision:"province" });
   }
   const lat = Number(url.searchParams.get("lat"));
   const lon = Number(url.searchParams.get("lon"));
@@ -11506,13 +11618,20 @@ JSON.stringify(obj), { status, headers: {
 "access-control-allow-origin": "*"}});
 
 async function handleNews(req, url, fetchImpl = fetch) {
+// formal182 seal: edition is decided HERE from the actual
+// request-IP country (req.cf), never from a client query — users
+// cannot choose sources. CN -> China four, TW -> CNA+intl (never
+// mainland four), HK/MO/overseas -> intl four, unknown -> cn
+// default. 魔法 exit country routes, matching the IP属地 label.
+const editionForRequest = (req) => {
+const c = String(req?.cf?.country
+  || req?.headers?.get?.("cf-ipcountry") || "").trim().toUpperCase();
+return c === "TW" ? "tw" : c && c !== "CN" && c !== "XX" && c !== "T1"
+  ? "intl" : "cn";
+};
 if (url.pathname === "/api/news/all" && req.method === "GET") {
-// Edition routing is decided client-side from SIM/manual choice
-// (mainland +86 -> cn, HK/MO/TW + non-mainland -> intl, no
-// signal -> cn default); server only serves the locked registry
-// for the requested edition, unknown values fall back to cn.
 const ed = await getNewsEdition(fetchImpl, Date.now(), false,
-  url.searchParams.get("edition") || "cn");
+  editionForRequest(req));
 return newsJson({ ok: true,...ed});
 }
 // Legacy single-source route: same owner + same source lock. The
@@ -11522,6 +11641,13 @@ return newsJson({ ok: true,...ed});
 // mirror domains and external links cannot reach any client.
 const m = url.pathname.match(/^\/api\/news\/(\w+)$/);
 const source = m && NEWS_ALL_SOURCES.find((s) => s.id === m[1]);
+if (source && req.method === "GET"
+    && !NEWS_EDITIONS[editionForRequest(req)]
+      .some((s) => s.id === source.id)) {
+  // Same gate as /all: e.g. a mainland source is never served to
+  // a Taiwan-exit request, whatever path the client asks for.
+  return newsJson({ error: "source not in your edition" }, 403);
+}
 if (source && req.method === "GET") {
   const r = await fetchNewsSource(source, fetchImpl);
   if (r.error) return newsJson({ error: "news upstream" }, 502);
