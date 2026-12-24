@@ -1573,15 +1573,32 @@ const timingSafeEqStr = (a, b) => {
 };
 // Legacy rows: bare hex at 100k. New rows: versioned 600k.
 // Returns {ok, legacy} so login can transparently rehash-upgrade.
+// formal188: a corrupt password record (missing/oversized salt,
+// malformed hash, absurd iteration count) is a business verdict,
+// never a thrown 500 and never a PBKDF2 denial-of-service: the
+// iteration count is range-checked BEFORE any deriveBits call.
+const PW_RECORD_INVALID = { ok: false, legacy: false, invalid: true,
+  code: "password_record_invalid" };
 async function verifyPw(pw, u) {
+  const salt = u?.pw_salt;
   const stored = String(u?.pw_hash || "");
-  const m = stored.match(/^pbkdf2-sha256\$(\d+)\$([0-9a-f]+)$/);
-  if (m) return { ok: timingSafeEqStr(
-      await pbkdf2(pw, u.pw_salt, Number(m[1])), m[2]),
-    legacy: Number(m[1]) < PW_ITERATIONS };
-  return { ok: timingSafeEqStr(
-      await pbkdf2(pw, u?.pw_salt || "", 100000), stored),
-    legacy: true };
+  if (typeof salt !== "string" || !salt || salt.length > 256)
+    return { ...PW_RECORD_INVALID };
+  const m = stored.match(/^pbkdf2-sha256\$(\d+)\$([0-9a-fA-F]{64})$/);
+  let iterations = 100000, want = stored, legacy = true;
+  if (m) {
+    iterations = Number(m[1]); want = m[2].toLowerCase();
+    legacy = iterations < PW_ITERATIONS;
+  } else if (!/^[0-9a-fA-F]{64}$/.test(stored)) {
+    return { ...PW_RECORD_INVALID };
+  } else want = stored.toLowerCase();
+  if (!Number.isSafeInteger(iterations) ||
+      iterations < 10000 || iterations > 1200000)
+    return { ...PW_RECORD_INVALID };
+  try {
+    return { ok: timingSafeEqStr(
+      await pbkdf2(String(pw ?? ""), salt, iterations), want), legacy };
+  } catch { return { ...PW_RECORD_INVALID }; }
 }
 const json = (o, status = 200) => new Response(JSON.stringify(o), { status,
   headers: { "content-type": "application/json", "access-control-allow-origin": "*",
@@ -1603,6 +1620,23 @@ const pub = (u, env = {}) => ({ id: u.id, email: u.email, name: u.name, username
   activationMethod: u.activation_method || null,
   ipLocation: publicIpLocation(u),
   emailGate: emailGateDecision(env, u) });
+// formal188: pub() enrichments (verification fields, email gate,
+// IP location) must never 500 a login whose password already
+// passed and whose token is already issued. Degrade to the bare
+// identity fields the client needs to enter the account.
+const pubSafe = (u, env = {}) => {
+  try { return pub(u, env); } catch {
+    return { id: u?.id || "", email: u?.email || "",
+      name: u?.name || "", username: u?.username || "",
+      publicId: u?.public_id || "", avatar: "",
+      backgroundUrl: "", bio: u?.bio || "", points: u?.points || 0,
+      inviteCode: u?.invite_code || u?.username || "",
+      role: u?.role || null,
+      emailVerified: !!u?.email_verified_at,
+      activated: !!u?.activated_at || !!u?.email_verified_at,
+      pubDegraded: true };
+  }
+};
 async function issue(env, uid, req = null) {
   const token = hex(crypto.getRandomValues(new Uint8Array(32)));
   const refreshToken = hex(crypto.getRandomValues(new Uint8Array(32)));
@@ -1625,14 +1659,31 @@ async function issue(env, uid, req = null) {
       .first().catch(() => null);
     newDevice = !!prior && prior.n > 0 && !prior.seen;
   }
-  await env.DB.batch([
+  // formal188: the session batch is the ONE write login cannot
+  // degrade past. A transient D1 failure retries exactly once
+  // (same token hashes; D1 batch is atomic, so no half session),
+  // then surfaces as a typed session_issue_failed the login
+  // route maps to 503 — never a bare 500.
+  const tokenHash = await sha256(token);
+  const refreshHash = await sha256(refreshToken);
+  const writeSessions = () => env.DB.batch([
     env.DB.prepare(`INSERT INTO sessions(token_hash,user_id,edition,
       expires_at,created_at,device_label,ip_hash,ua_hash,last_seen_at)
       VALUES(?,?,?,?,?,?,?,?,?)`)
-      .bind(await sha256(token), uid, "global", now + 30 * 864e5, now,
+      .bind(tokenHash, uid, "global", now + 30 * 864e5, now,
         deviceLabel, ipHash, uaHash, now),
     env.DB.prepare("INSERT INTO refresh_tokens(token_hash,user_id,edition,expires_at,created_at) VALUES(?,?,?,?,?)")
-      .bind(await sha256(refreshToken), uid, "global", now + 180 * 864e5, now)]);
+      .bind(refreshHash, uid, "global", now + 180 * 864e5, now)]);
+  try { await writeSessions(); }
+  catch {
+    try { await writeSessions(); }
+    catch {
+      throw Object.assign(
+        new Error("session issue failed"),
+        { code: "session_issue_failed", stage: "session_issue",
+          status: 503 });
+    }
+  }
   if (newDevice) {
     await logAuthEvent(env, uid, "new_device_login", deviceLabel);
     const u = await env.DB.prepare("SELECT email FROM users WHERE id=?")
@@ -1770,7 +1821,9 @@ async function saveArchive(env, user, archive, ctx) {
   await env.DB.prepare(`INSERT INTO account_archives(user_id,archive_json,updated_at) VALUES(?,?,?)
     ON CONFLICT(user_id) DO UPDATE SET archive_json=excluded.archive_json,updated_at=excluded.updated_at`)
     .bind(user.id, JSON.stringify(archive), Date.now()).run();
-  await syncProfile(env, user, archive);
+  // formal188: profile mirroring is enrichment, not the archive
+  // write itself — its failure never fails the save (or login).
+  await syncProfile(env, user, archive).catch(() => {});
   // formal183 P0: D1 above is the authority and already committed.
   // The B2 mirror is a backup copy — it must NEVER sit on the login
   // response path (founder: 连不上服务器 while B2/US round-trips
@@ -1814,7 +1867,12 @@ function slimArchiveForResponse(archive) {
 // public ones into users so D1 is authoritative for name/奈索拉号/bio
 // and comment authorship. Username only if valid and not taken.
 async function syncProfile(env, user, archive) {
-  const st = archive?.settings || {};
+  // formal188: a malformed settings value (string/array from a
+  // corrupt archive) degrades to no-op instead of throwing on
+  // the `in` checks below.
+  const rawSt = archive?.settings;
+  const st = rawSt && typeof rawSt === "object" &&
+    !Array.isArray(rawSt) ? rawSt : {};
   const name = String(st.name || "").slice(0, 24);
   // formal158: bio single rule with seeds (validateBio in
   // moderation.js: <=120 chars, <=2 breaks, no contact diversion,
@@ -1852,14 +1910,17 @@ async function syncProfile(env, user, archive) {
   }
 }
 async function loadArchive(env, user) {
+  // formal188: D1 read failure is NOT "no archive" — rethrow so
+  // the login route can degrade WITHOUT saving an incoming-only
+  // merge over the (unread) server copy. Corrupt JSON still
+  // falls through to the B2 mirror restore (formal133).
   const row = await env.DB.prepare("SELECT archive_json FROM account_archives WHERE user_id=?").bind(user.id).first();
-  // formal133 health: a corrupt archive row must not 500 login;
-  // fall through to the B2 mirror restore instead.
   if (row) { try { const parsed = JSON.parse(row.archive_json);
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed))
       return parsed; } catch {} }
-  const restored = await restoreUserArchive(env, user.id, undefined, user.email);
-  if (restored) await saveArchive(env, user, restored);
+  const restored = await restoreUserArchive(env, user.id, undefined,
+    user.email).catch(() => null);
+  if (restored) await saveArchive(env, user, restored).catch(() => {});
   return restored;
 }
 // Own works + real comment counts: reinstall must show them again.
@@ -1976,13 +2037,17 @@ async function createActivatedUser(env, { email, username, name,
 async function sessionResponse(env, u, created, archive = null,
     req = null) {
   // Login updates the account IP属地 snapshot (coarse only).
-  if (req) { const loc = await updateUserIpLocation(env, u.id, req);
-    if (loc.country) Object.assign(u, { ip_country:loc.country,
+  // formal188: enrichment degrades, token issue is the only
+  // hard step (typed session_issue_failed from issue()).
+  if (req) { const loc = await updateUserIpLocation(env, u.id, req)
+      .catch(() => ({}));
+    if (loc?.country) Object.assign(u, { ip_country:loc.country,
       ip_region:loc.region, ip_city:loc.city, ip_dial:loc.dial }); }
   return { ok: true, created,
     activated: !!u.activated_at || !!u.email_verified_at,
-    ...(await issue(env, u.id, req)), user: pub(u, env),
-    archive, ...(await ownWorks(env, u.id)) };
+    ...(await issue(env, u.id, req)), user: pubSafe(u, env),
+    archive, ...(await ownWorks(env, u.id)
+      .catch(() => ({ works: [], worksDegraded: true }))) };
 }
 async function activateExistingUser(env, u, { method, verified,
     newEmail = null, now = Date.now() }) {
@@ -3049,8 +3114,21 @@ async function handleAccount(req, env, url, ctx) {
     const fg = await authRateGate(env, req, email, "fail");
     if (fg) return fg;
     await ensureEmailVerification(env).catch(() => {});
-    const u = await env.DB.prepare("SELECT * FROM users WHERE email=?")
-      .bind(email).first().catch(() => null);
+    // formal188: a D1 lookup failure is not "email not
+    // registered" — retry once, then a typed 503 the client
+    // crosses doors on, instead of a false 404 for a real user.
+    const lookupUser = () => env.DB.prepare(
+      "SELECT * FROM users WHERE email=?").bind(email).first();
+    let u;
+    try { u = await lookupUser(); }
+    catch {
+      try { u = await lookupUser(); }
+      catch {
+        return json({ ok: false, code: "account_lookup_failed",
+          stage: "account_lookup",
+          error: "服务器暂时异常，稍后直接重试" }, 503);
+      }
+    }
     if (!u) {
       const rg = await authRateGate(env, req, email, "probe");
       if (rg) return rg;
@@ -3067,6 +3145,11 @@ async function handleAccount(req, env, url, ctx) {
         error: "这个账号还没设置密码，用第三方登录，或走找回密码设置" },
         403);
     const chk = await verifyPw(pw, u);
+    if (chk.invalid)
+      return json({ ok: false, code: "password_record_invalid",
+        stage: "password_verify",
+        error: "账号密码记录异常，请走找回密码重置",
+        actions: ["recover"] }, 503);
     if (!chk.ok) {
       await recordAuthAttempt(env, req, email, "fail");
       return json({ ok: false, code: "bad_credentials",
@@ -3074,32 +3157,66 @@ async function handleAccount(req, env, url, ctx) {
         actions: ["recover"] }, 401);
     }
     if (u.banned) return json({ error: "账号已被限制" }, 403);
+    // formal188 P0: password passed -> token FIRST. Everything
+    // after this line (archive load/merge/save, profile sync,
+    // pub enrichment, own works, rehash, audit) is degradable
+    // and can never turn a correct-password login into a 500.
+    let issued;
+    try { issued = await issue(env, u.id, req); }
+    catch {
+      return json({ ok: false, code: "session_issue_failed",
+        stage: "session_issue",
+        error: "登录会话创建失败，稍后直接重试" }, 503);
+    }
     if (chk.legacy) { // transparent PBKDF2 100k -> 600k upgrade
-      const salt = hex(crypto.getRandomValues(new Uint8Array(16)));
-      await env.DB.prepare(
-        "UPDATE users SET pw_salt=?,pw_hash=? WHERE id=?")
-        .bind(salt, await hashPw(pw, salt), u.id).run().catch(() => {});
+      const rehashP = (async () => {
+        const salt = hex(crypto.getRandomValues(new Uint8Array(16)));
+        await env.DB.prepare(
+          "UPDATE users SET pw_salt=?,pw_hash=? WHERE id=? AND pw_hash=?")
+          .bind(salt, await hashPw(pw, salt), u.id, u.pw_hash).run();
+      })().catch(() => {});
+      if (ctx?.waitUntil) ctx.waitUntil(rehashP);
     }
-    let archive = await loadArchive(env, u);
-    const incoming = cleanArchive(body.archive);
-    if (incoming) {
-      archive = mergeArchive(archive, incoming);
-      await saveArchive(env, u, archive, ctx);
-    }
-    // formal183 P0: token first. Session issue, fresh row and own
-    // works run in parallel; the audit log never blocks the token.
-    const [issued, fresh, works] = await Promise.all([
-      issue(env, u.id, req),
+    let archive = null, archiveLoaded = true, archiveDegraded = false;
+    const archiveP = (async () => {
+      try { archive = await loadArchive(env, u); }
+      catch { archive = null; archiveLoaded = false;
+        archiveDegraded = true; }
+    })();
+    const [fresh, works] = await Promise.all([
       env.DB.prepare("SELECT * FROM users WHERE id=?").bind(u.id)
         .first().catch(() => null),
       ownWorks(env, u.id).catch(() => ({ works: [], worksDegraded: true })),
+      archiveP,
     ]);
+    let incoming = null;
+    try { incoming = cleanArchive(body.archive); }
+    catch { archiveDegraded = true; }
+    if (incoming && archiveLoaded) {
+      try {
+        archive = mergeArchive(archive, incoming);
+        // Archive persistence rides waitUntil: the token is
+        // already issued, the merged archive is in the response,
+        // and a save failure retries naturally on next sync.
+        const saveP = saveArchive(env, u, archive, ctx)
+          .catch(() => false);
+        if (ctx?.waitUntil) ctx.waitUntil(saveP);
+      } catch { archiveDegraded = true; }
+    } else if (incoming && !archiveLoaded) {
+      // Server copy unread: never save an incoming-only merge
+      // over it. Echo the client's own archive back instead.
+      archive = incoming;
+    }
+    let slimArchive = null;
+    try { slimArchive = slimArchiveForResponse(archive); }
+    catch { archiveDegraded = true; }
     const logP = logAuthEvent(env, u.id, "password_login", "")
       .catch(() => {});
     if (ctx?.waitUntil) ctx.waitUntil(logP);
     return json({ ok: true, created: false, ...issued,
-      user: pub(fresh || u, env),
-      archive: slimArchiveForResponse(archive), ...works });
+      user: pubSafe(fresh || u, env),
+      archive: slimArchive, ...works,
+      ...(archiveDegraded ? { archiveDegraded: true } : {}) });
   }
   if (p === "/api/account/password/change" && req.method === "POST") {
     const me = await auth(env, req);
@@ -12682,9 +12799,18 @@ export default { async fetch(req, env, ctx) {
   } catch (e) {
     // formal133: one JSON 500 + CORS instead of a bare Worker error
     // the client can only read as a network failure.
-    console.error("nexora worker error", url.pathname,
+    // formal188: typed code + stage for the client's error detail
+    // and door failover; the stack stays server-side in logs only,
+    // never in the response body.
+    const rawStage = typeof e?.stage === "string" ? e.stage
+      : url.pathname.replace(/^\/+/, "").split("/")
+          .slice(0, 3).join("-");
+    const stage = /^[a-z0-9_-]{1,64}$/i.test(rawStage)
+      ? rawStage : "dispatch";
+    console.error("nexora worker error", url.pathname, stage,
       String(e?.stack || e).slice(0, 500));
-    return json({ error: "服务器开小差了，稍后再试" }, 500);
+    return json({ ok: false, code: "worker_error", stage,
+      error: "服务器开小差了，稍后再试" }, 500);
   }
 } };
 
