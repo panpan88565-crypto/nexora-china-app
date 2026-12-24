@@ -10968,6 +10968,14 @@ async function ensureDmSchema(env) {
     // formal169: peer 私信仅互关 enforcement column (mirrored by
     // account syncProfile from archive settings).
     `ALTER TABLE users ADD COLUMN dm_mutual_only INTEGER DEFAULT 0`,
+    // formal221 sticker/image/file/location DM kinds + meta JSON
+    `ALTER TABLE dm_messages ADD COLUMN kind TEXT DEFAULT 'text'`,
+    `ALTER TABLE dm_messages ADD COLUMN meta TEXT`,
+    `CREATE TABLE IF NOT EXISTS user_stickers(
+       id TEXT PRIMARY KEY,user_id TEXT NOT NULL,src TEXT NOT NULL,
+       name TEXT,created_at INTEGER)`,
+    `CREATE INDEX IF NOT EXISTS idx_user_stickers_user
+       ON user_stickers(user_id,created_at DESC)`,
   ]) {
     try { await env.DB.prepare(sql).run(); } catch {}
   }
@@ -11061,6 +11069,49 @@ async function allowed(env, me, peer) {
   return row.follows > 0;
 }
 
+
+// formal221 user sticker favourites: account server sync.
+// src = data:image (<=700KB upload) or https/asset path (official
+// pack / long-press collect). Dedupe by src per user.
+async function handleStickers(req, env, url) {
+  if (url.pathname !== "/api/stickers" || req.method === "OPTIONS")
+    return null;
+  const me = await authUser(env, req);
+  if (!me) return json({ error: "未登录" }, 401);
+  await ensureDmSchema(env);
+  if (req.method === "GET") {
+    const rows = (await env.DB.prepare(
+      `SELECT id,src,name,created_at at FROM user_stickers
+       WHERE user_id=? ORDER BY created_at DESC LIMIT 200`)
+      .bind(me.id).all()).results;
+    return json({ ok: true, stickers: rows });
+  }
+  if (req.method === "POST") {
+    const body = await req.json().catch(() => ({}));
+    const src = String(body.src || "");
+    const name = String(body.name || "收藏表情").slice(0, 40);
+    if (!/^(data:image\/|https:\/\/|\/)/.test(src) || src.length > 950000)
+      return json({ error: "图片太大了或格式不对，换一张 700KB 以内的" }, 400);
+    const dupe = await env.DB.prepare(
+      "SELECT id,src,name,created_at at FROM user_stickers WHERE user_id=? AND src=?")
+      .bind(me.id, src).first().catch(() => null);
+    if (dupe) return json({ ok: true, sticker: dupe, duplicate: true });
+    const id = `stk-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    await env.DB.prepare(
+      "INSERT INTO user_stickers(id,user_id,src,name,created_at) VALUES(?,?,?,?,?)")
+      .bind(id, me.id, src, name, Date.now()).run();
+    return json({ ok: true, sticker: { id, src, name, at: Date.now() } });
+  }
+  if (req.method === "DELETE") {
+    const id = url.searchParams.get("id") || "";
+    if (!id) return json({ error: "id required" }, 400);
+    await env.DB.prepare(
+      "DELETE FROM user_stickers WHERE id=? AND user_id=?")
+      .bind(id, me.id).run();
+    return json({ ok: true });
+  }
+  return json({ error: "not found" }, 404);
+}
 async function handleDm(req, env, url) {
   const p = url.pathname;
   if (!p.startsWith("/api/dm/") || req.method === "OPTIONS") return null;
@@ -11151,7 +11202,7 @@ async function handleDm(req, env, url) {
       : "";
     const rows = (await env.DB.prepare(
       `SELECT rowid AS rid, client_id, sender_id sender, text,
-              created_at at
+              kind, meta, created_at at
        FROM dm_messages
        WHERE ((sender_id=? AND peer_id=?) OR (sender_id=? AND peer_id=?))
          ${cursor}
@@ -11167,7 +11218,9 @@ async function handleDm(req, env, url) {
       // id stays client_id (pending-bubble dedupe); cid is the
       // rowid the composite cursor compares against.
       { id: r.client_id, cid: r.rid, mine: r.sender === me.id,
-        text: r.text, at: r.at }));
+        text: r.text, kind: r.kind || "text",
+        meta: (() => { try { return r.meta ? JSON.parse(r.meta) : null; }
+          catch { return null; } })(), at: r.at }));
     // formal153: fresh peer profile (real avatar/name/badge — the
     // thread header and bubbles must not sit on a stale search
     // payload or the default face) + peerReadAt for 对方已读.
@@ -11193,7 +11246,25 @@ async function handleDm(req, env, url) {
   if (p === "/api/dm/send" && req.method === "POST") {
     const body = await req.json().catch(() => ({}));
     const peer = String(body.peer || "");
-    const text = String(body.text || "").trim();
+    const kind = ["text","sticker","image","file","location"]
+      .includes(body.kind) ? body.kind : "text";
+    const meta = body.meta && typeof body.meta === "object"
+      ? body.meta : null;
+    const metaJson = meta ? JSON.stringify(meta) : null;
+    if (metaJson && metaJson.length > 950000)
+      return json({ error: "附件太大了，换一张小一点的" }, 413);
+    if ((kind === "sticker" || kind === "image") &&
+        !/^(data:image\/|https:\/\/|\/)/.test(String(meta?.src || "")))
+      return json({ error: "图片没带上，重新选一张" }, 400);
+    if (kind === "file" && !meta?.name)
+      return json({ error: "文件没带上，重新选一个" }, 400);
+    if (kind === "location" &&
+        (!Number.isFinite(meta?.lat) || !Number.isFinite(meta?.lng)))
+      return json({ error: "位置没拿到，允许定位后再试" }, 400);
+    const summary = { sticker: "[表情]", image: "[图片]",
+      file: `[文件] ${String(meta?.name || "").slice(0, 60)}`,
+      location: "[位置]" }[kind] || "";
+    const text = String(body.text || "").trim() || summary;
     const clientId = dmIdOk(body.clientId) ? body.clientId
       : `srv-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
     if (!dmIdOk(peer) || peer === me.id) return json({ error: "peer invalid" }, 400);
@@ -11238,9 +11309,10 @@ async function handleDm(req, env, url) {
       .bind(me.id, now - 60000).first();
     if (recent.n >= SEND_PER_MIN) return json({ error: "rate limited" }, 429);
     const ins = await env.DB.prepare(
-      `INSERT INTO dm_messages(id,sender_id,peer_id,client_id,text,created_at)
-       VALUES(?,?,?,?,?,?) ON CONFLICT(sender_id,client_id) DO NOTHING`)
-      .bind(`${me.id}:${clientId}`, me.id, peer, clientId, text, now).run();
+      `INSERT INTO dm_messages(id,sender_id,peer_id,client_id,text,kind,meta,created_at)
+       VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(sender_id,client_id) DO NOTHING`)
+      .bind(`${me.id}:${clientId}`, me.id, peer, clientId, text,
+        kind, metaJson, now).run();
     const inserted = (dbChanges(ins, 1)) > 0;
     if (inserted) {
       const stmts = [env.DB.prepare(
@@ -11805,6 +11877,31 @@ async function handlePublish(req, env, url, fetchImpl, ctx) {
   // formal133 health: owner abandons a failed upload so no
   // uploading orphan row accumulates per retry. Uploading only —
   // review/approved/rejected can never be deleted through here.
+  // formal221 creator data page delete: owner only, real delete
+  // of work row + stats/events/notifications (media objects stay
+  // orphaned in storage, never referenced again).
+  const delM = p.match(/^\/api\/publish\/([\w-]+)\/delete$/);
+  if (delM && req.method === "POST") {
+    const work = await env.DB.prepare(
+      "SELECT id FROM user_works WHERE id=? AND user_id=?")
+      .bind(delM[1], me.id).first();
+    if (!work) return json({ error: "作品不存在" }, 404);
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM user_works WHERE id=? AND user_id=?")
+        .bind(delM[1], me.id),
+      env.DB.prepare("DELETE FROM work_stats WHERE work_id=?")
+        .bind(delM[1]),
+      env.DB.prepare("DELETE FROM stats_events WHERE work_id=?")
+        .bind(delM[1]),
+      env.DB.prepare("DELETE FROM notifications WHERE work_id=?")
+        .bind(delM[1]),
+    ]).catch(async () => {
+      await env.DB.prepare(
+        "DELETE FROM user_works WHERE id=? AND user_id=?")
+        .bind(delM[1], me.id).run();
+    });
+    return json({ ok: true, deleted: delM[1] });
+  }
   const abM = p.match(/^\/api\/publish\/([\w-]+)\/abandon$/);
   if (abM && req.method === "POST") {
     const r = await env.DB.prepare(
@@ -13959,6 +14056,7 @@ export default { async fetch(req, env, ctx) {
     (await handleDraftMedia(req, env, url, ctx)) ||
     (await handleSeedMedia(req, env, url, ctx)) ||
     (await handleOwnBio(req, env, url)) ||
+    (await handleStickers(req, env, url)) ||
     (await handleDm(req, env, url)) ||
     (await handleUserSearch(req, env, url)) ||
     (await handleOAuth(req, env, url, { json, authUser,
