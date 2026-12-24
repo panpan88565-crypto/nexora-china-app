@@ -1738,8 +1738,16 @@ const json = (o, status = 200) => new Response(JSON.stringify(o), { status,
 const XIAOLAN_BIO = "奈索拉官方AI助手｜精选推荐·美食金选·审核申诉·静默维护";
 const bioOf = (u) => (u?.username === "nexora_xiaolan" ||
   u?.id === "u-4ccffba0f90d") ? XIAOLAN_BIO : (u?.bio || "");
+// formal220: 小兰 avatar single truth = client bundle Muse image
+// (future B2 pointer wins client-side). The stale D1/Coritan
+// anime pointer must never leave the server on any surface
+// （主页/搜索/消息/私信 old face kept winning over the bundle).
+const isXiaolanRow = (u) => u?.username === "nexora_xiaolan" ||
+  u?.id === "u-4ccffba0f90d";
+const avatarOf = (u) => isXiaolanRow(u) ? ""
+  : (/default-avatar\./i.test(u?.avatar || "") ? "" : (u?.avatar || ""));
 const pub = (u, env = {}) => ({ id: u.id, email: u.email, name: u.name, username: u.username,
-  publicId: u.public_id, avatar: /default-avatar\./i.test(u.avatar || "") ? "" : (u.avatar || ""), // formal169 placeholder=empty
+  publicId: u.public_id, avatar: avatarOf(u), // formal169 placeholder=empty; formal220 小兰 old pointer never emitted
   backgroundUrl: u.background_url || "", bio: bioOf(u), points: u.points || 0,
   inviteCode: u.invite_code || u.username,
   ...verificationPublicFields(u),
@@ -6831,16 +6839,58 @@ async function ensureStockForUser(env, userId, now = Date.now()) {
 // (no users row) pass through unchanged.
 async function resolveAccount(env, accountId) {
   const raw = String(accountId || "");
-  if (!raw) return { id: raw, username: "", target: null };
-  const byId = await env.DB.prepare(
-    "SELECT id,name,username,role,is_minor,minor,guardian_required FROM users WHERE id=? LIMIT 1")
-    .bind(raw).first().catch(() => null);
-  if (byId) return { id: byId.id, username: byId.username || "", target: byId };
-  const byName = await env.DB.prepare(
-    "SELECT id,name,username,role,is_minor,minor,guardian_required FROM users WHERE username=? LIMIT 1")
-    .bind(raw).first().catch(() => null);
-  if (byName) return { id: byName.id, username: byName.username || "", target: byName };
-  return { id: raw, username: "", target: null };
+  if (!raw) return { id: raw, username: "", publicId: "",
+    aliases: [], target: null };
+  const cols = "id,name,username,public_id,role,is_minor,minor,guardian_required";
+  // formal220 exact resolution id -> username -> public_id (the
+  // relations list already did this; relationFor/search did not,
+  // so a public_id-keyed follow row read 已关注 not 互关）.
+  const target = await env.DB.prepare(
+      `SELECT ${cols} FROM users WHERE id=? LIMIT 1`)
+      .bind(raw).first().catch(() => null)
+    || await env.DB.prepare(
+      `SELECT ${cols} FROM users WHERE username=? LIMIT 1`)
+      .bind(raw).first().catch(() => null)
+    || await env.DB.prepare(
+      `SELECT ${cols} FROM users WHERE public_id=? LIMIT 1`)
+      .bind(raw).first().catch(() => null);
+  if (!target) return { id: raw, username: "", publicId: "",
+    aliases: [raw], target: null };
+  // Duplicate legacy rows for one person (same username/public_id,
+  // different id): every identity key is an alias, so follow rows
+  // written against any of them count toward the one relation.
+  const aliases = new Set([raw, target.id, target.username,
+    target.public_id].filter(Boolean).map(String));
+  const dup = (await env.DB.prepare(
+    `SELECT id,username,public_id FROM users
+      WHERE (username IS NOT NULL AND username=?)
+         OR (public_id IS NOT NULL AND public_id=?) LIMIT 20`)
+    .bind(target.username || "", target.public_id || "")
+    .all().catch(() => ({ results: [] }))).results || [];
+  for (const d of dup)
+    for (const v of [d.id, d.username, d.public_id])
+      if (v) aliases.add(String(v));
+  return { id: target.id, username: target.username || "",
+    publicId: target.public_id || "", aliases: [...aliases],
+    target };
+}
+// formal220: identity alias set for a known user row (viewer side
+// of a relation): id/username/public_id + duplicate-row keys.
+async function identityAliases(env, row) {
+  const out = new Set([row?.id, row?.username, row?.public_id,
+    row?.publicId].filter(Boolean).map(String));
+  if (row?.username || row?.public_id || row?.publicId) {
+    const dup = (await env.DB.prepare(
+      `SELECT id,username,public_id FROM users
+        WHERE (username IS NOT NULL AND username=?)
+           OR (public_id IS NOT NULL AND public_id=?) LIMIT 20`)
+      .bind(row.username || "", row.public_id || row.publicId || "")
+      .all().catch(() => ({ results: [] }))).results || [];
+    for (const d of dup)
+      for (const v of [d.id, d.username, d.public_id])
+        if (v) out.add(String(v));
+  }
+  return [...out];
 }
 const isMinorTarget = (t) =>
   !!(t?.is_minor || t?.minor || t?.guardian_required);
@@ -6891,19 +6941,28 @@ function seedDisplayCounts(id) {
 }
 async function relationFor(env, me, accountId) {
   await ensureNotify(env);
-  const { id, username, target } = await resolveAccount(env, accountId);
+  const { id, username, aliases, target } =
+    await resolveAccount(env, accountId);
   const seed = !target && isSeedAccountId(id);
-  const aliases = [...new Set([id, username].filter(Boolean))];
+  // formal220 mutual double-truth: BOTH directions read every
+  // identity alias (id/username/public_id/duplicate rows) on
+  // BOTH sides — one alias miss read 互关 as 已关注 on profile
+  // while search/relations said mutual. Same owner feeds
+  // profile button, search card and relations list.
+  const meAliases = await identityAliases(env, me);
   const mine = await env.DB.prepare(
-    `SELECT COUNT(*) n FROM user_follows WHERE user_id=?
+    `SELECT COUNT(*) n FROM user_follows
+     WHERE user_id IN (${meAliases.map(() => "?").join(",")})
      AND account_id IN (${aliases.map(() => "?").join(",")})`)
-    .bind(me.id, ...aliases).first().catch(() => ({ n: 0 }));
+    .bind(...meAliases, ...aliases).first().catch(() => ({ n: 0 }));
   let followsMe = false;
   if (target) {
+    const targetIds = aliases;
     const theirs = await env.DB.prepare(
-      `SELECT COUNT(*) n FROM user_follows WHERE user_id=?
-       AND account_id IN (?,?)`)
-      .bind(target.id, me.id, me.username || me.id)
+      `SELECT COUNT(*) n FROM user_follows
+       WHERE user_id IN (${targetIds.map(() => "?").join(",")})
+       AND account_id IN (${meAliases.map(() => "?").join(",")})`)
+      .bind(...targetIds, ...meAliases)
       .first().catch(() => ({ n: 0 }));
     followsMe = (theirs?.n || 0) > 0;
   } else if (seed) {
@@ -6981,6 +7040,19 @@ async function normalizeFollowAliases(env) {
          (SELECT id FROM users WHERE username=user_follows.account_id)
        WHERE account_id IN
          (SELECT username FROM users WHERE username IS NOT NULL)`).run();
+    // formal220: public_id-keyed legacy rows canonicalize the
+    // same way (dedupe first, then rewrite to users.id).
+    await env.DB.prepare(
+      `DELETE FROM user_follows WHERE account_id IN
+         (SELECT public_id FROM users WHERE public_id IS NOT NULL)
+       AND EXISTS (SELECT 1 FROM user_follows f JOIN users u
+         ON u.public_id=user_follows.account_id
+         WHERE f.user_id=user_follows.user_id AND f.account_id=u.id)`).run();
+    await env.DB.prepare(
+      `UPDATE user_follows SET account_id=
+         (SELECT id FROM users WHERE public_id=user_follows.account_id)
+       WHERE account_id IN
+         (SELECT public_id FROM users WHERE public_id IS NOT NULL)`).run();
   } catch {}
 }
 async function withdrawNotify(env, aggKey) {
@@ -9078,18 +9150,28 @@ async function handleSync(req, env, url) {
       .bind(me.id).all().catch(() => ({ results: [] }))).results || [])
       .map((r) => r.seed_id));
     const flag = (row) => {
-      const iFollow = mine.has(row.id) || (row.username && mine.has(row.username));
+      const iFollow = mine.has(row.id) || (row.username && mine.has(row.username)) ||
+        (row.publicId && mine.has(String(row.publicId)));
       const followsMe = row.seed ? seedFansMe.has(row.id) : false;
       return { ...row, iFollow: !!iFollow,
         followsMe: !!followsMe, mutual: !!(iFollow && followsMe) };
     };
-    const theyFollowMe = new Set(((await env.DB.prepare(
-      `SELECT user_id FROM user_follows WHERE account_id IN (?,?)`)
-      .bind(me.id, me.username || "").all()
-      .catch(() => ({ results: [] }))).results || []).map((r) => r.user_id));
+    const meAliases220 = await identityAliases(env, me);
+    const theyFollowMe = new Set();
+    for (const r of ((await env.DB.prepare(
+      `SELECT f.user_id, u.username, u.public_id FROM user_follows f
+         LEFT JOIN users u ON u.id=f.user_id
+        WHERE f.account_id IN (${meAliases220.map(() => "?").join(",")})`)
+      .bind(...meAliases220).all()
+      .catch(() => ({ results: [] }))).results || []))
+      for (const v of [r.user_id, r.username, r.public_id])
+        if (v) theyFollowMe.add(String(v));
     const flagReal = (row) => {
-      const iFollow = mine.has(row.id) || (row.username && mine.has(row.username));
-      const followsMe = theyFollowMe.has(row.id);
+      const iFollow = mine.has(row.id) || (row.username && mine.has(row.username)) ||
+        (row.publicId && mine.has(String(row.publicId)));
+      const followsMe = theyFollowMe.has(row.id) ||
+        (row.username && theyFollowMe.has(row.username)) ||
+        (row.publicId && theyFollowMe.has(String(row.publicId)));
       return { ...row, iFollow: !!iFollow, followsMe,
         mutual: !!(iFollow && followsMe), isMe: row.id === me.id };
     };
@@ -9103,13 +9185,19 @@ async function handleSync(req, env, url) {
             OR u.public_id=f.account_id
           WHERE f.user_id IN (${ph}) LIMIT 200`)
         .bind(...aliases).all().catch(() => ({ results: [] }))).results || [];
-      const fanIds = new Set(((await env.DB.prepare(
-        `SELECT user_id FROM user_follows WHERE account_id IN (${ph})`)
-        .bind(...aliases).all().catch(() => ({ results: [] }))).results || [])
-        .map((r) => r.user_id));
+      const fanIds = new Set();
+      for (const r of ((await env.DB.prepare(
+        `SELECT f.user_id, u.username, u.public_id FROM user_follows f
+           LEFT JOIN users u ON u.id=f.user_id
+          WHERE f.account_id IN (${ph})`)
+        .bind(...aliases).all().catch(() => ({ results: [] }))).results || []))
+        for (const v of [r.user_id, r.username, r.public_id])
+          if (v) fanIds.add(String(v));
       const seenM = new Set();
       users = folRows.filter((u) => !u.banned && !u.is_minor &&
-        fanIds.has(u.id) && !seenM.has(u.id) && seenM.add(u.id))
+        (fanIds.has(u.id) || fanIds.has(u.username) ||
+         (u.public_id && fanIds.has(String(u.public_id)))) &&
+        !seenM.has(u.id) && seenM.add(u.id))
         .map((u) => flagReal({ ...pubSearchUser(u), mutual: true }));
       const seedFanIds = new Set(((await env.DB.prepare(
         `SELECT seed_id FROM seed_follows WHERE user_id IN (${ph})
@@ -10676,7 +10764,7 @@ const isMinorRow = (u) => !!(u?.is_minor || u?.minor ||
 function pubSearchUser(u) {
   return { id: u.id, name: u.name || "奈索拉用户",
     username: u.username || "", publicId: u.public_id || "",
-    avatar: /default-avatar\./i.test(u.avatar || "") ? "" : (u.avatar || ""), backgroundUrl: publicBackgroundOf(u),
+    avatar: avatarOf(u), backgroundUrl: publicBackgroundOf(u),
     bio: bioOf(u), ...(u._oldHandle ? { matchedOldHandle: u._oldHandle } : {}),
     role: u.role || null, serverUser: true,
     ipLocation: publicIpLocation(u),
@@ -10790,18 +10878,30 @@ async function handleUserSearch(req, env, url) {
   const viewer = req.headers.get("authorization")
     ? await authUser(env, req).catch(() => null) : null;
   if (viewer && users.length) {
+    const viewerAliases = await identityAliases(env, viewer);
+    const vph = viewerAliases.map(() => "?").join(",");
     const [mine, theirs] = await Promise.all([
-      env.DB.prepare("SELECT account_id FROM user_follows WHERE user_id=?")
-        .bind(viewer.id).all().catch(() => ({ results: [] })),
-      env.DB.prepare(`SELECT user_id FROM user_follows
-        WHERE account_id IN (?,?)`)
-        .bind(viewer.id, viewer.username || "").all()
+      env.DB.prepare(`SELECT account_id FROM user_follows
+        WHERE user_id IN (${vph})`)
+        .bind(...viewerAliases).all().catch(() => ({ results: [] })),
+      env.DB.prepare(`SELECT f.user_id, u.username, u.public_id
+        FROM user_follows f LEFT JOIN users u ON u.id=f.user_id
+        WHERE f.account_id IN (${vph})`)
+        .bind(...viewerAliases).all()
         .catch(() => ({ results: [] }))]);
     const iFollow = new Set((mine.results || []).map((r) => r.account_id));
-    const followsMe = new Set((theirs.results || []).map((r) => r.user_id));
+    // formal220: followsMe by any identity key of the follower
+    // row (duplicate legacy id still counts as the same person).
+    const followsMe = new Set();
+    for (const r of theirs.results || [])
+      for (const v of [r.user_id, r.username, r.public_id])
+        if (v) followsMe.add(String(v));
     for (const u of users) {
-      u.iFollow = iFollow.has(u.id) || iFollow.has(u.username);
-      u.followsMe = followsMe.has(u.id);
+      u.iFollow = iFollow.has(u.id) || iFollow.has(u.username) ||
+        (u.publicId && iFollow.has(String(u.publicId)));
+      u.followsMe = followsMe.has(u.id) ||
+        (u.username && followsMe.has(u.username)) ||
+        (u.publicId && followsMe.has(String(u.publicId)));
       u.mutual = !!(u.iFollow && u.followsMe);
       u.isMe = u.id === viewer.id;
     }
@@ -10887,11 +10987,11 @@ function dmPeerAccount(row) {
       officialBadgeLabel: null };
   return { id, name: row.name || "奈索拉用户",
     username: row.username || "", publicId: row.public_id || "",
-    avatar: /default-avatar\./i.test(row.avatar || "") ? "" : (row.avatar || ""),
+    avatar: avatarOf(row),
     backgroundUrl: (row.is_private || row.private_account ||
       row.is_minor || row.minor || row.guardian_required)
       ? "" : (row.background_url || ""),
-    bio: row.bio || "",
+    bio: bioOf(row),
     role: row.role || null, serverUser: true,
     ...verificationPublicFields(row) };
 }
