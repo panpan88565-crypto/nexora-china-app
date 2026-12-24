@@ -248,6 +248,19 @@ async function s3Fetch(env, name, method, key,
         `SignedHeaders=${names.join(";")}, Signature=${signature}` } });
 }
 
+// formal201: surface the warehouse XML error Code (AccessDenied /
+// NoSuchBucket / InvalidAccessKeyId / SignatureDoesNotMatch ...)
+// so a failed US-warehouse upload is diagnosable from the client
+// instead of a bare 502. Code + status only, never credentials.
+async function upstreamDiag(res) {
+  let code = "";
+  try {
+    const text = await res.text();
+    code = (text.match(/<Code>([^<]{1,64})<\/Code>/) || [])[1] || "";
+  } catch {}
+  return { status: res.status, ...(code ? { upstreamCode: code } : {}) };
+}
+
 // ---- user archive mirror (B2, US) ----------------------------------
 // AES-GCM under env.USER_ARCHIVE_KEY (base64, 32 bytes, Worker secret
 // only). Object key carries a hash of the user id, never email/name.
@@ -339,8 +352,52 @@ const uploadAuthorized = (req, env) => {
     diff |= got.charCodeAt(i) ^ want.charCodeAt(i);
   return diff === 0;
 };
+// formal201: admin-only warehouse probe. Reports wired booleans
+// (secret NAMES only, never values) and, with ?write=1, a real
+// PUT+GET+DELETE round-trip on a probe object so "美国仓接通"
+// is proven by an object, not by configuration presence.
+async function handleStorageProbe(req, env, url, fetchImpl) {
+  if (url.pathname !== "/api/admin/storage-probe") return null;
+  if (req.method !== "GET") return json({ error: "not found" }, 404);
+  const me = await authUser(env, req).catch(() => null);
+  const privileged = adminSecretOk(req, env) ||
+    ["founder", "admin", "super_admin", "superadmin"]
+      .includes(String(me?.role || "").toLowerCase());
+  if (!privileged) return json({ error: "未登录" }, 401);
+  const status = providerStatus(env);
+  const out = { ok: true, providers: status,
+    archiveKeyPresent: !!env?.USER_ARCHIVE_KEY };
+  if (url.searchParams.get("write") === "1") {
+    const name = url.searchParams.get("provider") || "b2";
+    if (!PROVIDERS[name]) return json({ error: "provider 不对" }, 400);
+    const key = `users/v1/probe/${Date.now()}-${Math.random()
+      .toString(16).slice(2, 10)}.txt`;
+    const body = "nexora-storage-probe";
+    const put = await s3Fetch(env, name, "PUT", key,
+      { body, headers: { "content-type": "text/plain" }, fetchImpl })
+      .catch((e) => ({ ok: false, status: 0, _err: String(e?.message || e) }));
+    if (!put) { out.probe = { provider: name, wired: false }; return json(out); }
+    if (!put.ok) {
+      out.probe = { provider: name, wired: true, putOk: false,
+        ...(put._err ? { error: put._err } : await upstreamDiag(put)) };
+      return json(out);
+    }
+    try { await put.body?.cancel(); } catch {}
+    const get = await s3Fetch(env, name, "GET", key, { fetchImpl })
+      .catch(() => null);
+    const got = get?.ok ? await get.text().catch(() => "") : "";
+    const del = await s3Fetch(env, name, "DELETE", key, { fetchImpl })
+      .catch(() => null);
+    try { await del?.body?.cancel(); } catch {}
+    out.probe = { provider: name, wired: true, putOk: true,
+      getOk: got === body, deleteOk: !!(del && (del.ok || del.status === 404)),
+      key, size: body.length, at: Date.now() };
+  }
+  return json(out);
+}
+
 async function handleMedia(req, env, url, fetchImpl) {
-  const m = url.pathname.match(/^\/media\/([a-z]+)\/(.+)$/);
+  const m = url.pathname.match(/^\/media\/([a-z0-9]+)\/(.+)$/); // formal201: b2 has a digit; [a-z]+ made /media/b2/* dead
   if (!m || !PROVIDERS[m[1]]) return null;
   // formal193: US B2 holds user profile media. The ONLY public B2
   // route is read-only avatar/background under users/v1/profile/;
@@ -9161,11 +9218,15 @@ async function handleProfileMedia(req, env, url, ctx, fetchImpl) {
     const key = await userProfileKey(me.id, kind, now, EXT_OF[type]);
     const res = await s3Fetch(env, PROFILE_MEDIA_PROVIDER, "PUT", key, {
       body: clean, headers: { "content-type": type }, fetchImpl });
-    if (!res) return json({ error: "美国仓未接通，图没同步上，稍后再试" }, 503);
+    if (!res) return json({ error: "美国仓未接通，图没同步上，稍后再试",
+      code: "b2_not_wired" }, 503);
+    if (!res.ok) {
+      const diag = await upstreamDiag(res);
+      return json({ error: "上传到美国仓失败，图没同步上，稍后再试" +
+        (diag.upstreamCode ? `（${diag.upstreamCode}）` : ""),
+        code: "b2_put_failed", ...diag }, 502);
+    }
     try { await res.body?.cancel(); } catch {}
-    if (!res.ok)
-      return json({ error: "上传到美国仓失败，图没同步上，稍后再试",
-        status: res.status }, 502);
     const mediaUrl = `/media/b2/${key}?v=${now}`;
     await env.DB.prepare(
       `UPDATE users SET ${col}=?,${keyCol}=?,${kind}_updated_at=? ` +
@@ -9307,10 +9368,15 @@ async function handleDraftMedia(req, env, url, ctx, fetchImpl) {
       `${idx}-${now}-${pmId()}.${ext}`;
     const res = await s3Fetch(env, "b2", "PUT", key,
       { body: buf, headers: { "content-type": type }, fetchImpl });
-    if (!res) return json({ error: "美国仓未接通，草稿没备份上" }, 503);
+    if (!res) return json({ error: "美国仓未接通，草稿没备份上",
+      code: "b2_not_wired" }, 503);
+    if (!res.ok) {
+      const diag = await upstreamDiag(res);
+      return json({ error: "草稿备份到美国仓失败，稍后再试" +
+        (diag.upstreamCode ? `（${diag.upstreamCode}）` : ""),
+        code: "b2_put_failed", ...diag }, 502);
+    }
     try { await res.body?.cancel(); } catch {}
-    if (!res.ok) return json({ error: "草稿备份到美国仓失败，稍后再试",
-      status: res.status }, 502);
     const old = await env.DB.prepare(
       `SELECT object_key,version FROM draft_media
        WHERE user_id=? AND draft_id=? AND idx=?`)
@@ -12991,6 +13057,7 @@ export default { async fetch(req, env, ctx) {
   try {
   return maintenanceGate(req, env, url) ||
     (await handleHealthMaintenance(req, env, url)) ||
+    (await handleStorageProbe(req, env, url)) ||
     (await handleMedia(req, env, url)) ||
     (await handlePublish(req, env, url, undefined, ctx)) ||
     (await handleLocation(req, env, url)) ||
