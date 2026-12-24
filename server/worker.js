@@ -5228,6 +5228,12 @@ async function ensureNotify(env) {
     `CREATE TABLE IF NOT EXISTS user_follows(
       user_id TEXT,account_id TEXT,created_at INTEGER,
       PRIMARY KEY(user_id,account_id))`,
+    // formal162: server block list (was client-local only, so a
+    // blocked actor could still follow/like/comment/DM and every
+    // event notified). Canonical users.id both sides.
+    `CREATE TABLE IF NOT EXISTS user_blocks(
+      user_id TEXT NOT NULL,blocked_id TEXT NOT NULL,
+      created_at INTEGER,PRIMARY KEY(user_id,blocked_id))`,
   ];
   for (const sql of stmts)
     try { await env.DB.prepare(sql).run(); } catch {}
@@ -5494,7 +5500,8 @@ const kindOf = (w) => !w?.media_key ? "text"
 // Insert or aggregate one notification. aggKey rows accumulate
 // (等N人赞了你的作品）, bump to unread and refresh the actor.
 async function notify(env, { userId, type, actor, work,
-    text = "", commentId = "", aggKey = null, aggCount = 1, at }) {
+    text = "", commentId = "", aggKey = null, aggCount = 1, at,
+    aggReset = false }) {
   if (!userId || (actor && actor.id === userId)) return null;
   const now = at || Date.now();
   const row = { id: nid(), user_id: userId, type,
@@ -5506,12 +5513,15 @@ async function notify(env, { userId, type, actor, work,
     agg_key: aggKey, agg_count: Math.max(1, aggCount),
     created_at: now, updated_at: now };
   const bumpAgg = async () => {
+    // formal162 aggReset: per-actor real-event rows reset to 1 on
+    // re-like/re-follow instead of inflating 等N人 with one person.
     await env.DB.prepare(
-      `UPDATE notifications SET agg_count=agg_count+?,actor_id=?,
-       actor_name=?,actor_region=?,is_seed=?,read_at=NULL,
-       updated_at=? WHERE agg_key=?`)
+      `UPDATE notifications SET agg_count=${aggReset ? "?" : "agg_count+?"},
+       actor_id=?,actor_name=?,actor_region=?,is_seed=?,read_at=NULL,
+       text=?,comment_id=?,updated_at=? WHERE agg_key=?`)
       .bind(row.agg_count, row.actor_id, row.actor_name,
-        row.actor_region, row.is_seed, now, aggKey).run();
+        row.actor_region, row.is_seed, row.text, row.comment_id,
+        now, aggKey).run();
     const old = await env.DB.prepare(
       "SELECT id FROM notifications WHERE agg_key=?").bind(aggKey).first();
     return old?.id || row.id;
@@ -6287,6 +6297,65 @@ async function ensureStockForUser(env, userId, now = Date.now()) {
   }
   return done;
 }
+// ---- formal162 identity/block helpers (sole owner) ----------
+// Follow rows historically stored whatever the client sent: search
+// sent users.id (u-…), feed authorAccount sent username. Same
+// person, two keys: mutual JOIN (account_id=user_id) never matched
+// username rows, DM follow-first missed, fans double-counted when
+// both existed. Canonical = users.id for real accounts; seed ids
+// (no users row) pass through unchanged.
+async function resolveAccount(env, accountId) {
+  const raw = String(accountId || "");
+  if (!raw) return { id: raw, username: "", target: null };
+  const byId = await env.DB.prepare(
+    "SELECT id,name,username,role,is_minor,minor,guardian_required FROM users WHERE id=? LIMIT 1")
+    .bind(raw).first().catch(() => null);
+  if (byId) return { id: byId.id, username: byId.username || "", target: byId };
+  const byName = await env.DB.prepare(
+    "SELECT id,name,username,role,is_minor,minor,guardian_required FROM users WHERE username=? LIMIT 1")
+    .bind(raw).first().catch(() => null);
+  if (byName) return { id: byName.id, username: byName.username || "", target: byName };
+  return { id: raw, username: "", target: null };
+}
+const isMinorTarget = (t) =>
+  !!(t?.is_minor || t?.minor || t?.guardian_required);
+async function isBlocked(env, blockerId, blockedId) {
+  if (!blockerId || !blockedId || blockerId === blockedId) return false;
+  try {
+    await ensureNotify(env);
+    const r = await env.DB.prepare(
+      "SELECT 1 x FROM user_blocks WHERE user_id=? AND blocked_id=?")
+      .bind(blockerId, blockedId).first();
+    return !!r;
+  } catch { return false; }
+}
+// One-time-in-effect alias migration, idempotent and cheap on the
+// small follows table: drop username rows that duplicate a
+// canonical row, then rewrite remaining username rows to users.id.
+async function normalizeFollowAliases(env) {
+  try {
+    await ensureNotify(env);
+    await env.DB.prepare(
+      `DELETE FROM user_follows WHERE account_id IN
+         (SELECT username FROM users WHERE username IS NOT NULL)
+       AND EXISTS (SELECT 1 FROM user_follows f JOIN users u
+         ON u.username=user_follows.account_id
+         WHERE f.user_id=user_follows.user_id AND f.account_id=u.id)`).run();
+    await env.DB.prepare(
+      `UPDATE user_follows SET account_id=
+         (SELECT id FROM users WHERE username=user_follows.account_id)
+       WHERE account_id IN
+         (SELECT username FROM users WHERE username IS NOT NULL)`).run();
+  } catch {}
+}
+async function withdrawNotify(env, aggKey) {
+  if (!aggKey) return;
+  try {
+    await ensureNotify(env);
+    await env.DB.prepare("DELETE FROM notifications WHERE agg_key=?")
+      .bind(aggKey).run();
+  } catch {}
+}
 // ---- Real-user events (same pipeline as seed events) ----------
 async function notifyRealEvent(env, { actor, type, workId,
     text = "", commentId = "", replyTo = "", on = true }) {
@@ -6306,10 +6375,15 @@ async function notifyRealEvent(env, { actor, type, workId,
       await bumpStats(env, work,
         { [kind + "s"]: on ? 1 : -1, realBoost: on ? 0.04 : -0.02 }, now)
         .catch(() => {});
-      if (on) await notify(env, { userId: work.user_id, type: kind,
-        actor: me, work,
-        aggKey: `${work.user_id}:${kind}:${work.id}:r${Math.floor(now / 1800e3)}`,
-        at: now });
+      // formal162: per-actor aggKey (was 30-min bucket: same actor
+      // re-liking inflated 等N人， unlike never withdrew). Heat and
+      // share share the likes bucket/type but keep distinct keys.
+      const aggKey = `${work.user_id}:${type}:${work.id}:a${actor.id}`;
+      if (on) {
+        if (!(await isBlocked(env, work.user_id, actor.id)))
+          await notify(env, { userId: work.user_id, type: kind,
+            actor: me, work, aggKey, aggReset: true, at: now });
+      } else await withdrawNotify(env, aggKey);
     }
     return work;
   }
@@ -6317,28 +6391,36 @@ async function notifyRealEvent(env, { actor, type, workId,
     await bumpStats(env, work,
       { [type === "comment" ? "comments" : "danmaku"]: 1,
         realBoost: 0.1 }, now).catch(() => {});
-    if (work.user_id !== actor.id)
-      await notify(env, { userId: work.user_id, type, actor: me,
-        work, text, commentId, at: now });
-    // Reply -> notify the original commenter (real users only).
+    // formal162: one notification per recipient per post — replying
+    // to the author used to double-notify (work comment + reply),
+    // and @author added a third. Reply text wins for that person.
+    const notified = new Set();
+    const sendOnce = async (userId, ntype, ntext) => {
+      if (!userId || userId === actor.id || notified.has(userId)) return;
+      if (await isBlocked(env, userId, actor.id)) return;
+      notified.add(userId);
+      await notify(env, { userId, type: ntype, actor: me, work,
+        text: ntext, commentId, at: now });
+    };
+    let replyAuthor = "";
     if (replyTo) {
       const orig = await env.DB.prepare(
         `SELECT user_id FROM sync_posts
-         WHERE id=? OR client_id=? LIMIT 1`)
-        .bind(replyTo, replyTo).first().catch(() => null);
-      if (orig?.user_id && orig.user_id !== actor.id &&
-          !String(orig.user_id).startsWith("seed-"))
-        await notify(env, { userId: orig.user_id, type: "comment",
-          actor: me, work, text: `回复：${text}`, commentId, at: now });
+         WHERE item_key=? AND (id=? OR client_id=?) LIMIT 1`)
+        .bind(workId, replyTo, replyTo).first().catch(() => null);
+      if (orig?.user_id && !String(orig.user_id).startsWith("seed-"))
+        replyAuthor = orig.user_id;
     }
-    // @mention -> notify that user.
-    for (const m of String(text).matchAll(/@([\w\u4e00-\u9fa5-]{2,24})/g)) {
+    if (replyAuthor) await sendOnce(replyAuthor, "comment", `回复：${text}`);
+    if (work.user_id !== actor.id)
+      await sendOnce(work.user_id, type, text);
+    // @mention -> notify that user (usernames may contain dots).
+    for (const m of String(text).matchAll(/@([\w.\u4e00-\u9fa5-]{2,24})/g)) {
+      const handle = m[1].replace(/\.+$/, "");
       const u = await env.DB.prepare(
         "SELECT id FROM users WHERE username=? OR name=? LIMIT 1")
-        .bind(m[1], m[1]).first().catch(() => null);
-      if (u?.id && u.id !== actor.id)
-        await notify(env, { userId: u.id, type: "mention",
-          actor: me, work, text, commentId, at: now });
+        .bind(handle, handle).first().catch(() => null);
+      if (u?.id) await sendOnce(u.id, "mention", text);
     }
     return work;
   }
@@ -6346,16 +6428,37 @@ async function notifyRealEvent(env, { actor, type, workId,
 }
 async function notifyFollow(env, actor, accountId, on = true) {
   await ensureNotify(env);
-  if (!actor || !accountId || accountId === actor.id) return null;
-  const target = await env.DB.prepare(
-    "SELECT id,name,username FROM users WHERE id=? OR username=? LIMIT 1")
-    .bind(accountId, accountId).first().catch(() => null);
+  if (!actor || !accountId) return null;
+  const { target } = await resolveAccount(env, accountId);
   if (!target || target.id === actor.id) return null; // seed/official
-  if (on) await notify(env, { userId: target.id, type: "follow",
-    actor: { id: actor.id, name: actor.name || "奈索拉用户" },
-    work: null, aggKey: `${target.id}:follow:${actor.id}` });
-  await recordEvent(env, target.id, null, "follow", on ? 1 : 0, Date.now());
+  const aggKey = `${target.id}:follow:${actor.id}`;
+  if (on) {
+    if (!(await isBlocked(env, target.id, actor.id)))
+      await notify(env, { userId: target.id, type: "follow",
+        actor: { id: actor.id, name: actor.name || "奈索拉用户" },
+        work: null, aggKey, aggReset: true });
+  } else await withdrawNotify(env, aggKey); // formal162 取关撤通知
+  await recordEvent(env, target.id, null, "follow", on ? 1 : -1, Date.now());
   return target;
+}
+// formal162 comment-like: react itemKey comment:<id> used to hit
+// workOf() -> null, so the comment author never heard. Notify the
+// author (likes bucket), withdraw on unlike, never self-notify.
+async function notifyCommentLike(env, { actor, post, on = true }) {
+  await ensureNotify(env);
+  if (!actor || !post?.user_id || post.user_id === actor.id) return null;
+  if (String(post.user_id).startsWith("seed-")) return null;
+  const aggKey = `${post.user_id}:commentlike:${post.id}:a${actor.id}`;
+  if (!on) { await withdrawNotify(env, aggKey); return post; }
+  if (await isBlocked(env, post.user_id, actor.id)) return post;
+  const work = await workOf(env, post.item_key) ||
+    { id: post.item_key, title: "", user_id: post.user_id };
+  await notify(env, { userId: post.user_id, type: "like",
+    actor: { id: actor.id, name: actor.name || "奈索拉用户",
+      region: actor.region || "" },
+    work, text: "赞了你的评论", commentId: post.id,
+    aggKey, aggReset: true });
+  return post;
 }
 
 
@@ -6438,6 +6541,8 @@ const NOTIFY_TAB_TYPES = {
 const TAB_TYPES = NOTIFY_TAB_TYPES;
 const notifRow = (r) => ({ id: r.id, type: r.type,
   actorId: r.actor_id, actorName: r.actor_name,
+  actorAvatar: r.actor_avatar || "",
+  actorUsername: r.actor_username || "",
   actorRegion: r.actor_region || "", isSeed: !!r.is_seed,
   workId: r.work_id, workTitle: r.work_title,
   workThumb: r.work_thumb, workKind: r.work_kind,
@@ -6516,6 +6621,13 @@ async function handleNotify(req, env, url, ctx) {
       out[tab] = types.reduce((a, t) => a + (byType[t] || 0), 0);
       total += out[tab];
     }
+    // formal162: DM unread joins the bottom-tab badge (was
+    // interaction-only, so a new 私信 never lit 消息）.
+    const dmRow = await env.DB.prepare(
+      "SELECT COALESCE(SUM(unread_count),0) n FROM dm_conversations WHERE user_id=?")
+      .bind(me.id).first().catch(() => null);
+    out.dm = dmRow?.n || 0;
+    total += out.dm;
     return json({ ok: true, unread: { ...out, total } });
   }
   if (p === "/api/notify/read" && req.method === "POST") {
@@ -6550,13 +6662,14 @@ async function handleNotify(req, env, url, ctx) {
          w.provider,w.media_type
          FROM sync_posts sp LEFT JOIN user_works w ON w.id=sp.item_key
          WHERE sp.user_id=? AND sp.kind='comment'
+           AND sp.deleted_at IS NULL
          ${before ? "AND sp.created_at<?" : ""}
          ORDER BY sp.created_at DESC LIMIT ?`)
         .bind(...[me.id, ...(before ? [before] : []), limit]).all()
         .catch(() => ({ results: [] }))).results || [];
       const tot = await env.DB.prepare(
         `SELECT COUNT(*) t FROM sync_posts
-         WHERE user_id=? AND kind='comment'`)
+         WHERE user_id=? AND kind='comment' AND deleted_at IS NULL`)
         .bind(me.id).first().catch(() => null);
       return json({ ok: true, tab, sub, items: rows.map((r) => ({
         id: r.id, type: "sent_comment", actorId: me.id,
@@ -6571,13 +6684,16 @@ async function handleNotify(req, env, url, ctx) {
       types = sub === "danmaku" ? ["danmaku"]
         : sub === "mentions" ? ["mention"] : ["comment", "mention"];
     const rows = (await env.DB.prepare(
-      `SELECT id,type,actor_id,actor_name,actor_region,is_seed,
-       work_id,work_title,work_thumb,work_kind,comment_id,text,
-       agg_key,agg_count,read_at,created_at,updated_at
-       FROM notifications WHERE user_id=?
-       AND type IN (${types.map(() => "?").join(",")})
-       ${before ? "AND updated_at<?" : ""}
-       ORDER BY updated_at DESC LIMIT ?`)
+      `SELECT n.id,n.type,n.actor_id,n.actor_name,n.actor_region,
+       n.is_seed,n.work_id,n.work_title,n.work_thumb,n.work_kind,
+       n.comment_id,n.text,n.agg_key,n.agg_count,n.read_at,
+       n.created_at,n.updated_at,
+       u.avatar actor_avatar,u.username actor_username
+       FROM notifications n LEFT JOIN users u ON u.id=n.actor_id
+       WHERE n.user_id=?
+       AND n.type IN (${types.map(() => "?").join(",")})
+       ${before ? "AND n.updated_at<?" : ""}
+       ORDER BY n.updated_at DESC LIMIT ?`)
       .bind(...[me.id, ...types, ...(before ? [before] : []), limit])
       .all().catch(() => ({ results: [] }))).results || [];
     // formal135: header total is the count-domain SUM(agg_count)
@@ -7380,8 +7496,25 @@ async function handleSync(req, env, url) {
             surface: e.kind, text }).catch(() => {});
         continue;
       }
-      if (!gateCache.has(e.itemKey))
-        gateCache.set(e.itemKey, await workVisible(env, e.itemKey, me));
+      if (!gateCache.has(e.itemKey)) {
+        let visible = await workVisible(env, e.itemKey, me);
+        // formal162: work author blocked me -> comment/danmaku do
+        // not land and never notify (generic rejection, block state
+        // itself is not disclosed).
+        if (visible) {
+          const w = await env.DB.prepare(
+            "SELECT user_id FROM user_works WHERE id=?")
+            .bind(e.itemKey).first().catch(() => null);
+          if (w?.user_id && w.user_id !== me.id &&
+              await isBlocked(env, w.user_id, me.id)) visible = "blocked";
+        }
+        gateCache.set(e.itemKey, visible);
+      }
+      if (gateCache.get(e.itemKey) === "blocked") {
+        rejected.push({ id: e.id, error: "content_blocked",
+          category: "restricted", message: "暂时不能在这个作品下互动" });
+        continue;
+      }
       if (!gateCache.get(e.itemKey)) { acked.push(e.id); continue; }
       fresh.push(e);
       stmts.push(env.DB.prepare(
@@ -7464,11 +7597,11 @@ async function handleSync(req, env, url) {
         .catch(() => null);
       if (dbChanged(r)) childDeleted++;
     }
-    // Withdraw unread notifications for the deleted rows (read
-    // ones stay as history); schema-adaptive.
+    // formal162 删评论撤通知： read rows go too (a deleted comment
+    // must not keep greeting its author in 互动消息）.
     for (const cid of [row.id, ...children.map((c) => c.id)])
       try { await env.DB.prepare(
-        "DELETE FROM notifications WHERE comment_id=? AND read_at IS NULL")
+        "DELETE FROM notifications WHERE comment_id=?")
         .bind(cid).run(); } catch {}
     // Keep work_stats aggregate in step (counts endpoint itself
     // is derived from sync_posts rows and filters deleted).
@@ -7541,8 +7674,43 @@ async function handleSync(req, env, url) {
     const body = await req.json().catch(() => ({}));
     if (!REACT_KINDS.has(body.kind) || !syncIdOk(body.itemKey))
       return json({ error: "kind/itemKey invalid" }, 400);
+    // formal162 comment-like: itemKey comment:<clientOrServerId>.
+    // Unknown/seed comment = ok no-op (client must not queue an
+    // intent that can never land); real author gets notified.
+    if (body.itemKey.startsWith("comment:")) {
+      const cid = body.itemKey.slice(8);
+      const post = await env.DB.prepare(
+        `SELECT id,user_id,item_key,kind FROM sync_posts
+         WHERE (id=? OR client_id=?) AND kind='comment'
+           AND deleted_at IS NULL LIMIT 1`)
+        .bind(cid, cid).first().catch(() => null);
+      if (!post) return json({ ok: true, kind: body.kind,
+        on: !!body.on, ignored: true });
+      const r = body.on
+        ? await env.DB.prepare(
+            `INSERT INTO sync_reactions(user_id,item_key,kind,created_at)
+             VALUES(?,?,?,?) ON CONFLICT(user_id,item_key,kind) DO NOTHING`)
+            .bind(me.id, `comment:${post.id}`, body.kind, Date.now()).run()
+        : await env.DB.prepare(
+            `DELETE FROM sync_reactions WHERE user_id=? AND kind=?
+             AND item_key IN (?,?)`)
+            .bind(me.id, body.kind, `comment:${post.id}`,
+              body.itemKey).run();
+      if (dbChanged(r) && body.kind === "like")
+        await notifyCommentLike(env, { actor: me, post, on: !!body.on });
+      return json({ ok: true, kind: body.kind, on: !!body.on });
+    }
     if (!(await workVisible(env, body.itemKey, me)))
       return json({ error: "作品不存在" }, 404);
+    // formal162: author blocked me -> reactions do not land.
+    if (body.on) {
+      const w = await env.DB.prepare(
+        "SELECT user_id FROM user_works WHERE id=?")
+        .bind(body.itemKey).first().catch(() => null);
+      if (w?.user_id && w.user_id !== me.id &&
+          await isBlocked(env, w.user_id, me.id))
+        return json({ error: "暂时不能互动" }, 403);
+    }
     // formal133: notify/count ONLY on a real state change — replayed
     // on:true used to bump likes/heat/notifications every call.
     const r = body.on
@@ -7565,28 +7733,99 @@ async function handleSync(req, env, url) {
     const me = await authUser(env, req);
     if (!me) return json({ error: "未登录" }, 401);
     const body = await req.json().catch(() => ({}));
-    if (!syncIdOk(body.accountId) || body.accountId === me.id ||
-        body.accountId === me.username)
+    if (!syncIdOk(body.accountId)) return json({ error: "accountId invalid" }, 400);
+    await normalizeFollowAliases(env);
+    // formal162 canonical id: username in, users.id stored — the
+    // 创始人/小兰 split (feed sent username, search sent u-…) made
+    // mutual read 0 and DM follow-first miss.
+    const { id: accountId, username, target } =
+      await resolveAccount(env, body.accountId);
+    if (accountId === me.id || body.accountId === me.username)
       return json({ error: "accountId invalid" }, 400);
-    const r = body.on
-      ? await env.DB.prepare(
-          `INSERT INTO user_follows(user_id,account_id,created_at) VALUES(?,?,?)
-           ON CONFLICT(user_id,account_id) DO NOTHING`)
-          .bind(me.id, body.accountId, Date.now()).run()
-      : await env.DB.prepare(
+    if (body.on && target) {
+      if (isMinorTarget(target))
+        return json({ error: "该账号受未成年保护", code: "minor_protected" }, 403);
+      if (await isBlocked(env, target.id, me.id) ||
+          await isBlocked(env, me.id, target.id))
+        return json({ error: "暂时不能关注" }, 403);
+    }
+    const aliases = [...new Set([accountId, username,
+      body.accountId].filter(Boolean))];
+    const before = await env.DB.prepare(
+      `SELECT COUNT(*) n FROM user_follows WHERE user_id=?
+       AND account_id IN (${aliases.map(() => "?").join(",")})`)
+      .bind(me.id, ...aliases).first().catch(() => ({ n: 0 }));
+    const existed = (before?.n || 0) > 0;
+    if (body.on) {
+      await env.DB.prepare(
+        `INSERT INTO user_follows(user_id,account_id,created_at) VALUES(?,?,?)
+         ON CONFLICT(user_id,account_id) DO NOTHING`)
+        .bind(me.id, accountId, Date.now()).run();
+      // Drop any legacy alias rows for the same person.
+      for (const a of aliases.filter((x) => x !== accountId))
+        await env.DB.prepare(
           "DELETE FROM user_follows WHERE user_id=? AND account_id=?")
-          .bind(me.id, body.accountId).run();
+          .bind(me.id, a).run().catch(() => {});
+    } else {
+      for (const a of aliases)
+        await env.DB.prepare(
+          "DELETE FROM user_follows WHERE user_id=? AND account_id=?")
+          .bind(me.id, a).run().catch(() => {});
+    }
     const f = await env.DB.prepare(
-      "SELECT COUNT(*) n FROM user_follows WHERE account_id=?")
-      .bind(body.accountId).first();
-    if (dbChanged(r))
-      await notifyFollow(env, me, body.accountId, !!body.on);
-    return json({ ok: true, accountId: body.accountId, on: !!body.on, followers: f.n });
+      `SELECT COUNT(DISTINCT user_id) n FROM user_follows
+       WHERE account_id IN (${aliases.map(() => "?").join(",")})`)
+      .bind(...aliases).first().catch(() => ({ n: 0 }));
+    // Notify only on a real transition (alias migration of an
+    // existing follow is not a new fan; unfollow withdraws).
+    if (!!body.on !== existed)
+      await notifyFollow(env, me, accountId, !!body.on);
+    return json({ ok: true, accountId, on: !!body.on,
+      followers: f?.n || 0 });
+  }
+
+  // formal162 server block list: canonical ids, blocking also
+  // severs follows both ways so counts/mutual reconcile at once.
+  if (p === "/api/sync/block" && req.method === "POST") {
+    const me = await authUser(env, req);
+    if (!me) return json({ error: "未登录" }, 401);
+    const body = await req.json().catch(() => ({}));
+    if (!syncIdOk(body.accountId)) return json({ error: "accountId invalid" }, 400);
+    await ensureNotify(env);
+    const { id: accountId, username, target } =
+      await resolveAccount(env, body.accountId);
+    if (!target || accountId === me.id)
+      return json({ ok: true, accountId, on: !!body.on, ignored: true });
+    if (body.on) {
+      await env.DB.prepare(
+        `INSERT INTO user_blocks(user_id,blocked_id,created_at)
+         VALUES(?,?,?) ON CONFLICT(user_id,blocked_id) DO NOTHING`)
+        .bind(me.id, accountId, Date.now()).run();
+      const aliases = [...new Set([accountId, username].filter(Boolean))];
+      for (const a of aliases) {
+        await env.DB.prepare(
+          "DELETE FROM user_follows WHERE user_id=? AND account_id=?")
+          .bind(me.id, a).run().catch(() => {});
+        await env.DB.prepare(
+          "DELETE FROM user_follows WHERE user_id=? AND account_id=?")
+          .bind(accountId, a === accountId ? me.id : me.username)
+          .run().catch(() => {});
+      }
+      await notifyFollow(env, me, accountId, false);
+      await notifyFollow(env,
+        { id: accountId, name: target.name }, me.id, false);
+    } else {
+      await env.DB.prepare(
+        "DELETE FROM user_blocks WHERE user_id=? AND blocked_id=?")
+        .bind(me.id, accountId).run();
+    }
+    return json({ ok: true, accountId, on: !!body.on });
   }
 
   if (p === "/api/sync/state" && req.method === "GET") {
     const me = await authUser(env, req);
     if (!me) return json({ error: "未登录" }, 401);
+    await normalizeFollowAliases(env);
     const reacts = (await env.DB.prepare(
       "SELECT item_key,kind FROM sync_reactions WHERE user_id=?")
       .bind(me.id).all()).results;
@@ -8653,6 +8892,14 @@ const dmIdOk = (s) => typeof s === "string" && s.length >= 1 && s.length <= 128 
   !/[\s\x00-\x1f]/.test(s);
 
 async function allowed(env, me, peer) {
+  const base = peer.startsWith("room-") ? peer.slice(5) : peer;
+  // formal162: block beats every allow path incl. official —
+  // either side blocked -> no DM (existing thread too).
+  const blocked = await env.DB.prepare(
+    `SELECT COUNT(*) n FROM user_blocks
+     WHERE (user_id=? AND blocked_id=?) OR (user_id=? AND blocked_id=?)`)
+    .bind(me.id, base, base, me.id).first().catch(() => ({ n: 0 }));
+  if (blocked?.n) return false;
   if (DM_OFFICIALS.includes(peer)) return true;
   // formal148: a real official-verified account （小兰 nexora_xiaolan)
   // is DM-able before following, same rule as the seed officials —
@@ -8661,11 +8908,15 @@ async function allowed(env, me, peer) {
     "SELECT id FROM users WHERE id=? AND official_verified_at IS NOT NULL")
     .bind(peer).first().catch(() => null);
   if (official) return true;
-  const base = peer.startsWith("room-") ? peer.slice(5) : peer;
+  // follow row may be legacy username alias, accept both keys.
+  const peerUser = await env.DB.prepare(
+    "SELECT username FROM users WHERE id=?").bind(base)
+    .first().catch(() => null);
   const row = await env.DB.prepare(
-    `SELECT (SELECT COUNT(*) FROM user_follows WHERE user_id=? AND account_id=?) f,
+    `SELECT (SELECT COUNT(*) FROM user_follows WHERE user_id=?
+              AND account_id IN (?,?)) f,
             (SELECT COUNT(*) FROM dm_conversations WHERE user_id=? AND peer_id=? AND last_at>0) c`)
-    .bind(me.id, base, me.id, peer).first();
+    .bind(me.id, base, peerUser?.username || base, me.id, peer).first();
   return row.f > 0 || row.c > 0;
 }
 
@@ -9060,7 +9311,8 @@ const workRow = (r) => {
   return {
     id: r.id, title: r.title, desc: r.desc, topic: r.topic,
     tags: safeJsonArr(r.tags), author: r.author,
-    authorId: r.author_id, provider: r.provider,
+    authorId: r.author_id, authorUserId: r.author_user_id || r.user_id || null,
+    provider: r.provider,
     authorVerification: verificationPublicFields({
       verified_at: r.author_selfie_at,
       official_verified_at: r.author_official_at,
@@ -9109,7 +9361,7 @@ const WORK_COLS = `w.id,w.title,w.desc,w.topic,w.tags,w.media_key,
   s.exposures stats_exposures,s.completes stats_completes,
   s.follows_gained stats_follows,s.heat stats_heat,
   s.level stats_level,s.state stats_state,
-  u.name author,u.username author_id,
+  u.name author,u.username author_id,u.id author_user_id,
   u.verified_at author_selfie_at,
   u.official_verified_at author_official_at,
   u.official_badge_label author_official_label`;
