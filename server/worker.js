@@ -1476,6 +1476,7 @@ function createOfficialVerificationHandler({ authUser } = {}) {
 
 
 
+
 const enc = new TextEncoder();
 const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, "0")).join("");
 const sha256 = async s => hex(await crypto.subtle.digest("SHA-256", enc.encode(s)));
@@ -1684,7 +1685,13 @@ async function saveArchive(env, user, archive) {
 async function syncProfile(env, user, archive) {
   const st = archive?.settings || {};
   const name = String(st.name || "").slice(0, 24);
-  const bio = String(st.bio || "").slice(0, 80);
+  // formal158: bio single rule with seeds (validateBio in
+  // moderation.js: <=120 chars, <=2 breaks, no contact diversion,
+  // no impersonation). An invalid archive bio never overwrites
+  // the server bio; empty keeps the old keep-existing behaviour.
+  const bioCheck = validateBio(st.bio || "",
+    { allowOfficial: !!user.official_verified_at });
+  const bio = bioCheck.ok ? bioCheck.bio : "";
   // formal155: username is owned ONLY by profile-media rename
   // (unique claim/reserved/cooldown/old-handle reserve). The old
   // archive-settings mirror here bypassed all of that — deleted.
@@ -3990,6 +3997,44 @@ const r = modResult(top.verdict, top.category,
 top.variant && top.variant!== "exact" &&!top.ruleId.endsWith(top.variant)
 ? `${top.ruleId}-${top.variant}`: top.ruleId);
 return r;
+}
+// ---- Bio / 个性签名 validation (formal158, sole owner) -----------
+// Same rule for real users and seed accounts （创始人 2026-12-24:
+// 种子也可以更换个性签名，与真人一样）: <=120 chars, <=2 line
+// breaks, lexicon/dialect checkText (formal151 joins checkText, so
+// dialect terms are covered by construction), no links/contact
+// diversion, no impersonating 官方/创始人/小兰. Empty = restore
+// default (caller stores NULL / ""). allowOfficial is ONLY for the
+// verified official AI account's own bio （小兰简介含「官方AI助手」);
+// seed bios and ordinary users never get it.
+const BIO_MAX_CHARS = 120;
+const BIO_MAX_BREAKS = 2;
+const BIO_CONTACT_RE = /(https?:\/\/|www\.|[a-z0-9-]+\.(com|cn|net|org|xyz|top|io|me|cc|vip)\b|[^\s@]+@[^\s@]+\.[a-z]{2,}|1[3-9]\d{9}|\b\d{5,11}\s*(qq|QQ)|(?:qq|QQ|微信|vx|VX|v信|威信|电报|telegram|tg|whatsapp|line)\s*[:：]?\s*[a-zA-Z0-9_-]{4,})/i;
+const BIO_IMPERSONATE_RE = /(奈索拉官方|官方账号|官方客服|官方助手|官方AI|平台官方|创始人|小兰|nexora\s*official|official\s*account|founder|admin|administrator|管理员)/i;
+function validateBio(raw, { allowOfficial = false } = {}) {
+  const bio = String(raw ?? "").replace(/\r\n?/g, "\n")
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "")
+    .split("\n").map((l) => l.trim()).join("\n").trim();
+  if (!bio) return { ok: true, bio: "" };
+  if ([...bio].length > BIO_MAX_CHARS)
+    return { ok: false, code: "bio_too_long",
+      error: `个性签名最多 ${BIO_MAX_CHARS} 字` };
+  if ((bio.match(/\n/g) || []).length > BIO_MAX_BREAKS)
+    return { ok: false, code: "bio_too_many_lines",
+      error: `个性签名最多换行 ${BIO_MAX_BREAKS} 次` };
+  if (BIO_CONTACT_RE.test(bio))
+    return { ok: false, code: "bio_contact",
+      error: "个性签名不能放链接或联系方式引流" };
+  if (!allowOfficial && BIO_IMPERSONATE_RE.test(bio))
+    return { ok: false, code: "bio_impersonate",
+      error: "个性签名不能冒充官方、创始人或小兰" };
+  try {
+    const v = checkText({ surface: "bio", text: bio });
+    if (v.verdict === "block" || v.verdict === "suspect")
+      return { ok: false, code: "bio_blocked",
+        error: "个性签名含违规表达，换一句吧" };
+  } catch { /* lexicon failure must not brick profile edits */ }
+  return { ok: true, bio };
 }
 // ---- Bloom precheck pack (client hint only, no plaintext) -------
 const BLOOM_PARAMS = { m: 131072, k: 4};
@@ -7959,6 +8004,428 @@ const isPrivateRow = (u) => !!(u?.is_private ||
 const publicBackgroundOf = (u) =>
   isPrivateRow(u) ? "" : (u?.background_url || "");
 
+// ===== src/seed-media.js =====
+// Seed profile media + bio: sole server owner (formal158).
+// Founder rulings 2026-12-24: seed accounts get the SAME avatar /
+// background / 个性签名 rights as real users, mutually reusable and
+// switchable — but ONLY 小兰 may operate them. Write permission is
+// a single-owner check: username=nexora_xiaolan AND role=admin AND
+// official_verified_at set, all read from the server users row via
+// the session (client-sent official/admin fields are never read).
+// Founder account, ordinary users, seed sessions and other admins
+// all get 403; the client shows no seed-edit entry to anyone else.
+// No daily backdoor: if 小兰's account is locked, recovery is
+// founder-authorized reset of 小兰's login, then she edits again.
+//
+// Seeds have no login session and cannot self-edit. Registry rows
+// override the deterministic local defaults (DiceBear face /
+// gradient / stock bio) only where set; empty = default, so the
+// existing 3000 seeds are untouched until an explicit ops action.
+// Every change is audited (updatedBy is always nexora_xiaolan,
+// with before/after summaries). Seeds stay internally marked
+// seed:true, never get official/selfie badges from anything here.
+// Images ride the formal155 chain: same sniff/EXIF-strip/size
+// limits, same covers warehouse prefix, same moderation_queue
+// review enqueue. Assets form a shared pool: one asset may dress
+// many seeds, random assignment prefers least-used assets so the
+// feed does not turn into one repeated face.
+
+
+
+
+
+const SEED_MEDIA_OWNER = "nexora_xiaolan";
+const SEED_EXT_OF = { "image/jpeg": "jpg", "image/png": "png",
+  "image/webp": "webp" };
+
+// Seed ids: deterministic seeduser-0..2999 plus named seed creators
+// (seed-<name> from authorAccount). Official/content accounts
+// (nexora-*, bot-*, assistant) are NOT seeds and are rejected, so
+// this registry can never dress an official account.
+function isSeedId(id) {
+  const s = String(id || "");
+  const m = /^seeduser-(\d{1,4})$/.exec(s);
+  if (m) return Number(m[1]) < 3000;
+  return /^seed-[^\s/]{1,60}$/.test(s) && !s.startsWith("seeduser-");
+}
+
+// The one write-permission owner. All three facts come from the
+// server-side users row behind the session token.
+function isSeedMediaOwner(me) {
+  return !!me && me.username === SEED_MEDIA_OWNER &&
+    String(me.role || "").trim().toLowerCase() === "admin" &&
+    !!me.official_verified_at;
+}
+
+const smEnsured = new WeakSet();
+async function ensureSeedMediaSchema(env) {
+  if (!env?.DB || smEnsured.has(env.DB)) return;
+  const stmts = [
+    `CREATE TABLE IF NOT EXISTS seed_profile_media(
+      seed_id TEXT PRIMARY KEY, avatar_url TEXT, avatar_key TEXT,
+      background_url TEXT, background_key TEXT, bio TEXT,
+      updated_at INTEGER, updated_by TEXT)`,
+    `CREATE TABLE IF NOT EXISTS seed_media_assets(
+      id TEXT PRIMARY KEY, kind TEXT NOT NULL, url TEXT, key TEXT,
+      text TEXT, created_by TEXT, created_at INTEGER)`,
+    `CREATE TABLE IF NOT EXISTS seed_media_audit(
+      id TEXT PRIMARY KEY, seed_id TEXT, action TEXT, detail TEXT,
+      actor TEXT, created_at INTEGER)`,
+  ];
+  for (const sql of stmts)
+    try { await env.DB.prepare(sql).run(); } catch {}
+  smEnsured.add(env.DB);
+}
+
+const smId = (p) => p + [...crypto.getRandomValues(new Uint8Array(9))]
+  .map((x) => x.toString(16).padStart(2, "0")).join("");
+const summary = (row) => row ? {
+  avatar: row.avatar_url || "", background: row.background_url || "",
+  bio: row.bio == null ? null : String(row.bio).slice(0, 40),
+} : { avatar: "", background: "", bio: null };
+
+async function getRow(env, seedId) {
+  return env.DB.prepare(
+    "SELECT * FROM seed_profile_media WHERE seed_id=?")
+    .bind(seedId).first().catch(() => null);
+}
+async function audit(env, seedId, action, before, after, now) {
+  await env.DB.prepare(
+    `INSERT INTO seed_media_audit(id,seed_id,action,detail,actor,created_at)
+     VALUES(?,?,?,?,?,?)`)
+    .bind(smId("sma-"), seedId, action,
+      JSON.stringify({ before: summary(before),
+        after: summary(after) }),
+      SEED_MEDIA_OWNER, now).run().catch(() => {});
+}
+// Upsert one seed's fields + audit. fields: subset of
+// avatar_url/avatar_key/background_url/background_key/bio
+// (bio null = restore default signature).
+async function applySeed(env, seedId, fields, action, now) {
+  const before = await getRow(env, seedId);
+  const next = { avatar_url: before?.avatar_url || "",
+    avatar_key: before?.avatar_key || "",
+    background_url: before?.background_url || "",
+    background_key: before?.background_key || "",
+    bio: before?.bio ?? null, ...fields };
+  await env.DB.prepare(
+    `INSERT INTO seed_profile_media(seed_id,avatar_url,avatar_key,
+       background_url,background_key,bio,updated_at,updated_by)
+     VALUES(?,?,?,?,?,?,?,?)
+     ON CONFLICT(seed_id) DO UPDATE SET
+       avatar_url=excluded.avatar_url, avatar_key=excluded.avatar_key,
+       background_url=excluded.background_url,
+       background_key=excluded.background_key, bio=excluded.bio,
+       updated_at=excluded.updated_at, updated_by=excluded.updated_by`)
+    .bind(seedId, next.avatar_url, next.avatar_key,
+      next.background_url, next.background_key, next.bio,
+      now, SEED_MEDIA_OWNER).run();
+  await audit(env, seedId, action, before, next, now);
+  return next;
+}
+const publicRow = (r) => {
+  const out = { seed: true, updatedAt: r.updated_at || 0 };
+  if (r.avatar_url) out.avatar = r.avatar_url;
+  if (r.background_url) out.backgroundUrl = r.background_url;
+  if (r.bio != null) out.bio = r.bio;
+  return out;
+};
+const cleanIds = (list) => [...new Set((Array.isArray(list) ? list : [])
+  .map((x) => String(x || "").trim()).filter(isSeedId))].slice(0, 200);
+
+async function handleSeedMedia(req, env, url, ctx, fetchImpl) {
+  const p = url.pathname;
+  if (!p.startsWith("/api/seed-media")) return null;
+  if (req.method === "OPTIONS") return json({ ok: true });
+  await ensureSeedMediaSchema(env);
+  const now = Date.now();
+
+  // Public batch read: overrides only, defaults stay client-side.
+  // ?ids=a,b (<=100) or no ids = every changed seed (<=3000 rows,
+  // only rows 小兰 actually dressed — stock seeds never appear).
+  if (p === "/api/seed-media" && req.method === "GET") {
+    if (!env?.DB) return json({ ok: true, media: {} });
+    const idsParam = url.searchParams.get("ids");
+    let rows;
+    if (idsParam) {
+      const ids = cleanIds(idsParam.split(",")).slice(0, 100);
+      if (!ids.length) return json({ ok: true, media: {} });
+      rows = (await env.DB.prepare(
+        `SELECT * FROM seed_profile_media WHERE seed_id IN (${
+          ids.map(() => "?").join(",")})`).bind(...ids).all()
+        .catch(() => ({ results: [] }))).results;
+    } else {
+      rows = (await env.DB.prepare(
+        `SELECT * FROM seed_profile_media
+         WHERE avatar_url<>'' OR background_url<>'' OR bio IS NOT NULL
+         ORDER BY updated_at DESC LIMIT 3000`).all()
+        .catch(() => ({ results: [] }))).results;
+    }
+    const media = {};
+    for (const r of rows || [])
+      if (r.avatar_url || r.background_url || r.bio != null)
+        media[r.seed_id] = publicRow(r);
+    return json({ ok: true, media });
+  }
+
+  // Everything below is write/ops: 小兰 only, no exceptions.
+  const me = await authUser(env, req);
+  if (!me) return json({ error: "未登录" }, 401);
+  if (!isSeedMediaOwner(me))
+    return json({ ok: false, code: "seed_media_forbidden",
+      error: "种子头像、背景和个性签名只有小兰能改" }, 403);
+
+  // Pool + audit readback for the ops panel.
+  if (p === "/api/seed-media/pool" && req.method === "GET") {
+    const assets = (await env.DB.prepare(
+      `SELECT a.*, (SELECT COUNT(*) FROM seed_profile_media m
+         WHERE m.avatar_key=a.key OR m.background_key=a.key)
+         AS image_uses,
+       (SELECT COUNT(*) FROM seed_profile_media m
+         WHERE a.kind='bio' AND m.bio=a.text) AS bio_uses
+       FROM seed_media_assets a ORDER BY a.created_at DESC LIMIT 500`)
+      .all().catch(() => ({ results: [] }))).results;
+    const log = (await env.DB.prepare(
+      `SELECT seed_id,action,detail,actor,created_at
+       FROM seed_media_audit ORDER BY created_at DESC LIMIT 100`)
+      .all().catch(() => ({ results: [] }))).results;
+    return json({ ok: true, assets: (assets || []).map((a) => ({
+      id: a.id, kind: a.kind, url: a.url || "", text: a.text || "",
+      uses: (a.image_uses || 0) + (a.bio_uses || 0),
+      createdAt: a.created_at })),
+      audit: log || [] });
+  }
+
+  // Upload one image into the pool, optionally dressing seeds with
+  // it in the same action (?kind=avatar|background&seedId=&ids=a,b).
+  if (p === "/api/seed-media/upload" && req.method === "PUT") {
+    const kind = url.searchParams.get("kind") || "";
+    if (kind !== "avatar" && kind !== "background")
+      return json({ error: "kind 不对" }, 400);
+    const max = kind === "avatar" ? AVATAR_MAX_BYTES
+      : BACKGROUND_MAX_BYTES;
+    const buf = new Uint8Array(await req.arrayBuffer().catch(() =>
+      new ArrayBuffer(0)));
+    if (!buf.length) return json({ error: "空文件" }, 400);
+    if (buf.length > max)
+      return json({ error: kind === "avatar"
+        ? "头像太大了，换一张 1.5MB 以内的"
+        : "背景太大了，换一张 3MB 以内的" }, 413);
+    const type = sniffImageType(buf);
+    if (!type || type !== (req.headers.get("content-type") || "")
+        .split(";")[0].trim().toLowerCase())
+      return json({ error: "只支持 JPG / PNG / WebP 图片" }, 415);
+    const clean = stripImageMetadata(buf, type);
+    const key = `covers-v1/profile/seed-pool-${kind}-${now}-${smId("")}.${SEED_EXT_OF[type]}`;
+    const res = await s3Fetch(env, PROFILE_MEDIA_PROVIDER, "PUT", key,
+      { body: clean, headers: { "content-type": type }, fetchImpl });
+    if (!res) return json({ error: "图片仓未接通，稍后再试" }, 503);
+    try { await res.body?.cancel(); } catch {}
+    if (!res.ok)
+      return json({ error: "上传到仓失败，稍后再试",
+        status: res.status }, 502);
+    const mediaUrl = `/media/${PROFILE_MEDIA_PROVIDER}/${key}`;
+    const assetId = smId("smp-");
+    await env.DB.prepare(
+      `INSERT INTO seed_media_assets(id,kind,url,key,text,created_by,created_at)
+       VALUES(?,?,?,?,NULL,?,?)`)
+      .bind(assetId, kind, mediaUrl, key, SEED_MEDIA_OWNER, now).run();
+    await env.DB.prepare(
+      `INSERT INTO moderation_queue(id,kind,ref_id,category,rule_id,
+       status,orig_status,created_at)
+       VALUES(?,?,?,?,?,'pending','seed_media',?)`)
+      .bind(smId("mq-"), `seed_${kind}`, assetId, "profile_media",
+        "seed-media-upload", now).run().catch(() => {});
+    const ids = cleanIds([url.searchParams.get("seedId"),
+      ...(url.searchParams.get("ids") || "").split(",")]);
+    const col = kind === "avatar" ? "avatar_url" : "background_url";
+    const keyCol = kind === "avatar" ? "avatar_key" : "background_key";
+    for (const id of ids)
+      await applySeed(env, id, { [col]: mediaUrl, [keyCol]: key },
+        `upload-${kind}`, now);
+    return json({ ok: true, assetId, kind, url: mediaUrl,
+      assigned: ids }, 201);
+  }
+
+  if (req.method !== "POST")
+    return json({ error: "not found" }, 404);
+  const body = await req.json().catch(() => ({}));
+
+  // Add a bio line to the shared pool （文案互换池）.
+  if (p === "/api/seed-media/pool-bio") {
+    const v = validateBio(body.text);
+    if (!v.ok) return json({ ok: false, ...v }, 400);
+    if (!v.bio) return json({ ok: false, code: "bio_empty",
+      error: "签名池文案不能为空" }, 400);
+    const assetId = smId("smp-");
+    await env.DB.prepare(
+      `INSERT INTO seed_media_assets(id,kind,url,key,text,created_by,created_at)
+       VALUES(?,'bio',NULL,NULL,?,?,?)`)
+      .bind(assetId, v.bio, SEED_MEDIA_OWNER, now).run();
+    return json({ ok: true, assetId, text: v.bio }, 201);
+  }
+
+  // Single/batch set: {ids, kind: avatar|background|bio,
+  // assetId? | text? | clear?}. Bio text goes through validateBio;
+  // empty text / clear restores the stock default.
+  if (p === "/api/seed-media/set") {
+    const ids = cleanIds(body.ids || [body.seedId]);
+    const kind = String(body.kind || "");
+    if (!ids.length || !["avatar", "background", "bio"].includes(kind))
+      return json({ error: "ids/kind 不对" }, 400);
+    let fields;
+    if (body.clear) {
+      fields = kind === "bio" ? { bio: null }
+        : kind === "avatar" ? { avatar_url: "", avatar_key: "" }
+        : { background_url: "", background_key: "" };
+    } else if (kind === "bio" && body.assetId == null) {
+      const v = validateBio(body.text);
+      if (!v.ok) return json({ ok: false, ...v }, 400);
+      fields = { bio: v.bio || null };
+    } else {
+      const asset = await env.DB.prepare(
+        "SELECT * FROM seed_media_assets WHERE id=? AND kind=?")
+        .bind(String(body.assetId || ""), kind).first()
+        .catch(() => null);
+      if (!asset) return json({ ok: false, code: "asset_not_found",
+        error: "素材池里没有这个素材" }, 404);
+      fields = kind === "bio" ? { bio: asset.text }
+        : kind === "avatar"
+          ? { avatar_url: asset.url, avatar_key: asset.key }
+          : { background_url: asset.url, background_key: asset.key };
+    }
+    for (const id of ids)
+      await applySeed(env, id, fields,
+        body.clear ? `clear-${kind}` : `set-${kind}`, now);
+    return json({ ok: true, kind, assigned: ids });
+  }
+
+  // Swap two seeds' field （互相切换）: {a, b, kind}.
+  if (p === "/api/seed-media/swap") {
+    const [a, b] = [String(body.a || ""), String(body.b || "")];
+    const kind = String(body.kind || "");
+    if (!isSeedId(a) || !isSeedId(b) || a === b ||
+        !["avatar", "background", "bio"].includes(kind))
+      return json({ error: "a/b/kind 不对" }, 400);
+    const [ra, rb] = [await getRow(env, a), await getRow(env, b)];
+    const pick = (r) => kind === "bio" ? { bio: r?.bio ?? null }
+      : kind === "avatar"
+        ? { avatar_url: r?.avatar_url || "",
+            avatar_key: r?.avatar_key || "" }
+        : { background_url: r?.background_url || "",
+            background_key: r?.background_key || "" };
+    await applySeed(env, a, pick(rb), `swap-${kind}-with-${b}`, now);
+    await applySeed(env, b, pick(ra), `swap-${kind}-with-${a}`, now);
+    return json({ ok: true, kind, swapped: [a, b] });
+  }
+
+  // Rotate a field cyclically across seeds （轮换）: {ids, kind}.
+  if (p === "/api/seed-media/rotate") {
+    const ids = cleanIds(body.ids);
+    const kind = String(body.kind || "");
+    if (ids.length < 2 || !["avatar", "background", "bio"].includes(kind))
+      return json({ error: "ids 至少 2 个，kind 不对" }, 400);
+    const rows = [];
+    for (const id of ids) rows.push(await getRow(env, id));
+    const pick = (r) => kind === "bio" ? { bio: r?.bio ?? null }
+      : kind === "avatar"
+        ? { avatar_url: r?.avatar_url || "",
+            avatar_key: r?.avatar_key || "" }
+        : { background_url: r?.background_url || "",
+            background_key: r?.background_key || "" };
+    for (let i = 0; i < ids.length; i++)
+      await applySeed(env, ids[i], pick(rows[(i + ids.length - 1) %
+        ids.length]), `rotate-${kind}`, now);
+    return json({ ok: true, kind, rotated: ids });
+  }
+
+  // Random-assign from the pool, least-used first so one face does
+  // not flood the feed: {ids, kind}. Pool must be non-empty.
+  if (p === "/api/seed-media/random") {
+    const ids = cleanIds(body.ids);
+    const kind = String(body.kind || "");
+    if (!ids.length || !["avatar", "background", "bio"].includes(kind))
+      return json({ error: "ids/kind 不对" }, 400);
+    const assets = (await env.DB.prepare(
+      "SELECT * FROM seed_media_assets WHERE kind=?").bind(kind)
+      .all().catch(() => ({ results: [] }))).results || [];
+    if (!assets.length)
+      return json({ ok: false, code: "pool_empty",
+        error: "素材池是空的，先上传素材" }, 409);
+    const uses = new Map(assets.map((a) => [a.id, 0]));
+    const dressed = (await env.DB.prepare(
+      "SELECT avatar_key,background_key,bio FROM seed_profile_media")
+      .all().catch(() => ({ results: [] }))).results || [];
+    for (const r of dressed) for (const a of assets) {
+      if (kind === "bio" ? r.bio === a.text
+          : (kind === "avatar" ? r.avatar_key : r.background_key) ===
+            a.key) uses.set(a.id, uses.get(a.id) + 1);
+    }
+    const shuffled = [...assets].sort(() =>
+      (crypto.getRandomValues(new Uint8Array(1))[0] / 255) - 0.5);
+    shuffled.sort((x, y) => uses.get(x.id) - uses.get(y.id));
+    const assigned = [];
+    for (let i = 0; i < ids.length; i++) {
+      const asset = shuffled[i % shuffled.length];
+      const fields = kind === "bio" ? { bio: asset.text }
+        : kind === "avatar"
+          ? { avatar_url: asset.url, avatar_key: asset.key }
+          : { background_url: asset.url, background_key: asset.key };
+      await applySeed(env, ids[i], fields, `random-${kind}`, now);
+      assigned.push({ seedId: ids[i], assetId: asset.id });
+      uses.set(asset.id, uses.get(asset.id) + 1);
+      shuffled.sort((x, y) => uses.get(x.id) - uses.get(y.id));
+    }
+    return json({ ok: true, kind, assigned });
+  }
+
+  // Restore defaults: {ids, kinds?} (default all three).
+  if (p === "/api/seed-media/reset") {
+    const ids = cleanIds(body.ids || [body.seedId]);
+    if (!ids.length) return json({ error: "ids 不对" }, 400);
+    const kinds = Array.isArray(body.kinds) && body.kinds.length
+      ? body.kinds.filter((k) =>
+          ["avatar", "background", "bio"].includes(k))
+      : ["avatar", "background", "bio"];
+    const fields = {};
+    if (kinds.includes("avatar"))
+      Object.assign(fields, { avatar_url: "", avatar_key: "" });
+    if (kinds.includes("background"))
+      Object.assign(fields, { background_url: "", background_key: "" });
+    if (kinds.includes("bio")) fields.bio = null;
+    for (const id of ids)
+      await applySeed(env, id, fields, "reset-default", now);
+    return json({ ok: true, reset: ids, kinds });
+  }
+
+  return json({ error: "not found" }, 404);
+}
+
+// Real-user own bio （真人个性签名同步补齐）: PUT /api/account/bio.
+// Same validateBio as seeds; only the verified official AI account
+// may carry official wording in its own signature. Founder edits
+// own bio here like any real user — this never touches seeds.
+async function handleOwnBio(req, env, url) {
+  if (url.pathname !== "/api/account/bio") return null;
+  if (req.method === "OPTIONS") return json({ ok: true });
+  if (req.method !== "PUT" && req.method !== "POST")
+    return json({ error: "not found" }, 404);
+  const me = await authUser(env, req);
+  if (!me) return json({ error: "未登录" }, 401);
+  if (me.banned) return json({ error: "账号已被限制" }, 403);
+  const body = await req.json().catch(() => ({}));
+  // Official wording only for the verified official account;
+  // 创始人 wording only for the founder account itself. Everyone
+  // else claiming either is impersonation and blocked.
+  const v = validateBio(body.bio, { allowOfficial:
+    !!me.official_verified_at ||
+    String(me.role || "").trim().toLowerCase() === "founder" });
+  if (!v.ok) return json({ ok: false, ...v }, 400);
+  await env.DB.prepare("UPDATE users SET bio=? WHERE id=?")
+    .bind(v.bio, me.id).run();
+  return json({ ok: true, bio: v.bio });
+}
+
 // ===== src/user-search.js =====
 // User search: sole server owner (formal148, founder device report
 // 2026-12-24: 搜索「小兰」无结果). Root cause: client search only
@@ -9584,12 +10051,29 @@ const NEWS_TRIVIAL_RULES = [
 "突发！", "重磅！", "刷屏", "泪目", "破防"]},
 ];
 
-const newsClean = (t) => String(t?? "")
+// formal159: sole server text sanitizer. Decode entities FIRST
+// (incl. numeric), then strip tags, twice — the old order turned
+// double-encoded &lt;p&gt; into a literal <p> in the JSON excerpt
+// (founder screenshot). Script/style bodies drop whole.
+const newsDecode = (t) => String(t ?? "")
+.replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
+.replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d)))
+.replace(/&lt;/gi, "<").replace(/&gt;/gi, ">")
+.replace(/&quot;/gi, '"').replace(/&#39;|&apos;/gi, "'")
+.replace(/&nbsp;/gi, " ").replace(/&amp;/gi, "&");
+const newsStrip = (t) => newsDecode(t)
 .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
-.replace(/<[^>]+>/g, " ")
-.replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
-.replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'")
-.replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim();
+.replace(/<(script|style)[\s\S]*?<\/\1>/gi, " ")
+.replace(/<br\s*\/?>/gi, " ")
+.replace(/<[^>]+>/g, " ");
+const newsClean = (t) => newsStrip(newsStrip(t))
+.replace(/\s+([，。；：！？、）】」』])/g, "$1")
+.replace(/([（【「『])\s+/g, "$1")
+.replace(/([，。；：！？、）】」』])\s+(?=[\u4e00-\u9fff（【「『])/g, "$1")
+.replace(/([\u4e00-\u9fff])\s+(?=[（【「『])/g, "$1")
+.replace(/([\u4e00-\u9fff])\s+([\u4e00-\u9fff])/g, "$1$2")
+.replace(/([\u4e00-\u9fff])\s+([\u4e00-\u9fff])/g, "$1$2")
+.replace(/\s+/g, " ").trim();
 const newsTag = (block, tag) => {
 const m = block.match(new RegExp(
 `<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</${tag}>`, "i"));
@@ -10945,6 +11429,8 @@ export default { async fetch(req, env, ctx) {
     (await handleModeration(req, env, url)) ||
     (await handleSync(req, env, url)) ||
     (await handleProfileMedia(req, env, url, ctx)) ||
+    (await handleSeedMedia(req, env, url, ctx)) ||
+    (await handleOwnBio(req, env, url)) ||
     (await handleDm(req, env, url)) ||
     (await handleUserSearch(req, env, url)) ||
     (await handleOAuth(req, env, url, { json, authUser,
