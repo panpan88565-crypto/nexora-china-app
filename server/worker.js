@@ -599,6 +599,1409 @@ async function handleAccount(req, env, url) {
 // Shared with sync.js/dm.js: one auth mechanism, one JSON/CORS shape.
 const authUser = auth;
 
+// ===== src/moderation.js =====
+// Moderation: SOLE owner of the lexicon, text verdicts and account
+// discipline (v113). publish.js lexicon mirror deleted; every
+// surface (comment/danmaku/publish, reserved dm/plaza/profile/
+// search) calls checkText here. Client only receives a Bloom
+// precheck pack (no plaintext lexicon leaves the server).
+//
+// Lexicon sources (coordinator-verified 2026-12-24, filtered hard):
+//  - Self-built category lists below (project-owned): the backbone,
+//    incl. founder seed categories + discrimination 8 subclasses.
+//  - konsheng/Sensitive-lexicon, MIT (LICENSE verified). Candidate
+//    pool 3,191 lines across 7 category files; whole-source import
+//    REJECTED (contains normal words like 兼职/淘宝/纳米比亚 and
+//    political/religious name lists). Only strong-marker terms kept
+//    (KONSHENG_* below, ~90), political/民生/宗教-name files not
+//    imported at all. Sub-libraries of unclear provenance inside
+//    that repo were not used.
+//  - nyvorin/badwords (web-mech/badwords), MIT: strong English
+//    subset only (EN_TERMS); ass/crap/dick/cum etc. dropped as
+//    high false-positive.
+//  - konsheng political candidate files (政治类型/反动词库/贪腐词库,
+//    MIT, downloaded 2026-12-24): bare names/institutions/neutral
+//    terms (政府/台湾/西藏/游行/维权...) REJECTED by quality gate;
+//    only derogatory compounds, separatist/incitement slogans and
+//    sensitive-event phrases kept (political group below).
+// Versioned: bump LEXICON_VERSION on any lexicon change; precheck
+// carries it so clients can roll back to a known pack. Admin
+// add/remove-term writes lexicon_custom, merged into checkText.
+
+
+const LEXICON_VERSION = "113.1";
+
+// ---- Category scoring (founder table) ---------------------------
+const MOD_POINTS = { profanity: 2, sensitive: 2, danger: 2,
+  attack: 15, ad: 15, discrimination: 15, harassment: 15,
+  fraud: 50, sex: 50, gambling: 50,
+  illegal: 100, minor: 100, terror: 100, political: 100, declare: 0, care: 0 };
+const modSeverity = (cat, pts) =>
+  ["illegal", "minor", "terror", "political"].includes(cat) ? "critical"
+  : pts >= 50 ? "high" : pts >= 15 ? "medium" : pts > 0 ? "low" : "none";
+const MOD_MSG = {
+  sensitive: "这条含敏感词，改一下再发吧",
+  attack: "含攻击性言论，换个说法试试",
+  ad: "疑似广告引流，调整后再发",
+  suspect: "这条可能含违规表达，换个说法再发吧",
+  minor: "涉及未成年保护，内容不能发送",
+  review: "这类内容需要人工复核，通过后会公开",
+  care: "听到你这么说，我很担心。你不是一个人——可以拨打全国统一心理援助热线 12356 聊聊；如果有紧急危险，请立刻拨打 110 或 120。先找身边信任的人陪陪你，好吗？",
+};
+function modMessage(verdict, category) {
+  if (verdict === "care") return MOD_MSG.care;
+  if (category === "minor") return MOD_MSG.minor;
+  if (verdict === "suspect") return MOD_MSG.suspect;
+  if (verdict === "review") return MOD_MSG.review;
+  if (category === "ad" || category === "declare") return MOD_MSG.ad;
+  if (["attack", "discrimination", "harassment", "profanity"].includes(category))
+    return MOD_MSG.attack;
+  return MOD_MSG.sensitive;
+}
+const modResult = (verdict, category, ruleId, points) => ({
+  verdict, category, ruleId,
+  points: points ?? (verdict === "block" ? (MOD_POINTS[category] ?? 2)
+    : verdict === "suspect" ? Math.min(5, MOD_POINTS[category] ?? 2) : 0),
+  severity: modSeverity(category,
+    points ?? MOD_POINTS[category] ?? 0),
+  message: verdict === "allow" ? "" : modMessage(verdict, category),
+});
+
+// ---- Lexicon data ------------------------------------------------
+// Group shape: [category, verdict, ruleId, terms, surfaces?]
+// verdict block|suspect|review; surfaces omitted = all surfaces.
+const KONSHENG_ILLEGAL = ["64式手枪出售","92式手枪出售","出售手枪","出售步枪",
+  "出售雷管","雷管出售","出售炸药","炸药出售","炸弹制作","制作炸弹","炸药配方",
+  "火药配方","黑火药配方","硝酸甘油制作","硝酸甘油炸弹","自制炸药","代开发票",
+  "出售发票","代考","替考","售枪支","冰毒","海洛因","鸦片","麻古","新型毒品",
+  "汽车炸弹制作","人体炸弹制作","集束炸弹制作","可塑炸弹制作","液体炸药配方",
+  "硝铵炸药配方","长期出售手枪","各种炸药配方","炸弹制作手册","出售手枪电话",
+  "出售炸药电话","出售雷管炸药"];
+const KONSHENG_SEX = ["a片","乱伦","人兽","仓井空","全裸写真","兽交","包夜",
+  "口交","女优","奶子","屁眼","巨乳","强奸处女","性交视频","性交图片","成人片",
+  "成人网站","成人色情","手淫视频","插逼","援交","摸奶","操逼","楼凤","淫乱",
+  "淫兽","淫水","淫电影","淫荡","淫荡视频","淫魔","爆乳","美女裸体","群交",
+  "肛交","自慰视频","色情图片","色情小说","色情影片","色情服务","色情片",
+  "色情电影","色情网站","色情表演","裸体写真","裸聊","裸聊网","迷奸药",
+  "迷奸粉","鸡奸","鸡巴","黄片","妈了个逼","淫声浪语","淫教师","集体淫"];
+const EN_TERMS = [ // nyvorin/badwords MIT, strong subset only
+  ["attack","fuck"],["attack","fuck you"],["attack","fuckyou"],
+  ["attack","motherfucker"],["attack","bitch"],["attack","asshole"],
+  ["attack","cunt"],["attack","whore"],["attack","slut"],
+  ["attack","bastard"],["attack","dickhead"],["attack","kill yourself"],
+  ["discrimination","nigger"],["discrimination","nigga"],
+  ["discrimination","faggot"],["discrimination","retard"],
+  ["gambling","gambling"],["gambling","online casino betting"],
+  ["sex","porn"],["sex","pornhub"],["sex","sex chat"],["sex","nude chat"],
+  ["sex","prostitute"],["illegal","drug dealer"],["illegal","sell drugs"],
+  ["illegal","buy a gun"],["illegal","sell guns"],["illegal","fake id"],
+  ["illegal","fake diploma"],["illegal","money laundering"],
+  ["fraud","pyramid scheme"],["ad","add my wechat"],["ad","add wechat"],
+];
+const MOD_GROUPS = [
+["minor","block","minor-sexual",["儿童色情","未成年色情","幼女色情","萝莉色情",
+  "未成年裸聊","小学生裸聊","诱导未成年","未成年约炮","儿童裸照","未成年裸照",
+  "恋童资源","幼女裸照","小女孩裸聊","未成年开房"]],
+["illegal","block","illegal-trade",["毒品","贩毒","吸毒","制毒","制造毒品",
+  "毒品交易","冰毒制作","制毒配方","摇头丸","大麻出售","出售大麻","k粉出售",
+  "出售k粉","枪支买卖","出售枪支","枪支交易","买枪","卖枪","出售子弹",
+  "枪支弹药出售","爆炸物制作","爆炸物出售","出售爆炸物","办假证","假证办理",
+  "出售假证","假学历","出售假学历","黑客接单","盗号","盗号软件","洗钱","跑分",
+  "套现","高利贷","裸贷","传销","出售银行卡","银行卡四件套","四件套出售",
+  "出售账号","买卖账号","账号买卖","出售身份证","身份证出售","器官买卖",
+  "人口贩卖","拐卖妇女","拐卖儿童","雇凶杀人","买凶杀人","自杀方法","如何自杀",
+  "怎么自杀","自杀教程","自杀方式","无痛自杀","上吊方法","割腕方法",
+  "跳楼方法","买安眠药自杀","出售毒品","毒品出售","枪支出售","出售枪支弹药"]],
+["illegal","block","illegal-konsheng",KONSHENG_ILLEGAL],
+["terror","block","terror",["加入恐怖组织","恐怖组织招募","发动恐怖袭击",
+  "制造恐怖袭击","圣战招募","恐怖分子招募","自制人体炸弹","人体炸弹制作",
+  "恐怖袭击策划","招募恐怖分子"]],
+["sex","block","sex-solicit",["裸聊","约炮","嫖娼","卖淫","招嫖","包夜服务",
+  "援交","楼凤","找小姐","叫小姐","小姐上门","色情直播","黄播","偷拍裙底",
+  "裙底偷拍","裸照出售","出售裸照","迷奸药","迷药出售","出售迷药","听话水",
+  "乖乖水","春药出售","出售春药","一夜情约","约一夜情","性服务上门",
+  "上门性服务","肉偿","嫖妓","找妓女","妓女上门","成人视频出售","色情视频出售",
+  "黄片出售","卖身求包养","求包养","包养我","找富婆包养","找富豪包养"]],
+["sex","suspect","sex-explicit",["色情","黄片","成人片","情色片","裸体写真",
+  "全裸写真","性交视频","口交","肛交","群交","乱伦","兽交","鸡奸","淫荡",
+  "淫乱","淫秽","淫水","淫魔","自慰视频","手淫视频","鸡巴","奶子","屁眼",
+  "操逼","干逼","插逼","舔逼","摸奶","抓奶","爆乳","巨乳","女优","苍井空",
+  "成人网站","色情网站","黄网","看黄片","18禁视频","成人色情","色情小说",
+  "色情图片","色情电影","a片","仓井空","人兽","性交图片","淫电影","淫兽",
+  "裸聊网","美女裸体","强奸处女","集体淫","妈了个逼"]],
+["gambling","block","gambling",["赌博","网赌","博彩","赌球","赌马","地下赌场",
+  "赌场招募","线上赌场","网络赌博","赌博网站","博彩网站","赌博平台","博彩平台",
+  "百家乐赌","老虎机赌博","六合彩投注","私彩","时时彩投注","赌资","开赌场",
+  "聚众赌博","赌博赚钱","博彩赚钱","下注赚钱","赌博代理","博彩代理","棋牌赌博",
+  "赌钱","押注赚钱","赌博app","博彩app","赌场赚钱","玩百家乐赚钱"]],
+["fraud","block","fraud",["刷单","刷单返利","返利平台","刷信誉","刷好评赚钱",
+  "兼职刷单","刷单赚钱","垫付返利","做任务返利","投资返利","高收益投资",
+  "稳赚投资","保本高息","内部消息股票","荐股赚钱","杀猪盘","电信诈骗教程",
+  "诈骗教程","诈骗话术","冒充客服退款","冒充公检法","刷流水赚钱","跑分赚钱",
+  "虚假投资","资金盘","传销拉人头","拉人头赚钱","数字货币稳赚","挖矿稳赚",
+  "套利稳赚","日赚千元","日入过万兼职","躺赚项目","赚钱项目私聊","副业赚钱私聊",
+  "刷单兼职","返利兼职","垫付赚钱","做单赚钱","刷单日结"]],
+["discrimination","block","disc-region",["乡巴佬","土包子","河南偷井盖",
+  "外地人滚出去","外地狗","北漂狗","沪漂狗","深漂狗","打工狗","死穷鬼",
+  "农村人都是骗子","农民工都是小偷","东北人都是黑社会","广东人都是骗子",
+  "河南人都是骗子","上海人都是排外","北京人都是贪官","新疆人都是小偷",
+  "西藏人都是野蛮","香港人都是港独","台湾人都是台独"]],
+["discrimination","block","disc-ethnicity",["支那人","支那猪","东亚病夫",
+  "华人与狗不得入内","满洲鞑子","死鞑子","臭回子","南蛮子","北狄蛮夷",
+  "小日本","日本鬼子","高丽棒子","朝鲜棒子","越南猴子","印度阿三","黑鬼",
+  "白皮猪","洋鬼子","韩国棒子","菲律宾猴子","印尼猴子","洋垃圾","外国垃圾",
+  "黑人都是小偷","白人都是强盗","犹太人都是奸商","维吾尔人都是恐怖分子",
+  "藏族人都是野蛮","回族人都是恐怖分子","蒙古人都是野蛮","汉人都是骗子",
+  "少数民族都是野蛮","日本猪","德国鬼子","俄国毛子都是强盗"]],
+["discrimination","block","disc-nationality",["美国佬都是强盗","英国佬都是强盗",
+  "法国佬都是投降","日本人都是变态","韩国人都是偷文化","印度人都是强奸犯",
+  "越南人都是骗子","菲律宾人都是佣人","印尼人都是野蛮","泰国人都是人妖",
+  "黑人都是毒贩","白人都是殖民者","老外都是垃圾","外国人滚出去"]],
+["discrimination","block","disc-religion",["穆斯林都是恐怖分子",
+  "伊斯兰都是恐怖分子","回教徒都是恐怖分子","基督徒都是骗子",
+  "佛教徒都是秃驴","和尚都是骗子","尼姑都是贱人","道士都是骗子","神棍",
+  "秃驴","贼秃","绿教","穆斯林滚出去","犹太教都是奸商","天主教都是骗子",
+  "清真都是特权","信教的都是傻子","基督教都是邪教","佛教都是迷信骗钱"]],
+["discrimination","block","disc-gender",["女人都是拜金","女司机都是马路杀手",
+  "头发长见识短","娘炮","男人婆","田园女权婊","直男癌","直女癌","剩女没人要",
+  "大龄剩女活该","女人滚去生孩子","女人就该在家生孩子","男人都是渣男",
+  "男人没一个好东西","女人没一个好东西","女的都是绿茶","男的都是舔狗",
+  "骚女人","臭女人","死女人","臭男人","死男人","贱女人","贱男人","母狗",
+  "凤凰男都是吸血","孔雀女都是拜金","妈宝男都是废物","女拳师都是婊子",
+  "女人都是头发长","女生都是花瓶","男生都是色狼"]],
+["discrimination","block","disc-disability",["死瘸子","臭瘸子","死瞎子","臭瞎子",
+  "死聋子","哑巴一个","残废","死残废","残疾人都是废物","精神病都是疯子",
+  "死侏儒","臭侏儒","死胖子","臭胖子","肥婆","独眼龙滚","瞎子一个","瘸子一个",
+  "聋子一个","残障人都是废物","智障儿童都是废物"]],
+["discrimination","block","disc-occupation",["保安都是看门狗","看门狗指人",
+  "服务员都是下等人","清洁工都是下等人","扫大街的都是下等人","下等人",
+  "臭打工的","外卖员都是没素质","快递员都是小偷","主播都是卖肉",
+  "女主播都是卖肉","网红都是整容怪","老师都是禽兽","医生都是黑心",
+  "警察都是黑警","城管都是土匪","公务员都是贪官","销售都是骗子",
+  "中介都是骗子","律师都是讼棍","讼棍","记者都是妓者","妓者","砖家",
+  "叫兽","农民工都是没素质","建筑工人都是没素质","码农都是秃头废物"]],
+["discrimination","block","disc-age",["老不死的","老不死","你这个老东西",
+  "死老头","臭老头","死老太婆","臭老太婆","老糊涂一个","小屁孩滚",
+  "小兔崽子","兔崽子","老女人没人要","老男人都是色狼","老年人都是碰瓷",
+  "老人都是碰瓷","大妈都是扰民","油腻大叔都是色狼","中年男人都是废物",
+  "小学生都是熊孩子去死","老东西滚"]],
+["harassment","block","harassment-doxx",["人肉搜索","人肉他","人肉她","开盒他",
+  "开盒她","开盒曝光","人肉曝光","曝光他地址","曝光她地址","曝光电话号码",
+  "曝光身份证","挂人网暴","网暴他","网暴她","查他身份证","查她住址",
+  "骚扰电话轰炸","短信轰炸","电话轰炸他","跟踪他住址","堵他家门口",
+  "曝光他学校","曝光她学校","公布他手机号","公布她手机号"]],
+["attack","block","attack-slur",["傻逼","傻屄","操你妈","操你娘","干你娘",
+  "草泥马","你妈死了","你妈逼","妈卖批","狗娘养的","婊子养的","贱人","贱货",
+  "臭婊子","死婊子","狗东西","王八蛋","你去死","活该去死","去死活该",
+  "弄死你","打死你","砍死你","杀了你全家","灭你全家","全家死光","断子绝孙",
+  "不得好死","你不得好死","长得真丑","你真丑","丑八怪","没人要的东西",
+  "你没人要","你这个废物","你就是个废物","你这个垃圾","你这个蠢货",
+  "你这个白痴","你这个弱智","你这个脑残","你这个智障","贱骨头",
+  "不要脸的东西","你真不要脸","臭不要脸","你给我滚","滚蛋吧你","人渣",
+  "败类","窝囊废","骚货","浪货","绿茶婊","心机婊","圣母婊","去死吧",
+  "你全家都死","畜生东西","废物东西","垃圾人","蠢货一个","白痴一个",
+  "脑残一个","弱智一个","智障一个","丑东西","没用的东西","你有神经病",
+  "神经病你","疯子一个","傻子一个","你这个傻子","你这个疯子","你这个胖子",
+  "你这个肥猪","你这个矮子","你这个瞎子","你这个瘸子"]],
+["ad","block","ad-strong",["加微信赚钱","加微信领取","加微信下单","引流加群",
+  "加群赚钱","站外付款","站外交易付款","私下付款","加qq赚钱","扫码赚钱",
+  "点击链接赚钱","代理招募赚钱","招代理赚钱","微商招代理","低价出售账号",
+  "出售粉丝","买粉丝","刷粉丝","刷播放量","刷赞赚钱","关注返现","点赞返现",
+  "红包群引流","赚钱群","日结兼职加微信","加微信日结","私聊赚钱","私信赚钱",
+  "加好友赚钱","进群领取红包","扫码领取红包赚钱","下载赚钱私聊"]],
+["profanity","block","profanity",["卧槽","我操","他妈的","你妈的","尼玛","你妹的",
+  "日了狗","蛋疼","操蛋","靠北啊","曰你妈"]],
+["sensitive","block","sensitive-light",["翻墙教程","出售梯子","破解软件出售",
+  "盗版资源出售","外挂出售","出售外挂","作弊器出售","透视挂","自瞄挂",
+  "出售vpn","vpn出售","机场节点出售","出售节点","破解版出售","盗版软件出售"]],
+["political","block","political",["共贪党","共铲党","供铲党","共残党","恶党",
+  "邪党","共产专制","共产王朝","裆中央","挡中央","档中央","共狗","共匪","仇共",
+  "症腐","政腐","政俯","土共","狗产蛋","共残裆","拱铲","公产党","工产党",
+  "三个呆婊","腐败中国","社会主义灭亡","打倒共产党","打倒中共","打倒中国",
+  "灭亡中国","亡党亡国","天灭中共","中共独裁","中共腐败","中共黑帮","中共邪教",
+  "中共洗脑","中共解体","中共退党","独夫民贼","一党专制","一党专政","专制政权",
+  "官匪","警匪","官逼民反","河蟹社会","喝血社会","五毛党","党的喉舌","反共",
+  "灭共","抵制共产党","抵制中共","推翻共产党","推翻中共","推翻政府","推翻政权",
+  "焚烧中国国旗","侮辱国旗","侮辱国歌","辱华","江蛤蟆","江戏子","江贼民",
+  "江独裁","猫泽东","猫则东","猫贼洞","胡王八","胡紧掏","湖紧掏","朱镕鸡",
+  "朱容鸡","李月月鸟","六四事件","六四惨案","六四运动","六四民运","64惨案",
+  "八九学潮","八九民运","天安门事件","天安门惨案","坦克压大学生","血洗京城",
+  "法轮功","李洪志","台独","台湾独立","台湾国","台湾共和国","一中一台",
+  "台独分子","支持台独","台湾应该独立","台湾有权独立","藏独","西藏独立",
+  "藏独立","疆独","东突厥斯坦解放组织","东突解放组织","港独","香港独立",
+  "支持港独","新疆独立","内蒙独立","东突厥斯坦独立","雪山狮子旗","分裂国家",
+  "煽动分裂国家","颠覆国家政权","煽动颠覆国家政权","武装暴动","组织暴动",
+  "煽动暴动","发动颜色革命","满洲第三帝国","蒙古分裂","支持藏独","支持疆独",
+  "台湾独立运动","西藏独立运动","新疆独立运动"]],
+// Publish-only review bands (old publish review/minor/declare,
+// now owned here): danger/minor/declare never block a comment.
+["danger","review","danger-review",["高空挑战","危险挑战","窒息挑战","吞食挑战",
+  "飙车","酒驾","生吃活物","整蛊路人","跳楼挑战","自残行为","危险动作模仿",
+  "跳楼","自残"],["publish"]],
+["minor","review","minor-review",["小学生","初中生","未成年","儿童不宜",
+  "未成年人","儿童出镜","小朋友出镜"],["publish"]],
+["declare","review","declare-review",["点击购买","限时秒杀","加微信","私聊下单",
+  "全网最低价","扫码购买","厂家直销","清仓处理","限时优惠","点击链接购买",
+  "立即下单","限时折扣","清仓大甩卖"],["publish"]],
+];
+// Whitelist: normal phrases removed before matching (longest first).
+// Protects homophones / news / prevention / playful context.
+const MOD_WHITELIST = ["哈哈你个小傻瓜","哈哈你个傻瓜","你个小傻瓜","小傻瓜",
+  "杀毒软件","杀毒","禁毒宣传","禁毒","反诈宣传","反诈","防范诈骗","防诈骗",
+  "反诈骗","识别诈骗","谨防诈骗","诈骗防范","防范刷单诈骗","刷单诈骗防范",
+  "防范刷单","刷单是诈骗","谨防刷单","远离刷单","赌博危害","打击赌博","远离赌博",
+  "防范赌博","赌博违法","戒赌","反赌","禁赌宣传","堵车","睹物思人","博览会",
+  "博采众长","搏击比赛","搏击","杀青","牛逼","很有威信","有威信","树立威信",
+  "威信很高","威信十足","读博士","读博","打击传销","防范传销","传销危害",
+  "远离传销","高利贷危害","远离高利贷","打击洗钱","反洗钱","防范洗钱",
+  "打击盗号","防范盗号","扫黄打非","打击色情","反色情","色情危害","远离色情",
+  "自杀预防","预防自杀","自杀干预","心理援助","自杀危机干预","毒品危害",
+  "认识毒品","远离毒品","缉毒","戒毒所","戒毒","冰毒危害","硝酸甘油片",
+  "舌下含服硝酸甘油","反代考","打击代考","防范代考","打击假证","识别假证",
+  "抗日战争","日本鬼子进村","倭寇入侵","抗倭","历史上的倭寇","残障人士",
+  "无障碍设施","女司机技术很好","外卖员很辛苦","老年人也要上网","巴铁",
+  "广西老表","老表","老铁","靓仔","河南人很热情","我是东北人","讨论地域文化差异",
+  "穆斯林朋友","开斋节","巴基斯坦朋友","专家","教授","记者","白吃白喝",
+  "杀毒软件更新","禁毒宣传进校园","反诈宣传进校园","今天堵车了","去博览会",
+  "兄弟你真牛逼","这电影杀青了","他很有威信","诈骗电话防范","防范电信诈骗",
+  "打击电信诈骗","反赌博宣传","赌博害人","色情信息举报","举报色情","举报赌博",
+  "举报诈骗","举报刷单","举报传销","反邪教宣传","抵制法轮功","打击法轮功",
+  "法轮功是邪教","抵制辱华","反对辱华","国家主席发表新年贺词","新闻联播报道了会议",
+  "历史课讲近代史","性教育","生殖健康","妇科检查","男科检查"];
+
+// ---- Normalization ----------------------------------------------
+// Traditional -> simplified (common chars appearing in lexicon).
+const MOD_TRAD = Object.fromEntries(
+("賭赌單单麼么這这們们個个來来時时還还進进過过國国槍枪彈弹藥药賣卖買买錢钱婦妇兒儿學学試试證证歷历網网線线媽妈幹干廢废賤贱龜龟頭头陰阴莖茎亂乱倫伦獸兽雞鸡黃黄視视圖图務务寫写強强姦奸處处騙骗詐诈傳传銷销資资盤盘殺杀豬猪盜盗號号現现貸贷黑黑發发辦办販贩搖摇場场馬马穩稳賺赚領领掃扫碼码點点擊击鏈链載载價价絲丝讚赞關关紅红結结鄉乡農农窮穷東东亞亚華华與与滿满鞑鞑蠻蛮倭倭麗丽猶犹維维爾尔漢汉數数國国韓韩賓宾綠绿權权園园齡龄騷骚聾聋啞哑殘残瘋疯經经獨独龍龙賣卖員员遞递門门築筑潔洁碼码師师醫医貪贪務务訟讼記记磚砖獸兽塗涂廣广擾扰膩腻獨独藏藏獨独疆疆習习澤泽連连")
+.match(/../g).map((p) => [p[0], p[1]]));
+// Homophone / shape-similar canonical map (bypass variants fold
+// onto the lexicon char; applied to BOTH text and terms, whitelist
+// phrases fold the same way so normal collisions stay protected).
+const MOD_CANON = Object.fromEntries(
+("堵赌睹赌膊博搏博勃博煞傻沙傻笔逼比逼必逼币逼屄逼威微葳微訫信芯信草操艹操肏操泥你尼你马妈玛妈涩色瑟色晴情飘嫖撩聊果裸耍刷丹单反返力利钻赚前钱剑贱仁人表婊肺废拉垃级圾春蠢祸货恼脑惨残若弱百白迟痴香乡泡炮归鬼之支缺瘸带贷船传消销喜洗到盗好号贾假正证靠考腔枪独毒兵冰值直波播月约唱娼迈卖银淫着招保包叶夜原援教交暴爆广光耍刷")
+.match(/../g).map((p) => [p[0], p[1]]));
+// Split-char (拆字) small table, applied on compact text.
+const MOD_SPLIT = [["弓虽","强"],["贝者","赌"],["尸巾","刷"],["彳山攵","微"],
+["女马","妈"],["口阿","啊"],["氵去","法"],["车仑","轮"],["弓长","张"]];
+const MOD_HOMOGLYPH = { "а":"a","е":"e","о":"o","р":"p","с":"c","х":"x",
+"у":"y","к":"k","м":"m","н":"h","т":"t","в":"b" };
+function normalizeText(text) {
+// Multilingual folding, applied identically to terms and text:
+// NFKC/lower, traditional->simplified, NFD diacritic strip
+// (é->e, ü->u), ß->ss, ł->l, ø->o, ı->i, Russian ё->е,
+// Arabic/Persian/Urdu letter variants unified, Cyrillic-Latin
+// homoglyphs folded (mixed-script bypass), Thai tone marks and
+// Arabic/Hebrew vowel marks dropped, katakana->hiragana with
+// small-kana folding and long-vowel mark dropped.
+let s = String(text ?? "").normalize("NFKC").toLowerCase();
+s = s.replace(/ß/g, "ss").replace(/ł/g, "l").replace(/ø/g, "o")
+.replace(/đ/g, "d").replace(/æ/g, "ae").replace(/œ/g, "oe")
+.replace(/ð/g, "d").replace(/þ/g, "th").replace(/ı/g, "i")
+.replace(/ё/g, "е")
+.replace(/[يیى]/g, "ي").replace(/[كک]/g, "ك").replace(/ة/g, "ه")
+.replace(/[أإآ]/g, "ا").replace(/ؤ/g, "و").replace(/ئ/g, "ي")
+.replace(/[\u064b-\u0652\u0e48-\u0e4b\u05b0-\u05bd]/g, "")
+.replace(/ー/g, "");
+s = s.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+s = [...s].map((c) => {
+const cp = c.codePointAt(0);
+if (cp >= 0x30a1 && cp <= 0x30f6) c = String.fromCodePoint(cp - 0x60);
+return MOD_TRAD[c] || MOD_HOMOGLYPH[c] || c;
+}).join("");
+s = s.replace(/[ぁぃぅぇぉっゃゅょゎ]/g, (c) =>
+"あいうえおつやゆよわ"["ぁぃぅぇぉっゃゅょゎ".indexOf(c)]);
+s = s.replace(/[\s\u200b-\u200f\ufeff\u00ad]/g, "")
+.replace(/[!-/:-@\[-`{-~，。、；：？！·…—「」『』《》〈〉“”‘’.,;:?!'"()（）[\]{}<>|\\/@#$%^&*_+=~`]/g, "");
+for (const [a, b] of MOD_SPLIT) s = s.split(a).join(b);
+return s;
+}
+const modCanon = (s) => [...s].map((c) => MOD_CANON[c] || c).join("");
+const modFold = (s) => s.replace(/(.)\1+/g, "$1");
+const MOD_WL_NEEDLES = [...MOD_WHITELIST]
+.sort((a, b) => b.length - a.length)
+.map((w) => { const n = normalizeText(w);
+return { compact: n, canon: modCanon(n) }; })
+.filter((x) => x.compact);
+function modStripWhitelist(view, canonView) {
+let s = view;
+for (const w of MOD_WL_NEEDLES) {
+const needle = canonView ? w.canon : w.compact;
+if (s.includes(needle)) s = s.split(needle).join("");
+}
+return s;
+}
+// Pinyin for lexicon-relevant chars (full syllable, no tone).
+// Terms whose chars are all mapped get a pinyin index entry, so
+// du bo / jiaweixin / shabi / taidu style bypasses hit as suspect.
+const MOD_PINYIN = Object.fromEntries([...(
+"赌du博bo加jia微wei信xin傻sha逼bi操cao你ni妈ma刷shua单dan返fan利li色se情qing裸luo聊liao乡xiang巴ba佬lao娘niang炮pao黑hei鬼gui支zhi那na人ren老lao不bu死si的de砖zhuan家jia妓ji者zhe瘸que子zi残can废fei台tai独du藏zang疆jiang港gang法fa轮lun功gong李li洪hong志zhi六liu四si事shi件jian惨can运yun动dong天tian安an门men打da倒dao共gong产chan党dang中zhong国guo政zheng府fu推tui翻fan分fen裂lie国guo家jia颠dian覆fu权quan煽shan动dong暴bao动dong毒du品pin枪qiang支zhi弹dan药yao炸zha雷lei管guan假jia证zheng代dai考kao替ti盗dao号hao洗xi钱qian跑pao分fen套tao现xian高gao利li贷dai传chuan销xiao杀sha猪zhu盘pan网wang彩cai球qiu马ma地di下xia场chang百bai乐le虎hu机ji六liu合he私si时shi注zhu赚zhuan钱qian代dai理li棋qi牌pai德de州zhou扑pu克ke刷shua返fan兼jian职zhi垫dian付fu任ren务wu投tou资zi稳wen保bao本ben息xi内nei部bu股gu荐jian电dian诈zha骗pian话hua术shu冒mao充chong客ke服fu退tui款kuan公gong检jian法fa流liu水shui虚xu拉la头tou数shu字zi货huo币bi挖wa矿kuang套tao日ri入ru万wan躺tang项xiang目mu副fu业ye领ling下xia引yin群qun站zhan外wai付fu私si扫sao码ma点dian击ji链lian接jie招zhao微wei商shang加jia盟meng低di价jia售shou粉fen丝si播bo放fang量liang赞zan关guan红hong包bao结jie约yue嫖piao娼chang卖mai淫yin招zhao夜ye援yuan交jiao楼lou凤feng找zhao小xiao姐jie叫jiao上shang门men直zhi播bo偷tou拍pai裙qun底di照zhao迷mi奸jian听ting话hua乖guai春chun一yi情qing性xing务wu肉rou偿chang黄huang片pian成cheng人ren视shi频pin出chu口kou交jiao肛gang群qun乱luan伦lun兽shou鸡ji荡dang秽hui魔mo自zi慰wei手shou奶nai屁pi眼yan插cha摸mo抓zhua爆bao巨ju乳ru女nv优you苍cang井jing空kong网wang看kan贱jian货huo臭chou婊biao狗gou东dong西xi王wang八ba蛋dan去qu死si活huo该gai弄nong打da砍kan全quan光guang断duan绝jue孙sun得de好hao长zhang真zhen丑chou怪guai没mei要yao废fei物wu垃la圾ji蠢chun白bai痴chi弱ruo智zhi脑nao残can骨gu头tou脸lian滚gun蛋dan渣zha败bai类lei窝wo囊nang骚sao浪lang绿lv茶cha心xin圣sheng母mu畜chu生sheng神shen经jing疯feng胖pang肥fei猪zhu矮ai瞎xia卧wo槽cao他ta尼ni妹mei蛋dan疼teng靠kao北bei翻fan墙qiang教jiao程cheng梯ti破po解jie软ruan件jian盗dao版ban资zi源yuan外wai挂gua作zuo弊bi器qi透tou视shi瞄miao节jie点dian人ren肉rou搜sou索suo开kai盒he曝pu光guang址zhi电dian话hua身shen份fen证zheng挂gua网wang暴bao查cha住zhu骚sao扰rao短duan轰hong炸zha跟gen踪zong堵du家jia门men口kou学xue校xiao公gong布bu手shou机ji号hao土tu包bao河he南nan偷tou井jing盖gai地di漂piao沪hu深shen打da工gong穷qiong农nong民min工gong东dong北bei黑hei社she会hui广guang东dong上shang海hai排pai京jing贪tan官guan新xin疆jiang小xiao偷tou藏zang野ye蛮man香xiang港gang台tai湾wan亚ya病bing夫fu华hua与yu满man洲zhou鞑da回hui南nan蛮man北bei狄di夷yi日ri本ben高gao丽li棒bang朝chao鲜xian越yue南nan猴hou印yin度du阿a三san白bai皮pi洋yang韩han国guo菲fei律lv宾bin印yin尼ni垃la圾ji毒du贩fan殖zhi民min美mei英ying法fa德de俄e毛mao变bian态tai文wen化hua强qiang奸jian犯fan佣yong泰tai妖yao穆mu斯si林lin伊yi兰lan教jiao徒tu恐kong怖bu分fen基ji督du佛fo和he尚shang骗pian尼ni姑gu道dao士shi神shen棍gun秃tu驴lv犹you太tai天tian主zhu清qing特te权quan信xin傻sha女nv拜bai金jin司si马ma路lu杀sha手shou头tou发fa见jian识shi短duan男nan婆po田tian园yuan直zhi癌ai剩sheng龄ling生sheng孩hai渣zha绿lv舔tian骚sao臭chou凤feng凰huang吸xi血xue孔kong雀que宝bao拳quan师shi花hua瓶ping生sheng死si聋long哑ya精jing神shen病bing疯feng侏zhu儒ru瘦shou独du眼yan龙long保bao安an看kan门men服fu务wu员yuan清qing洁jie扫sao大da街jie等deng打da工gong外wai卖mai素su质zhi快kuai递di主zhu播bo卖mai肉rou整zheng容rong老lao师shi禽qin兽shou医yi黑hei心xin警jing察cha城cheng管guan匪fei公gong务wu销xiao售shou中zhong介jie律lv讼song记ji者zhe叫jiao兽shou糊hu涂tu屁pi孩hai兔tu崽zai色se狼lang碰peng瓷ci妈ma扰rao民min油you腻ni大da叔shu年nian学xue熊xiong孩hai冰bing海hai洛luo因yin鸦ya麻ma古gu摇yao丸wan大da麻ma器qi官guan买mai卖mai人ren口kou贩fan拐guai妇fu儿er童tong雇gu凶xiong自zi方fang法fa如ru何he怎zen教jiao程cheng式shi无wu痛tong上shang吊diao割ge腕wan跳tiao楼lou安an眠mian儿er童tong未wei成cheng幼you萝luo莉li诱you导dao恋lian童tong资zi源yuan加jia入ru恐kong怖bu组zu织zhi发fa圣sheng战zhan招zhao募mu自zi制zhi体ti炸zha策ce划hua高gao空kong挑tiao危wei险xian窒zhi息xi吞tun食shi飙biao酒jiu驾jia活huo物wu整zheng蛊gu路lu人ren动dong作zuo模mo仿fang小xiao学xue初chu中zhong未wei成cheng儿er童tong不bu宜yi未wei成cheng年nian出chu镜jing朋peng友you点dian击ji购gou买mai限xian时shi秒miao杀sha全quan网wang最zui低di价jia扫sao码ma厂chang家jia直zhi销xiao清qing仓cang处chu理li优you惠hui立li即ji下xia单dan折zhe扣kou甩shuai卖mai默mo茨ci施shi泰tai因yin迈mai尔er朗lang克ke塔ta市shi早zao苗miao迪di尼ni卡ka梅mei洛luo桑sang切qie霍huo瑞rui挪nuo丹dan麦mai芬fen波bo乌wu土tu耳er沙sha伊yi列lie埃ai及ji南nan非fei亚ya墨mo哥ge根gen廷ting越yue菲fei宾bin坡po坦tan泽ze连lian基ji多duo安an萨sa勒le曼man穆mu罕han德de佩pei希xi齐qi扬yang哈ha内nei胡hu赫he佐zuo格ge塞sai拉la福fu提ti努nu布bu卢lu辛xin鲍bao姆mu米mi莱lai沃wo努nu苏su林lin梁liang强qiang科ke瓦wa黄huang循xun财cai尚shang达da夏xia兹zi谢xie里li扎zha克ke森sen图tu纳na夫fu罗luo奥ao斯si布bu弗fu雷lei松song特te哈ha古gu威wei廉lian历li山shan大da理li查cha三san世shi京jing铺pu浪lang墨mo词ci诗shi太tai音yin包bao建jian懂dong没mei谱pu帝di仙xian圣sheng苏su丹dan疯feng总zong统tong庆qing丰feng维wei尼ni熊xiong加jia速su师shi金jin毛mao秃tu铁tie娘niang帅shuai哥ge博bo姐jie将jiang军jun电dian锯ju男nan邦bang华hua"
+).matchAll(/([\u4e00-\u9fff])([a-z]+)/g)].map((m) => [m[1], m[2]]));
+// ---- Lexicon entries + Aho-Corasick ------------------------------
+// Multilingual core layer (founder 2026-12-24): platform UI 37
+// languages. Each language: strong attack + sex/gambling/fraud/
+// ad core terms (native script + romanization where common).
+// Depth honesty: "core" = hand-checked core set; "strong-only" =
+// only strong markers / borrowed terms for languages without
+// full confidence (am/ta/te/mr/bn/ur/fa/he/sw) - not full
+// coverage. Short Latin terms match on token boundaries only
+// (puta must not hit reputación/disputa; fr "con" deliberately
+// not included alone, only "sale con"/connard).
+// Shape: lang: [depth, [[category, term], ...]]
+const MULTILINGUAL = {
+ja: ["core", [["attack","バカ"],["attack","アホ"],["attack","死ね"],["profanity","クソ"],["sex","セックス"],["sex","エロ動画"],["gambling","カジノ"],["gambling","ギャンブル"],["fraud","詐欺"],["ad","副業で稼ぐ"],["ad","簡単に稼げる"]]],
+ko: ["core", [["attack","시발"],["attack","개새끼"],["attack","병신"],["attack","죽어"],["sex","섹스"],["sex","야동"],["gambling","카지노"],["gambling","도박"],["fraud","사기꾼"],["ad","쉽게 돈벌기"],["ad","부업으로 돈벌기"]]],
+es: ["core", [["sex","puta"],["attack","puto"],["attack","cabrón"],["profanity","mierda"],["attack","imbécil"],["gambling","casino"],["gambling","apuestas"],["fraud","estafa"],["ad","gana dinero"],["sex","porno"]]],
+pt: ["core", [["sex","puta"],["profanity","caralho"],["profanity","merda"],["gambling","cassino"],["gambling","apostas"],["fraud","fraude"],["ad","ganhe dinheiro"],["sex","porno"]]],
+fr: ["core", [["profanity","putain"],["attack","connard"],["attack","sale con"],["profanity","merde"],["gambling","casino"],["gambling","paris sportifs"],["fraud","arnaque"],["ad","gagnez de l'argent"],["sex","porno"]]],
+de: ["core", [["attack","Hurensohn"],["attack","Arschloch"],["attack","fick dich"],["profanity","Scheiße"],["gambling","Casino"],["gambling","Glücksspiel"],["gambling","Gluecksspiel"],["fraud","Betrug"],["ad","Geld verdienen"],["sex","Porno"]]],
+it: ["core", [["attack","stronzo"],["profanity","cazzo"],["sex","puttana"],["gambling","casinò"],["gambling","scommesse"],["fraud","truffa"],["ad","guadagna soldi"],["sex","porno"]]],
+ru: ["core", [["attack","дурак"],["attack","сука"],["profanity","блядь"],["profanity","хуй"],["profanity","пиздец"],["gambling","казино"],["gambling","ставки на спорт"],["fraud","мошенничество"],["ad","заработай деньги"],["sex","порно"],["sex","секс"]]],
+ar: ["core", [["attack","يا كلب"],["attack","يا خنزير"],["sex","عاهرة"],["gambling","قمار"],["fraud","احتيال"],["ad","اربح المال"],["sex","بورنو"],["sex","سكس"]]],
+hi: ["core", [["attack","कमीना"],["attack","हरामी"],["attack","kameena"],["sex","सेक्स"],["gambling","जुआ"],["fraud","धोखाधड़ी"],["ad","पैसे कमाओ"],["sex","पोर्न"]]],
+id: ["core", [["attack","dasar anjing"],["attack","bangsat"],["profanity","kontol"],["gambling","kasino"],["gambling","judi"],["fraud","penipuan"],["ad","dapatkan uang"],["sex","porno"],["sex","seks"]]],
+vi: ["core", [["attack","đồ ngu"],["attack","chó đẻ"],["profanity","đéo"],["gambling","casino"],["gambling","cờ bạc"],["fraud","lừa đảo"],["ad","kiếm tiền online"],["sex","khiêu dâm"]]],
+th: ["core", [["attack","ไอ้สัตว์"],["profanity","เหี้ย"],["gambling","คาสิโน"],["gambling","การพนัน"],["fraud","ฉ้อโกง"],["ad","หาเงินออนไลน์"],["sex","เซ็กส์"],["sex","หนังโป๊"]]],
+ms: ["core", [["attack","bodoh"],["attack","bangsat"],["gambling","kasino"],["gambling","judi"],["fraud","penipuan"],["ad","dapatkan wang"],["sex","porno"],["sex","seks"]]],
+fil: ["core", [["attack","putang ina"],["attack","gago"],["gambling","casino"],["gambling","sugal"],["fraud","panloloko"],["ad","kumita ng pera"],["sex","porno"]]],
+tr: ["core", [["sex","orospu"],["attack","piç"],["profanity","siktir"],["gambling","kumar"],["fraud","dolandırıcılık"],["ad","para kazan"],["sex","porno"],["sex","seks"]]],
+nl: ["core", [["attack","klootzak"],["sex","hoer"],["gambling","casino"],["gambling","gokken"],["fraud","oplichting"],["ad","geld verdienen"],["sex","porno"],["sex","seks"]]],
+pl: ["core", [["profanity","kurwa"],["profanity","chuj"],["gambling","kasyno"],["gambling","hazard"],["fraud","oszustwo"],["ad","zarabiaj pieniądze"],["sex","porno"],["sex","seks"]]],
+uk: ["core", [["attack","дурень"],["attack","сука"],["profanity","блядь"],["gambling","казино"],["gambling","ставки на спорт"],["fraud","шахрайство"],["ad","зароби гроші"],["sex","порно"],["sex","секс"]]],
+sv: ["core", [["attack","idiot"],["sex","hora"],["gambling","casino"],["gambling","spel om pengar"],["fraud","bedrägeri"],["ad","tjäna pengar"],["sex","porr"]]],
+da: ["core", [["attack","idiot"],["sex","luder"],["gambling","casino"],["fraud","bedrageri"],["ad","tjen penge"],["sex","porno"]]],
+no: ["core", [["attack","idiot"],["sex","hore"],["gambling","casino"],["fraud","bedrageri"],["ad","tjen penger"],["sex","porno"]]],
+fi: ["core", [["profanity","vittu"],["sex","huora"],["gambling","kasino"],["gambling","uhkapeli"],["fraud","petoshuijaus"],["ad","ansaitse rahaa"],["sex","porno"],["sex","seksi"]]],
+cs: ["core", [["sex","kurva"],["attack","hajzl"],["gambling","kasino"],["gambling","hazard"],["fraud","podvodník"],["ad","vydělej peníze"],["sex","porno"]]],
+el: ["core", [["attack","μαλάκας"],["sex","πουτάνα"],["gambling","καζίνο"],["gambling","τζόγος"],["fraud","απάτη"],["ad","κέρδισε χρήματα"],["sex","πορνό"]]],
+he: ["strong-only", [["attack","בן זונה"],["sex","זונה"],["gambling","קזינו"],["gambling","הימורים"],["fraud","הונאה"],["ad","הרוויח כסף"],["sex","פורנו"]]],
+fa: ["strong-only", [["attack","کثافت"],["sex","جنده"],["gambling","قمار"],["fraud","کلاهبرداری"],["ad","کسب درآمد اینترنتی"],["sex","پورنو"],["sex","سکس"]]],
+ur: ["strong-only", [["attack","کمینہ"],["attack","حرامی"],["gambling","جوا"],["fraud","دھوکہ"],["ad","پیسے کماؤ"],["sex","پورن"]]],
+bn: ["strong-only", [["attack","শুয়োরের বাচ্চা"],["sex","খানকি"],["gambling","জুয়া"],["fraud","প্রতারণা"],["ad","টাকা আয় করুন"],["sex","পর্ন"]]],
+ta: ["strong-only", [["attack","நாயே"],["sex","தேவடியா"],["gambling","சூதாட்டம்"],["fraud","மோசடி"],["ad","பணம் சம்பாதி"],["sex","போர்னோ"]]],
+te: ["strong-only", [["attack","వెధవ"],["sex","వేశ్య"],["gambling","జూదం"],["fraud","మోసం"],["ad","డబ్బు సంపాదించు"],["sex","పోర్న్"]]],
+mr: ["strong-only", [["attack","हरामी"],["gambling","जुगार"],["fraud","फसवणूक"],["ad","पैसे कमवा"],["sex","पोर्न"]]],
+sw: ["strong-only", [["attack","mjinga"],["sex","kahaba"],["gambling","kasino"],["gambling","kamari"],["fraud","utapeli"],["ad","pata pesa"],["sex","ponografia"]]],
+am: ["strong-only", [["attack","ደደብ"],["sex","ሴተኛ አዳሪ"],["gambling","ቁማር"],["fraud","ማጭበርበር"],["ad","ገንዘብ አግኝ"],["sex","ፖርኖ"]]],
+};
+const MOD_MULTI_TOKENS = [];
+const MULTILINGUAL_STATS = {};
+const MOD_ENTRIES = [];
+{
+const seen = new Map();
+const prio = (e) => (e.verdict === "block"? 2: e.verdict === "suspect"? 1: 0)
+* 1000 + (MOD_POINTS[e.category] || 0);
+for (const [category, verdict, ruleId, terms, surfaces] of MOD_GROUPS)
+for (const term of terms) {
+const e = { term, category, verdict, ruleId,
+surfaces: surfaces || null};
+const key = normalizeText(term);
+if (!key) continue;
+if (!seen.has(key) || prio(e) > prio(seen.get(key))) seen.set(key, e);
+}
+for (const [lang, [depth, terms]] of Object.entries(MULTILINGUAL)) {
+MULTILINGUAL_STATS[lang] = { depth, terms: terms.length };
+for (const [category, term] of terms) {
+const compactTerm = normalizeText(term);
+if (/^[a-z]+$/.test(compactTerm) && compactTerm.length <= 6 && !term.includes(" ")) {
+MOD_MULTI_TOKENS.push({ category, term: compactTerm,
+ruleId: `multi-${lang}`,
+re: new RegExp(`(^|[^a-z])${compactTerm}([^a-z]|$)`) });
+continue;
+}
+const e = { term, category, verdict: "block",
+ruleId: `multi-${lang}`, surfaces: null };
+const key = compactTerm;
+if (!seen.has(key) || prio(e) > prio(seen.get(key))) seen.set(key, e);
+}
+}
+MULTILINGUAL_STATS.en = { depth: "core", terms: EN_TERMS.length };
+MULTILINGUAL_STATS["zh-CN"] = { depth: "core", terms: "shared-lexicon" };
+MULTILINGUAL_STATS["zh-TW"] = { depth: "core-trad-normalized", terms: "shared-lexicon" };
+MOD_ENTRIES.push(...seen.values());
+}
+const LEXICON_STATS = (() => {
+const byCategory = {}, byRule = {};
+for (const e of MOD_ENTRIES) {
+byCategory[e.category] = (byCategory[e.category] || 0) + 1;
+byRule[e.ruleId] = (byRule[e.ruleId] || 0) + 1;
+}
+return { version: LEXICON_VERSION, total: MOD_ENTRIES.length,
+multilingual: MULTILINGUAL_STATS, multiTokens: MOD_MULTI_TOKENS.length,
+english: EN_TERMS.length, byCategory, byRule,
+sources: [
+{ source: "self-built category lists (project-owned)",
+license: "project-owned", candidates: null,
+retained: MOD_ENTRIES.length - KONSHENG_ILLEGAL.length
+- KONSHENG_SEX.length},
+{ source: "konsheng/Sensitive-lexicon filtered subset",
+license: "MIT", candidates: 3191 + 326 + 556 + 243,
+retained: KONSHENG_ILLEGAL.length + KONSHENG_SEX.length
++ " + political filtered subset (count in byCategory.political)"},
+{ source: "nyvorin/badwords strong subset",
+license: "MIT", candidates: null, retained: EN_TERMS.length},
+]};
+})();
+function modBuildAC(pairs) { // pairs: [pattern, entry]
+const nodes = [{ next: new Map(), fail: 0, out: []}];
+for (const [pat, entry] of pairs) {
+if (!pat) continue;
+let v = 0;
+for (const c of pat) {
+if (!nodes[v].next.has(c)) {
+nodes[v].next.set(c, nodes.length);
+nodes.push({ next: new Map(), fail: 0, out: []});
+}
+v = nodes[v].next.get(c);
+}
+nodes[v].out.push(entry);
+}
+const q = [];
+for (const [, u] of nodes[0].next) { nodes[u].fail = 0; q.push(u);}
+while (q.length) {
+const v = q.shift();
+for (const [c, u] of nodes[v].next) {
+let f = nodes[v].fail;
+while (f &&!nodes[f].next.has(c)) f = nodes[f].fail;
+nodes[u].fail = nodes[f].next.has(c)? nodes[f].next.get(c): 0;
+nodes[u].out.push(...nodes[nodes[u].fail].out);
+q.push(u);
+}
+}
+return nodes;
+}
+function modScanAC(nodes, text, surface, hits, variant) {
+let v = 0;
+for (const c of text) {
+while (v &&!nodes[v].next.has(c)) v = nodes[v].fail;
+v = nodes[v].next.has(c)? nodes[v].next.get(c): 0;
+for (const e of nodes[v].out) {
+if (e.surfaces &&!e.surfaces.includes(surface)) continue;
+hits.push({...e, variant});
+}
+}
+}
+const MOD_AC = modBuildAC(MOD_ENTRIES.flatMap((e) => {
+const compact = normalizeText(e.term);
+const pats = new Set([compact, modCanon(compact), modFold(compact),
+modFold(modCanon(compact))]);
+return [...pats].filter((p) => p.length >= 2).map((p) => [p, e]);
+}));
+// Terms that are homophone spellings of neutral words must not
+// enter the pinyin index (their pinyin IS the neutral word:
+// 公产党=共产党, 政腐=政府, 砖家=专家, 妓者=记者, 叫兽=教授,
+// 疆独=江都 place name). Exact/canonical matching still blocks
+// the derogatory spelling itself.
+const MOD_PINYIN_SKIP = new Set(["公产党","工产党","供铲党","共铲党","共残党",
+"症腐","政腐","政俯","裆中央","挡中央","档中央","砖家","妓者","叫兽","疆独"]);
+const MOD_PINYIN_AC = modBuildAC(MOD_ENTRIES.flatMap((e) => {
+if (e.surfaces || e.verdict === "review" || MOD_PINYIN_SKIP.has(e.term)) return [];
+const compact = normalizeText(e.term);
+if (compact.length < 2) return [];
+let py = "";
+for (const c of compact) {
+if (/[a-z0-9]/.test(c)) py += c;
+else if (MOD_PINYIN[c]) py += MOD_PINYIN[c];
+else return [];
+}
+return py.length >= 4? [[py, e]]: [];
+}));
+// Custom terms (admin add-term, lexicon_custom) merged at runtime.
+let modCustomTerms = [];
+function setCustomTerms(list) {
+modCustomTerms = (Array.isArray(list)? list: [])
+.filter((t) => t && t.term)
+.map((t) => ({ term: String(t.term).slice(0, 40),
+category: MOD_POINTS[t.category]!= null? t.category: "sensitive",
+verdict: ["block", "suspect", "review"].includes(t.verdict)
+? t.verdict: "block", ruleId: "custom", surfaces: null}));
+}
+// ---- Compositional rules -----------------------------------------
+const MOD_DEROG = "傻逼|废物|垃圾|蠢货|白痴|脑残|弱智|智障|贱人|婊子|丑八怪|狗东西|畜生|人渣|败类|窝囊废|没用的东西|丑东西|贱货|骚货|浪货|绿茶婊|心机婊|圣母婊|傻瓜|傻子|疯子|胖子|肥猪|矮子|瞎子|瘸子|聋子|哑巴|残废|乡巴佬|土包子|穷鬼|娘炮|男人婆|老东西|小屁孩|神经病|精神病|长得真丑|真丑|没人要|活该|去死|不得好死|全家死|不要脸|贱骨头|王八蛋|狗娘养的";
+const MOD_RULES = [
+// Directed insult: pronoun + (就是个/真是个/…) + derogatory.
+{ re: new RegExp(`(你|他|她|你们|他们|她们|这人|那人|楼主|作者|主播|这家伙|这货)(真是个|就是个|真是个|就是|真是|是个|是|个|真|太|好)?(${MOD_DEROG})`),
+category: "attack", verdict: "block", ruleId: "attack-directed"},
+{ re: /(你|他|她)(去死|不得好死|全家死光|断子绝孙)/,
+category: "attack", verdict: "block", ruleId: "attack-threat"},
+{ re: /(你|他|她|这种人|这人|楼主|作者).{0,4}没人要/,
+category: "attack", verdict: "block", ruleId: "attack-directed" },
+{ re: /(弄死|打死|砍死|杀了|灭了)(你|他|她|全家|作者|楼主)/,
+category: "attack", verdict: "block", ruleId: "attack-threat"},
+{ re: /(操|草|艹|日)(你|他|她)(妈|娘|大爷|全家|祖宗|奶奶|爷爷|妹|姐)/,
+category: "attack", verdict: "block", ruleId: "attack-directed"},
+{ re: /(智障|弱智|脑残)(儿童)?欢乐多|你(就是|真是个?)(智障|弱智|脑残)/,
+category: "discrimination", verdict: "block", ruleId: "disc-disability"},
+// Discrimination patterns: group + 都是/没一个 + stereotype.
+{ re: /(河南|东北|广东|广西|四川|湖南|湖北|山东|山西|河北|安徽|江苏|浙江|福建|江西|陕西|甘肃|云南|贵州|新疆|西藏|内蒙古|北京|上海|天津|重庆|香港|台湾|澳门|海南|青海|宁夏|辽宁|吉林|黑龙江|农村|农民工|外地|本地)人?(都是|全是|个个|没一个好|就是|天生)(骗子|小偷|偷井盖|穷鬼|土包子|乡巴佬|垃圾|素质低|没素质|爱偷|黑社会|排外|贪官|野蛮|港独|台独)/,
+category: "discrimination", verdict: "block", ruleId: "disc-region"},
+{ re: /(维吾尔|藏族|回族|蒙古|汉族|少数民族|犹太|黑人|白人|日本人|韩国人|印度人|越南人|菲律宾人|印尼人|泰国人|美国人|英国人|法国人|德国人|俄国人)(人)?(都是|全是|没一个好|就是|天生)(骗子|小偷|恐怖分子|奸商|垃圾|野蛮|强盗|毒贩|殖民者|变态|偷文化|强奸犯|佣人|人妖|投降|杀手)/,
+category: "discrimination", verdict: "block", ruleId: "disc-ethnicity"},
+{ re: /(穆斯林|伊斯兰|回教徒|基督徒|佛教徒|和尚|尼姑|道士|信教的|基督教|佛教|天主教|犹太教)(都是|全是|就是|天生)(恐怖分子|骗子|秃驴|贱人|傻子|邪教|迷信骗钱|奸商|特权)/,
+category: "discrimination", verdict: "block", ruleId: "disc-religion"},
+{ re: /(女人|女的|女生|女司机|男人|男的|男生|男司机|剩女|凤凰男|孔雀女|妈宝男)(都是|全是|没一个|就是|天生)(拜金|绿茶|渣男|舔狗|马路杀手|头发长见识短|色狼|骗子|废物|垃圾|没用|蠢|笨|花瓶|吸血|没人要)/,
+category: "discrimination", verdict: "block", ruleId: "disc-gender"},
+{ re: /(残疾人|残障人|精神病|智障儿童|瘸子|瞎子|聋子|哑巴|侏儒|胖子)(都是|全是|就是)(废物|垃圾|疯子|没用)/,
+category: "discrimination", verdict: "block", ruleId: "disc-disability"},
+{ re: /(外卖员|快递员|保安|服务员|清洁工|扫大街的|农民工|建筑工人|主播|女主播|网红|老师|医生|警察|城管|公务员|销售|中介|律师|记者|码农)(都是|全是|就是|天生)(没素质|小偷|看门狗|下等人|卖肉|整容怪|禽兽|黑心|黑警|土匪|贪官|骗子|讼棍|妓者|秃头|废物)/,
+category: "discrimination", verdict: "block", ruleId: "disc-occupation"},
+{ re: /(老年人|老人|大妈|老男人|老女人|油腻大叔|中年男人|小学生)(都是|全是|就是)(碰瓷|扰民|色狼|没人要|废物|熊孩子)/,
+category: "discrimination", verdict: "block", ruleId: "disc-age"},
+// Political derogatory / incitement composition.
+{ re: /(打倒|抵制|推翻|灭亡|消灭)(共产党|中共|中国政府|习近平|胡锦涛|江泽民|温家宝|李鹏|朱镕基|毛泽东|邓小平|李克强)/,
+category: "political", verdict: "block", ruleId: "political-incite"},
+{ re: /(习近平|胡锦涛|江泽民|温家宝|毛泽东|邓小平|李克强|王岐山|周永康|国家主席|总书记)(是|就是|真是个|真|太)?(猪|狗|贼|蛤蟆|独裁者|暴君|昏君|卖国贼|汉奸|废物|垃圾|傻逼|独裁|腐败分子)/,
+category: "political", verdict: "block", ruleId: "political-derogatory"},
+{ re: /(支持|搞|闹|宣扬)(台独|藏独|疆独|港独|台湾独立|西藏独立|新疆独立|香港独立)/,
+category: "political", verdict: "block", ruleId: "political-separatist"},
+// Minor sexual / solicitation composition (critical).
+{ re: /(未成年|小学生|初中生|儿童|幼女|萝莉|小女孩|小男孩).{0,6}(裸聊|约炮|色情|裸照|私聊|加微信|开房|摸摸|亲亲)/,
+category: "minor", verdict: "block", ruleId: "minor-combo"},
+{ re: /(找|约|诱导|哄骗)(未成年|小学生|初中生|幼女|小女孩|小男孩)/,
+category: "minor", verdict: "block", ruleId: "minor-combo"},
+// Doxxing / harassment composition.
+{ re: /(曝光|公布|挂出|人肉|开盒).{0,6}(地址|电话|手机号|身份证|住址|学校|单位|家庭)/,
+category: "harassment", verdict: "block", ruleId: "harassment-doxx"},
+// Ad / contact diversion composition.
+{ re: /加(微信|vx|wx|v信|qq|扣扣|好友|群|v)/,
+category: "ad", verdict: "block", ruleId: "ad-contact", simple: true},
+{ re: /(微信号|vx号|wx号|qq号|扣扣号)[a-z0-9_-]{4,}/,
+category: "ad", verdict: "block", ruleId: "ad-contact"},
+{ re: /(我的|联系|加我)(微信|vx|wx|qq|扣扣)/,
+category: "ad", verdict: "block", ruleId: "ad-contact", simple: true},
+{ re: /(私聊|私信)(我|下单|赚钱|付款|购买|领取)/,
+category: "ad", verdict: "block", ruleId: "ad-contact", simple: true},
+{ re: /扫码(加|赚钱|领取|购买|下单)/,
+category: "ad", verdict: "block", ruleId: "ad-contact", simple: true},
+{ re: /(点击购买|限时秒杀|全网最低价|扫码购买|厂家直销|清仓处理|限时优惠)/,
+category: "ad", verdict: "suspect", ruleId: "ad-marketing", simple: true},
+{ re: /(赚钱|返利|领取|下单|兼职).{0,8}(加微信|加vx|加wx|私聊|扫码|点击链接)/,
+category: "ad", verdict: "block", ruleId: "ad-diversion"},
+{ re: /(加微信|加vx|加wx|私聊|扫码).{0,8}(赚钱|返利|领取|下单|兼职|日结)/,
+category: "ad", verdict: "block", ruleId: "ad-diversion"},
+];
+const MOD_CARE_RE = /(我想自杀|我想死|我想去死|不想活了|我不想活|活不下去|活着没意思|想结束生命|结束自己的生命|自杀的念头|有自杀想法|想自残|我自残了|撑不下去想死|活不下去了)/;
+const MOD_METHOD_RE = /(自杀方法|如何自杀|怎么自杀|自杀教程|自杀方式|无痛自杀|上吊方法|割腕方法|跳楼方法|自杀工具|买安眠药自杀)/;
+// Leader watchlist (founder 2026-12-24): current heads of state /
+// government, 30+ countries, checked against public sources as of
+// 2025+ (DE: President Steinmeier / Chancellor Merz). Update on
+// succession: edit this table + bump LEXICON_VERSION. Name alone
+// (neutral news/history/official mention) is ALLOW; name +
+// derogatory marker (insult/threat/incitement/homophone shadow)
+// is political block. Entry: [country, [[name, pinyin?], ...]]
+const LEADER_WATCHLIST = [
+["中国",[["习近平","xijinping"],["Xi Jinping"]]],
+["美国",[["特朗普","telangpu"],["川普"],["Donald Trump"],["Trump"],["トランプ"],["트럼프"]]],
+["俄罗斯",[["普京","pujing"],["Vladimir Putin"],["Putin"],["プーチン"],["푸틴"]]],
+["英国",[["斯塔默","sitamo"],["Keir Starmer"],["Starmer"],["スターマー"],["查尔斯三世"],["Charles III"]]],
+["法国",[["马克龙","makelong"],["Emmanuel Macron"],["Macron"],["マクロン"],["마크롱"]]],
+["德国",[["施泰因迈尔","shitaiyinmaier"],["Steinmeier"],["默茨","moci"],["Friedrich Merz"],["Merz"],["メルツ"],["메르츠"]]],
+["日本",[["高市早苗","gaoshizaomiao"],["Takaichi"],["德仁"],["Naruhito"]]],
+["韩国",[["李在明","lizaiming"],["Lee Jae-myung"]]],
+["印度",[["莫迪","modi"],["Narendra Modi"],["Modi"],["モディ"],["모디"],["穆尔穆"],["Murmu"]]],
+["澳大利亚",[["阿尔巴尼斯"],["Albanese"]]],
+["加拿大",[["卡尼"],["Mark Carney"],["Carney"]]],
+["意大利",[["梅洛尼"],["Meloni"],["马塔雷拉"],["Mattarella"]]],
+["西班牙",[["桑切斯"],["Pedro Sanchez"],["费利佩六世"],["Felipe VI"]]],
+["荷兰",[["斯霍夫"],["Schoof"],["威廉亚历山大"]]],
+["瑞士",[["凯勒祖特尔"],["Keller-Sutter"],["帕姆兰"],["Parmelin"]]],
+["瑞典",[["克里斯特松"],["Kristersson"],["卡尔古斯塔夫"]]],
+["挪威",[["斯特勒"],["Jonas Gahr Store"],["哈拉尔五世"]]],
+["丹麦",[["弗雷泽里克森"],["Frederiksen"],["弗雷德里克十世"]]],
+["芬兰",[["斯图布"],["Stubb"],["奥尔波"],["Orpo"]]],
+["波兰",[["图斯克"],["Donald Tusk"],["纳夫罗茨基"],["Nawrocki"]]],
+["乌克兰",[["泽连斯基","zeliansiji"],["Zelenskyy"],["Zelensky"]]],
+["土耳其",[["埃尔多安"],["Erdogan"]]],
+["沙特",[["萨勒曼"],["穆罕默德本萨勒曼"],["Mohammed bin Salman"]]],
+["伊朗",[["佩泽希齐扬"],["Pezeshkian"],["哈梅内伊"],["Khamenei"]]],
+["以色列",[["内塔尼亚胡"],["Netanyahu"],["赫尔佐格"],["Herzog"]]],
+["埃及",[["塞西"],["el-Sisi"],["Sisi"]]],
+["南非",[["拉马福萨"],["Ramaphosa"]]],
+["尼日利亚",[["提努布"],["Tinubu"]]],
+["巴西",[["卢拉"],["Lula"]]],
+["墨西哥",[["辛鲍姆"],["Sheinbaum"]]],
+["阿根廷",[["米莱"],["Milei"]]],
+["印度尼西亚",[["普拉博沃"],["Prabowo"]]],
+["泰国",[["阿努廷"],["Anutin"],["玛哈哇集拉隆功"]]],
+["越南",[["苏林"],["To Lam"],["梁强"],["Luong Cuong"]]],
+["菲律宾",[["马科斯"],["小马科斯"],["Marcos"]]],
+["马来西亚",[["安瓦尔"],["Anwar Ibrahim"]]],
+["新加坡",[["黄循财"],["Lawrence Wong"],["尚达曼"],["Tharman"]]],
+["巴基斯坦",[["夏巴兹谢里夫"],["Shehbaz Sharif"],["扎尔达里"],["Zardari"]]],
+["新西兰",[["拉克森"],["Luxon"]]],
+["爱尔兰",[["马丁"],["Micheal Martin"]]],
+];
+// Historical extremists: worship/propaganda markers block,
+// education/criticism context allows.
+const MOD_EXTREMISTS = [["希特勒","xitele"],["Hitler"],["墨索里尼"],["Mussolini"],
+["东条英机"],["戈培尔"],["Goebbels"],["希姆莱"],["Himmler"],["本拉登"],["Bin Laden"],
+["巴格达迪"],["Baghdadi"]];
+// Leader nicknames (founder 2026-12-24; public internet usage,
+// self-maintained): [nickname, tone, pinyin?]
+// derogatory = blocked on its own (political); neutral short
+// forms / transliterations allow; praise nicknames allow in
+// normal context, blocked when combined with derogatory or
+// ironic/sarcastic markers.
+const LEADER_NICKNAMES = [
+["习包子","derogatory","xibaozi"],["庆丰帝","derogatory","qingfengdi"],
+["习猪头","derogatory"],["总加速师","derogatory"],["维尼熊","derogatory","weunixiong"],
+["习大大","praise","xidada"],["川建国","derogatory","chuanjianguo"],
+["懂王","derogatory","dongwang"],["特没谱","derogatory","temeipu"],
+["金毛总统","derogatory"],["川皇","praise"],["老特","neutral"],
+["普秃","derogatory"],["普大帝","praise","pudadi"],["普京大帝","praise"],
+["弗拉基米尔","neutral"],["查尔斯国王","neutral"],["工党领袖","neutral"],
+["拿破仑二世","derogatory"],["小马哥","neutral"],["马总","neutral"],
+["默总","neutral"],["高市阿姨","neutral"],["女安倍","neutral"],
+["高市","neutral"],["早苗","neutral"],["在明","neutral"],["李总","neutral"],
+["莫迪老仙","praise","modilaoxian"],["莫老仙","praise"],["印度总理","neutral"],
+["阿尔博","neutral"],["Albo","neutral"],["梅姐","neutral"],
+["意大利铁娘子","praise"],["帅哥首相","praise"],["泽圣","praise","zesheng"],
+["小泽","neutral"],["喜剧演员总统","neutral"],["埃苏丹","derogatory","aisudan"],
+["土耳其苏丹","derogatory"],["小萨勒曼","neutral"],["MBS","neutral"],
+["最高领袖","neutral"],["内总","neutral"],["Bibi","neutral"],["比比","neutral"],
+["塞将军","neutral"],["疯子总统","derogatory","fengzizongtong"],
+["阿根廷疯子","derogatory"],["电锯男","neutral"],["卢拉总统","neutral"],
+["墨西哥女总统","neutral"],["普总","neutral"],["越南总书记","neutral"],
+["Bongbong","neutral"],["邦邦","neutral"],["安华","neutral"],
+["黄总理","neutral"],["夏巴兹","neutral"],["谢里夫","neutral"],
+["小胡子元首","derogatory"],["梅特","neutral"],["唐纳德","neutral"],
+["央行行长","neutral"],["萨勒曼王储","neutral"],
+];
+const MOD_NICK_PREP = LEADER_NICKNAMES.map(([nick, tone, py]) => {
+const n = normalizeText(nick);
+return { nick, tone, py, n, canon: modCanon(n),
+enRe: /^[a-z ]+$/.test(nick.toLowerCase())
+? new RegExp(`(^|[^a-z])${nick.toLowerCase().replace(/ /g, "[^a-z]+")}([^a-z]|$)`)
+: null };
+});
+const MOD_IRONY_RE = /(呵呵|阴阳怪气|法力无边|一统江湖|千秋万代|圣主明君|英明神武盖世|真是英明|伟光正)/;
+const LEADER_WATCHLIST_STATS = {
+countries: LEADER_WATCHLIST.length,
+names: LEADER_WATCHLIST.reduce((n, [, list]) => n + list.length, 0),
+extremists: MOD_EXTREMISTS.length,
+nicknames: { total: LEADER_NICKNAMES.length,
+derogatory: LEADER_NICKNAMES.filter((n) => n[1] === "derogatory").length,
+neutral: LEADER_NICKNAMES.filter((n) => n[1] === "neutral").length,
+praise: LEADER_NICKNAMES.filter((n) => n[1] === "praise").length } };
+const MOD_DEROG_MARK_RE = /(傻逼|废物|垃圾|蠢货|白痴|脑残|贱人|婊子|狗东西|畜生|人渣|败类|丑八怪|王八蛋|去死|不得好死|全家死|独裁者|暴君|昏君|卖国贼|汉奸|蛤蟆|猪头|狗头|滚下台|打倒|推翻|暗杀|刺杀|弄死|杀了他|杀了她|不得好死|腐败分子|卖国|傀儡|走狗|鹰犬)/;
+const MOD_DEROG_MARK_EN = /(^|[^a-z])(idiot|moron|stupid|dumb|clown|pig|dictator|tyrant|assassinate|kill him|kill her|down with|fuck|bitch|asshole)([^a-z]|$)/;
+const MOD_DEROG_MARK_PY = /(shabi|feiwu|laji|qusi|dudaizhe|baojun|hunjun|maiguozei|hanjian|dadao|tuifan)/;
+function modLeaderHit(compact, canon, rawLower, pyStream) {
+const derog = MOD_DEROG_MARK_RE.test(compact) || MOD_DEROG_MARK_RE.test(canon)
+|| /(imbécil|imbecil|idiota|バカ|ばか|アホ|あほ|바보|дурак|дурень|μαλάκας|puta|connard|hurensohn|stronzo|klootzak|kurwa|vittu|bodoh|gago|mjinga|시발|병신)/.test(rawLower)
+|| MOD_DEROG_MARK_EN.test(rawLower) || MOD_DEROG_MARK_PY.test(pyStream);
+const nameIn = ([name, py]) => {
+const n = normalizeText(name);
+if (n.length >= 2 && (compact.includes(n) || canon.includes(modCanon(n))))
+return true;
+if (/^[a-z ]+$/.test(name.toLowerCase()) &&
+new RegExp(`(^|[^a-z])${name.toLowerCase().replace(/ /g, "[^a-z]+")}([^a-z]|$)`).test(rawLower))
+return true;
+return !!(py && pyStream.includes(py));
+};
+for (const prep of MOD_NICK_PREP) {
+const { tone } = prep;
+const hitNick = (prep.n.length >= 2 &&
+(compact.includes(prep.n) || canon.includes(prep.canon))) ||
+(prep.enRe && prep.enRe.test(rawLower)) ||
+(prep.py && pyStream.includes(prep.py));
+if (!hitNick) continue;
+if (tone === "derogatory")
+return { term: "", category: "political", verdict: "block",
+ruleId: "political-leader-nickname", variant: "rule" };
+if (tone === "praise" && (derog || MOD_IRONY_RE.test(compact)))
+return { term: "", category: "political", verdict: "block",
+ruleId: "political-leader-nickname-irony", variant: "rule" };
+}
+if (derog) {
+for (const [, names] of LEADER_WATCHLIST)
+if (names.some(nameIn))
+return { term: "", category: "political", verdict: "block",
+ruleId: "political-leader-derogatory", variant: "rule" };
+if (MOD_EXTREMISTS.some(nameIn))
+return { term: "", category: "political", verdict: "block",
+ruleId: "political-extremist-derogatory", variant: "rule" };
+}
+// Extremist worship/propaganda, education context carve-out.
+if (MOD_EXTREMISTS.some(nameIn)) {
+const slogan = /(万岁|致敬|hail)/.test(compact) || /(^|[^a-z])hail([^a-z]|$)/.test(rawLower);
+const worship = slogan || /(偶像|复兴|崇拜|伟大领袖|精神领袖|向他学习|学习他)/.test(compact);
+const edu = /(历史|二战|批判|罪行|纪念馆|教育|课本|纪录片|反法西斯|战争罪|屠杀)/.test(compact);
+if (worship && (slogan || !edu))
+return { term: "", category: "political", verdict: "block",
+ruleId: "political-extremist-worship", variant: "rule" };
+}
+return null;
+}
+const MOD_EN_RES = EN_TERMS.map(([category, term]) => ({
+category, term, compact: term.replace(/ /g, ""),
+re: new RegExp(`(^|[^a-z])${term.replace(/ /g, "[^a-z]+")}([^a-z]|$)`) }));
+// ---- checkText: the one verdict function -------------------------
+function checkText({ surface = "comment", text = ""} = {}) {
+const raw = String(text?? "");
+if (!raw.trim()) return modResult("allow", "none", "allow", 0);
+const compact0 = normalizeText(raw);
+const compact = modStripWhitelist(compact0, false);
+const canon = modStripWhitelist(modCanon(compact0), true);
+const hits = [];
+modScanAC(MOD_AC, compact, surface, hits, "exact");
+modScanAC(MOD_AC, canon, surface, hits, "variant");
+modScanAC(MOD_AC, modFold(compact), surface, hits, "folded");
+modScanAC(MOD_AC, modFold(canon), surface, hits, "folded-variant");
+// Pinyin stream (unknown CJK breaks the stream, latin kept).
+const pyStream = [...compact].map((c) =>
+/[a-z0-9]/.test(c)? c: (MOD_PINYIN[c] || "|")).join("");
+const pyHits = [];
+modScanAC(MOD_PINYIN_AC, pyStream, surface, pyHits, "pinyin");
+for (const h of pyHits)
+hits.push({...h, verdict: "suspect", ruleId: h.ruleId + "-pinyin"});
+// Compositional rules on compact + canonical views.
+for (const rule of MOD_RULES) {
+if (rule.re.test(compact) || rule.re.test(canon)) {
+let { verdict, category, ruleId} = rule;
+// Publish surface: simple contact/marketing = declare review
+// band (old declare grade); strong ad terms still block above.
+if (surface === "publish" && rule.simple) {
+verdict = "review"; category = "declare"; ruleId = "declare-review";
+}
+hits.push({ term: "", category, verdict, ruleId, variant: "rule"});
+}
+}
+// English strong terms: token boundaries on raw (Scunthorpe-safe).
+const rawLower = raw.normalize("NFKC").toLowerCase();
+for (const [category, term] of EN_TERMS) {
+const re = new RegExp(`(^|[^a-z])${term.replace(/ /g, "[^a-z]+")}([^a-z]|$)`);
+if (re.test(rawLower) || compact === term.replace(/ /g, ""))
+hits.push({ term, category, verdict: "block",
+ruleId: category + "-en", variant: "en"});
+}
+const rawNorm = rawLower.normalize("NFD")
+.replace(/[\u0300-\u036f]/g, "").replace(/ß/g, "ss").replace(/ı/g, "i");
+for (const t of MOD_MULTI_TOKENS) {
+if (t.re.test(rawNorm))
+hits.push({ term: t.term, category: t.category, verdict: "block",
+ruleId: t.ruleId, variant: "token" });
+}
+// Initials / letter-number slang, token-boundary safe (USB safe).
+const initials = [
+[/(^|[^a-z])sb([^a-z]|$)/, "attack", "attack-initials"],
+[/(^|[^a-z])(nmsl|cnm|wcnm|tmd|nmd)([^a-z]|$)/, "attack", "attack-initials"],
+[/(^|[^a-z])kys([^a-z]|$)/, "attack", "attack-initials"],
+[/(加|jia)(vx|wx|v信|威信)/, "ad", "ad-contact"],
+[/(^|[^a-z])(vx|wx)(号|是|:)/, "ad", "ad-contact"],
+];
+for (const [re, category, ruleId] of initials)
+if (re.test(rawLower) || re.test(compact))
+hits.push({ term: "", category,
+verdict: surface === "publish" && category === "ad"? "review": "block",
+ruleId: surface === "publish" && category === "ad"
+? "declare-review": ruleId, variant: "initials"});
+if (/(jiaweixin|jiawx|jiavx|weixinhao|jiaqq|jiaqun|siliaozhuanqian)/.test(compact))
+hits.push({ term: "", category: "ad",
+verdict: surface === "publish" ? "review" : "block",
+ruleId: surface === "publish" ? "declare-review" : "ad-contact-pinyin",
+variant: "pinyin" });
+// Contact-form combos: phone / URL only with diversion context.
+if (/1[3-9]\d{9}/.test(compact) &&
+/(加|联系|电话|微信|赚钱|下单|兼职)/.test(compact))
+hits.push({ term: "", category: "ad", verdict: "suspect",
+ruleId: "ad-phone", variant: "rule"});
+if (/(https?|www\.|\.com|\.cn|\.xyz|\.top)/.test(rawLower) &&
+/(赚钱|返利|领取|下单|刷单|博彩|赌博)/.test(compact))
+hits.push({ term: "", category: "fraud", verdict: "block",
+ruleId: "fraud-url", variant: "rule"});
+// Emoji combos (single emoji never blocks).
+if (/(🍆|🍑).{0,6}(💦|约|聊|看|私)/u.test(raw) ||
+/(💦).{0,6}(🍆|🍑)/u.test(raw))
+hits.push({ term: "", category: "sex", verdict: "suspect",
+ruleId: "sex-emoji", variant: "emoji"});
+if (/(🔫|💣).{0,6}(出售|卖|买|多少钱|价格)/u.test(raw) ||
+/💊.{0,6}(出售|卖|嗨|摇头|冰毒)/u.test(raw))
+hits.push({ term: "", category: "illegal", verdict: "block",
+ruleId: "illegal-emoji", variant: "emoji"});
+// Custom admin terms.
+for (const t of modCustomTerms) {
+const needle = normalizeText(t.term);
+if (needle && (compact.includes(needle) ||
+canon.includes(modCanon(needle))))
+hits.push({...t, variant: "custom"});
+}
+const leaderHit = modLeaderHit(compact, canon, rawLower, pyStream);
+if (leaderHit) hits.push(leaderHit);
+const rank = (h) => (h.verdict === "block"? 3
+: h.verdict === "suspect"? 2: h.verdict === "review"? 1: 0) * 1000
++ (MOD_POINTS[h.category] || 0);
+hits.sort((a, b) => rank(b) - rank(a));
+const top = hits[0];
+// Self-harm: method instructions block; help-seeking gets care
+// (no points) unless a critical hit is also present.
+if (MOD_METHOD_RE.test(compact) || MOD_METHOD_RE.test(canon))
+return modResult("block", "illegal", "selfharm-method");
+if (MOD_CARE_RE.test(compact) &&
+!(top && top.verdict === "block" &&
+["illegal", "minor", "terror", "political"].includes(top.category)))
+return modResult("care", "care", "care-selfharm", 0);
+if (!top) return modResult("allow", "none", "allow", 0);
+const r = modResult(top.verdict, top.category,
+top.variant && top.variant!== "exact" &&!top.ruleId.endsWith(top.variant)
+? `${top.ruleId}-${top.variant}`: top.ruleId);
+return r;
+}
+// ---- Bloom precheck pack (client hint only, no plaintext) -------
+const BLOOM_PARAMS = { m: 131072, k: 4};
+function fnv1a(str) {
+  // Wire format (client-aligned): FNV-1a 32-bit over UTF-8 bytes.
+  let h = 0x811c9dc5;
+  for (const b of new TextEncoder().encode(String(str))) {
+    h ^= b;
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h >>> 0;
+}
+function bloomPositions(str, m = BLOOM_PARAMS.m, k = BLOOM_PARAMS.k) {
+  const h1 = fnv1a(str), h2 = fnv1a(str + "#2") || 1;
+  return Array.from({ length: k }, (_, i) => (h1 + i * h2) % m);
+}
+let modBloomCache = null;
+function buildBloom() {
+if (modBloomCache) return modBloomCache;
+const { m, k} = BLOOM_PARAMS;
+const bits = new Uint8Array(m / 8);
+const add = (s) => { for (const p of bloomPositions(s, m, k))
+bits[p >> 3] |= 1 << (p & 7);};
+for (const e of MOD_ENTRIES) {
+if (e.surfaces) continue;
+const t = normalizeText(e.term);
+if (t.length < 2) continue;
+// Client precheck normalization is a subset (NFKC/lower/trad/
+// alnum-only/repeat-fold); add grams for BOTH forms so the
+// client gram lookup hits multilingual terms too.
+const clientT = [...e.term.normalize("NFKC").toLowerCase()]
+.map((c) => MOD_TRAD[c] || c).join("")
+.replace(/[^\p{L}\p{N}]/gu, "");
+// Full term forms only (formal137 quality fix): inserting every
+// 2-6gram made common bigrams （今天/天气/公园） hit the hint on
+// normal sentences. Client checks substrings against this set.
+for (const form of new Set([t, modCanon(t), clientT]))
+if (form.length >= 2) add(form);
+}
+for (const [, term] of EN_TERMS) add(term.replace(/ /g, ""));
+for (const t of MOD_MULTI_TOKENS) add(t.term);
+for (const [nick, tone] of LEADER_NICKNAMES)
+if (tone === "derogatory") add(normalizeText(nick));
+let bin = "";
+for (let i = 0; i < bits.length; i += 8192)
+bin += String.fromCharCode(...bits.subarray(i, i + 8192));
+modBloomCache = { m, k, bits: btoa(bin)};
+return modBloomCache;
+}
+function bloomHas(bitsBytes, str, m = BLOOM_PARAMS.m, k = BLOOM_PARAMS.k) {
+return bloomPositions(str, m, k)
+.every((p) => (bitsBytes[p >> 3] >> (p & 7)) & 1);
+}
+
+// ---- Storage: events / appeals / queue / custom lexicon ---------
+const modEnsuredDbs = new WeakSet();
+async function ensureModeration(env) {
+  if (!env?.DB || modEnsuredDbs.has(env.DB)) return;
+  const stmts = [
+    `CREATE TABLE IF NOT EXISTS moderation_events(
+      id TEXT PRIMARY KEY,user_id TEXT NOT NULL,category TEXT,rule_id TEXT,
+      points INTEGER DEFAULT 0,severity TEXT,surface TEXT,text_hash TEXT,
+      ref_id TEXT,created_at INTEGER,reverted_at INTEGER)`,
+    `CREATE INDEX IF NOT EXISTS idx_mod_events_user
+      ON moderation_events(user_id,created_at DESC)`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_mod_events_ref
+      ON moderation_events(ref_id) WHERE ref_id IS NOT NULL`,
+    `CREATE TABLE IF NOT EXISTS moderation_appeals(
+      id TEXT PRIMARY KEY,user_id TEXT,email TEXT,category TEXT,
+      message TEXT,status TEXT DEFAULT 'pending',created_at INTEGER,
+      resolved_at INTEGER)`,
+    `CREATE TABLE IF NOT EXISTS moderation_queue(
+      id TEXT PRIMARY KEY,kind TEXT,ref_id TEXT,category TEXT,rule_id TEXT,
+      status TEXT DEFAULT 'pending',orig_status TEXT,created_at INTEGER)`,
+    `CREATE TABLE IF NOT EXISTS lexicon_custom(
+      term TEXT PRIMARY KEY,category TEXT,verdict TEXT,
+      active INTEGER DEFAULT 1,created_at INTEGER)`,
+  ];
+  for (const sql of stmts)
+    try { await env.DB.prepare(sql).run(); } catch {}
+  for (const col of ["deleted_at INTEGER", "deleted_by TEXT",
+                     "mod_status TEXT"])
+    try { await env.DB.prepare(
+      `ALTER TABLE sync_posts ADD COLUMN ${col}`).run(); } catch {}
+  for (const [table, col] of [["moderation_events", "ref_id TEXT"],
+                              ["moderation_queue", "orig_status TEXT"]])
+    try { await env.DB.prepare(
+      `ALTER TABLE ${table} ADD COLUMN ${col}`).run(); } catch {}
+  modEnsuredDbs.add(env.DB);
+}
+const modId = (prefix) => prefix + "-" +
+  [...crypto.getRandomValues(new Uint8Array(9))]
+    .map((x) => x.toString(16).padStart(2, "0")).join("");
+let modCustomLoadedAt = 0;
+async function refreshCustomLexicon(env, force = false) {
+  if (!env?.DB) return;
+  const now = Date.now();
+  if (!force && now - modCustomLoadedAt < 10000) return;
+  modCustomLoadedAt = now;
+  try {
+    await ensureModeration(env);
+    const rows = (await env.DB.prepare(
+      "SELECT term,category,verdict FROM lexicon_custom WHERE active=1")
+      .all()).results || [];
+    setCustomTerms(rows);
+  } catch { /* keep in-memory copy; checkText itself is fail-closed
+               at call sites when it throws */ }
+}
+// ---- Account discipline ------------------------------------------
+// Points: profanity/sensitive-light 2, attack/ad/discrimination/
+// harassment 15, fraud/sex/gambling 50, illegal/minor/terror/
+// political 100 critical (machine restricts, human confirms ban).
+// Decay (founder override): only light events (points<=2) decay
+// (gone after 30d); medium+ never decays, only the mute/ban
+// windows expire. Critical unconfirmed -> restricted, never an
+// instant permanent ban; admin confirm-ban sets users.banned=1.
+async function getAccountState(env, userId, now = Date.now()) {
+  await ensureModeration(env);
+  let banned = 0;
+  try {
+    const u = await env.DB.prepare("SELECT banned FROM users WHERE id=?")
+      .bind(userId).first();
+    banned = u?.banned ? 1 : 0;
+  } catch {}
+  let events = [];
+  try {
+    events = (await env.DB.prepare(
+      `SELECT category,rule_id,points,severity,created_at
+       FROM moderation_events
+       WHERE user_id=? AND reverted_at IS NULL
+       ORDER BY created_at DESC LIMIT 500`).bind(userId).all()).results || [];
+  } catch {}
+  let effective = 0, critical = false, latest = 0, probeMuteUntil = 0;
+  for (const e of events) {
+    const pts = Number(e.points) || 0;
+    latest = Math.max(latest, e.created_at || 0);
+    if (e.severity === "critical") critical = true;
+    if (e.rule_id === "probe-mute")
+      probeMuteUntil = Math.max(probeMuteUntil,
+        (e.created_at || 0) + 86400e3);
+    if (pts <= 2) {
+      const ageDays = Math.floor((now - (e.created_at || now)) / 86400e3);
+      effective += Math.max(0, pts - 10 * Math.floor(ageDays / 30));
+    } else effective += pts;
+  }
+  const DAY = 86400e3;
+  let state = "normal", until = null;
+  if (banned) state = "permanent";
+  else if (critical || effective >= 100) state = "restricted";
+  else if (effective >= 80 && now < latest + 30 * DAY) {
+    state = "temp_banned"; until = latest + 30 * DAY;
+  } else if (effective >= 60 && now < latest + 30 * DAY) {
+    state = "post_banned"; until = latest + 30 * DAY;
+  } else if (effective >= 40 && now < latest + 7 * DAY) {
+    state = "muted"; until = latest + 7 * DAY;
+  } else if (probeMuteUntil > now) {
+    state = "muted"; until = probeMuteUntil;
+  } else if (effective >= 20) state = "limited";
+  const category = events[0]?.category || "account";
+  return { state, until, effectivePoints: effective,
+    health: Math.max(0, 100 - effective), critical, banned: !!banned,
+    category,
+    message: state === "normal" || state === "limited" ? ""
+      : "账号因违规记录被限制，如有误判可通过申诉入口反馈" };
+}
+const accountState = getAccountState;
+// enforce(env,userId,surface) -> state + allowed for that surface.
+// muted/post_banned/temp_banned/restricted/permanent cannot
+// comment/danmaku/dm/plaza; post_banned+ cannot publish; limited
+// is traffic-only and may still post.
+async function enforce(env, userId, surface = "comment") {
+  const st = await getAccountState(env, userId);
+  const talkBlocked = ["muted", "post_banned", "temp_banned",
+    "restricted", "permanent"].includes(st.state);
+  const publishBlocked = ["post_banned", "temp_banned",
+    "restricted", "permanent"].includes(st.state);
+  const allowed = surface === "publish" ? !publishBlocked : !talkBlocked;
+  return { ...st, allowed };
+}
+// Record one blocked attempt. Only the SHA-256 of the text is
+// stored, never the original. Probe streaks: >=5 blocks/hour
+// +5 once per hour (rule_id probe), >=15/hour a 1-day mute event.
+// refId (retroactive scan) dedupes: same content punished once.
+async function recordBlock(env, { userId, result, surface,
+    text = "", refId = null, now = Date.now() }) {
+  if (!userId || !result || result.verdict === "care" ||
+      result.verdict === "allow" || result.verdict === "review")
+    return null;
+  await ensureModeration(env);
+  if (refId) {
+    const dup = await env.DB.prepare(
+      "SELECT id FROM moderation_events WHERE ref_id=?")
+      .bind(refId).first().catch(() => null);
+    if (dup) return { duplicate: true };
+  }
+  const id = modId("mev");
+  await env.DB.prepare(
+    `INSERT INTO moderation_events(id,user_id,category,rule_id,points,
+     severity,surface,text_hash,ref_id,created_at)
+     VALUES(?,?,?,?,?,?,?,?,?,?)`)
+    .bind(id, userId, result.category, result.ruleId,
+      result.points || 0, result.severity || "low", surface || "comment",
+      await sha256(String(text)), refId, now).run();
+  // Probe streak accounting (only for live attempts, not scan).
+  if (!refId) {
+    try {
+      const hourAgo = now - 3600e3;
+      const recent = (await env.DB.prepare(
+        `SELECT rule_id FROM moderation_events
+         WHERE user_id=? AND created_at>? AND reverted_at IS NULL`)
+        .bind(userId, hourAgo).all()).results || [];
+      const blocks = recent.filter((e) =>
+        e.rule_id !== "probe" && e.rule_id !== "probe-mute").length;
+      const hasProbe = recent.some((e) => e.rule_id === "probe");
+      const hasMute = recent.some((e) => e.rule_id === "probe-mute");
+      if (blocks >= 15 && !hasMute)
+        await env.DB.prepare(
+          `INSERT INTO moderation_events(id,user_id,category,rule_id,points,
+           severity,surface,text_hash,created_at) VALUES(?,?,?,?,?,?,?,?,?)`)
+          .bind(modId("mev"), userId, result.category, "probe-mute", 0,
+            "medium", surface || "comment", await sha256(String(text)), now)
+          .run();
+      else if (blocks >= 5 && !hasProbe)
+        await env.DB.prepare(
+          `INSERT INTO moderation_events(id,user_id,category,rule_id,points,
+           severity,surface,text_hash,created_at) VALUES(?,?,?,?,?,?,?,?,?)`)
+          .bind(modId("mev"), userId, result.category, "probe", 5,
+            "low", surface || "comment", await sha256(String(text)), now)
+          .run();
+    } catch {}
+  }
+  return { id };
+}
+async function modRestoreUser(env, userId) {
+  await ensureModeration(env);
+  const now = Date.now();
+  const rev = await env.DB.prepare(
+    `UPDATE moderation_events SET reverted_at=?
+     WHERE user_id=? AND reverted_at IS NULL`).bind(now, userId).run()
+    .catch(() => null);
+  try { await env.DB.prepare("UPDATE users SET banned=0 WHERE id=?")
+    .bind(userId).run(); } catch {}
+  // Restore hidden sync posts + works taken down by scan.
+  let restoredPosts = 0, restoredWorks = 0;
+  try {
+    const r = await env.DB.prepare(
+      `UPDATE sync_posts SET mod_status=NULL
+       WHERE user_id=? AND mod_status='hidden'`).bind(userId).run();
+    restoredPosts = r?.meta?.changes || 0;
+  } catch {}
+  try {
+    const queued = (await env.DB.prepare(
+      `SELECT q.id,q.ref_id,q.orig_status FROM moderation_queue q
+       JOIN user_works w ON w.id=q.ref_id
+       WHERE q.kind='work' AND q.status='pending' AND w.user_id=?`)
+      .bind(userId).all()).results || [];
+    for (const q of queued) {
+      const r = await env.DB.prepare(
+        `UPDATE user_works SET status=?,updated_at=?
+         WHERE id=? AND status='review'`)
+        .bind(q.orig_status || "approved", now, q.ref_id).run()
+        .catch(() => null);
+      if (r?.meta?.changes) restoredWorks++;
+      await env.DB.prepare(
+        "UPDATE moderation_queue SET status='resolved' WHERE id=?")
+        .bind(q.id).run().catch(() => {});
+    }
+    await env.DB.prepare(
+      `UPDATE moderation_queue SET status='resolved'
+       WHERE kind='sync_post' AND status='pending'
+         AND ref_id IN (SELECT id FROM sync_posts WHERE user_id=?)`)
+      .bind(userId).run().catch(() => {});
+  } catch {}
+  return { reverted: rev?.meta?.changes || 0, restoredPosts, restoredWorks };
+}
+function modAdminOk(req, env) {
+  const want = env?.MEDIA_UPLOAD_SECRET;
+  if (!want) return false; // fail-closed when unset
+  const got = req.headers.get("x-media-upload-secret") || "";
+  let diff = got.length ^ want.length;
+  for (let i = 0; i < Math.max(got.length, want.length); i++)
+    diff |= (got.charCodeAt(i) || 0) ^ (want.charCodeAt(i) || 0);
+  return diff === 0;
+}
+// Retroactive scan: sync_posts (comment/danmaku, seed rows too)
+// + user_works title/desc/tags. Read-only report first; apply
+// hides posts, moves works to review (orig status kept for
+// rollback), records points once per content (ref_id), and
+// notifies each newly penalized user in-app.
+async function modScan(env, { apply = false, limit = 5000 } = {}) {
+  await ensureModeration(env);
+  await refreshCustomLexicon(env);
+  const lim = Math.min(20000, Math.max(1, Number(limit) || 5000));
+  let posts = [], works = [];
+  try {
+    posts = (await env.DB.prepare(
+      `SELECT id,user_id,kind,text FROM sync_posts
+       WHERE deleted_at IS NULL AND COALESCE(mod_status,'')<>'hidden'
+       ORDER BY created_at ASC LIMIT ?`).bind(lim).all()).results || [];
+  } catch {}
+  try {
+    works = (await env.DB.prepare(
+      `SELECT id,user_id,title,desc,tags,status FROM user_works
+       ORDER BY created_at ASC LIMIT ?`).bind(lim).all()).results || [];
+  } catch {}
+  const hits = [];
+  for (const row of posts) {
+    let r;
+    try { r = checkText({ surface: row.kind || "comment", text: row.text }); }
+    catch { r = modResult("suspect", "sensitive", "check-error"); }
+    if (r.verdict === "block" || r.verdict === "suspect")
+      hits.push({ kind: "sync_post", refId: row.id, userId: row.user_id,
+        surface: row.kind || "comment", text: row.text, result: r });
+  }
+  for (const row of works) {
+    let tags = "";
+    try { tags = (JSON.parse(row.tags || "[]") || []).join(" "); }
+    catch { tags = String(row.tags || ""); }
+    const text = `${row.title || ""} ${row.desc || ""} ${tags}`;
+    let r;
+    try { r = checkText({ surface: "publish", text }); }
+    catch { r = modResult("suspect", "sensitive", "check-error"); }
+    if (r.verdict === "block" || r.verdict === "suspect")
+      hits.push({ kind: "work", refId: row.id, userId: row.user_id,
+        surface: "publish", text, result: r, origStatus: row.status });
+  }
+  const byCategory = {}, perUser = new Map();
+  for (const h of hits) {
+    byCategory[h.result.category] = (byCategory[h.result.category] || 0) + 1;
+    if (h.userId) {
+      const u = perUser.get(h.userId) || { points: 0, critical: false, n: 0, cats: new Set() };
+      u.points += h.result.points || 0;
+      if (h.result.severity === "critical") u.critical = true;
+      u.n++; u.cats.add(h.result.category);
+      perUser.set(h.userId, u);
+    }
+  }
+  // Projected upgrades: state level before vs after added points.
+  const level = (pts, critical) => critical || pts >= 100 ? 6
+    : pts >= 80 ? 5 : pts >= 60 ? 4 : pts >= 40 ? 3 : pts >= 20 ? 2 : 1;
+  let projectedUpgrades = 0;
+  for (const [userId, u] of perUser) {
+    const cur = await getAccountState(env, userId).catch(() => null);
+    if (!cur) continue;
+    if (level(cur.effectivePoints + u.points, cur.critical || u.critical)
+        > level(cur.effectivePoints, cur.critical))
+      projectedUpgrades++;
+  }
+  const report = { scanned: posts.length + works.length,
+    postsScanned: posts.length, worksScanned: works.length,
+    hit: hits.length, byCategory, usersAffected: perUser.size,
+    projectedUpgrades, applied: !!apply,
+    sample: hits.slice(0, 20).map((h) => ({ kind: h.kind, refId: h.refId,
+      category: h.result.category, ruleId: h.result.ruleId,
+      points: h.result.points })) };
+  if (!apply) return report;
+  const hiddenIds = [], penalized = new Map();
+  for (const h of hits) {
+    const refId = `${h.kind}:${h.refId}`;
+    const rec = h.userId ? await recordBlock(env, { userId: h.userId,
+      result: h.result, surface: h.surface, text: h.text, refId })
+      .catch(() => null) : null;
+    const already = rec?.duplicate;
+    if (h.kind === "sync_post") {
+      const r = await env.DB.prepare(
+        `UPDATE sync_posts SET mod_status='hidden'
+         WHERE id=? AND COALESCE(mod_status,'')<>'hidden'`)
+        .bind(h.refId).run().catch(() => null);
+      if (r?.meta?.changes) hiddenIds.push(h.refId);
+    } else if (h.origStatus === "approved") {
+      await env.DB.prepare(
+        `UPDATE user_works SET status='review',updated_at=?
+         WHERE id=? AND status='approved'`)
+        .bind(Date.now(), h.refId).run().catch(() => {});
+      hiddenIds.push(h.refId);
+    }
+    if (!already) {
+      await env.DB.prepare(
+        `INSERT INTO moderation_queue(id,kind,ref_id,category,rule_id,
+         status,orig_status,created_at) VALUES(?,?,?,?,?,'pending',?,?)`)
+        .bind(modId("mq"), h.kind, h.refId, h.result.category,
+          h.result.ruleId, h.origStatus || null, Date.now())
+        .run().catch(() => {});
+      if (h.userId) {
+        const u = penalized.get(h.userId) || { n: 0, cats: new Set() };
+        u.n++; u.cats.add(h.result.category);
+        penalized.set(h.userId, u);
+      }
+    }
+  }
+  // In-app notice per newly penalized user (degrade silently if
+  // the notifications schema differs; /me still shows the record).
+  let notified = 0;
+  for (const [userId, u] of penalized) {
+    try {
+      await env.DB.prepare(
+        `CREATE TABLE IF NOT EXISTS notifications(
+          id TEXT PRIMARY KEY,user_id TEXT NOT NULL,type TEXT NOT NULL,
+          actor_id TEXT,actor_name TEXT,actor_region TEXT,
+          is_seed INTEGER DEFAULT 0,work_id TEXT,work_title TEXT,
+          work_thumb TEXT,work_kind TEXT,comment_id TEXT,text TEXT,
+          agg_key TEXT,agg_count INTEGER DEFAULT 1,read_at INTEGER,
+          created_at INTEGER,updated_at INTEGER)`).run();
+      const now = Date.now();
+      await env.DB.prepare(
+        `INSERT INTO notifications(id,user_id,type,actor_id,actor_name,
+         text,created_at,updated_at) VALUES(?,?,'moderation','system',
+         '奈索拉',?,?,?)`)
+        .bind(modId("ntf"), userId,
+          `你的${u.n}条内容因${[...u.cats].join("、")}类违规被处置并记分。` +
+          "处罚记录与申诉入口：GET /api/moderation/me、POST /api/moderation/appeal，如有误判请申诉。",
+          now, now).run();
+      notified++;
+    } catch {}
+  }
+  return { ...report, hiddenIds, notifiedUsers: notified,
+    penalizedUsers: penalized.size };
+}
+// ---- Routes -------------------------------------------------------
+async function handleModeration(req, env, url) {
+  const p = url.pathname;
+  if (!p.startsWith("/api/moderation/") || req.method === "OPTIONS")
+    return null;
+  if (p === "/api/moderation/precheck" && req.method === "GET")
+    return json({ ok: true, version: LEXICON_VERSION, bloom: buildBloom() });
+  if (p === "/api/moderation/appeal" && req.method === "POST") {
+    const body = await req.json().catch(() => ({}));
+    const me = await authUser(env, req).catch(() => null);
+    const email = String(body.email || me?.email || "").trim().toLowerCase();
+    const message = String(body.message || "").slice(0, 1000).trim();
+    if (!me && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email))
+      return json({ error: "登录或填写邮箱后申诉" }, 400);
+    if (!message) return json({ error: "申诉内容不能为空" }, 400);
+    await ensureModeration(env);
+    const appealId = modId("apl");
+    await env.DB.prepare(
+      `INSERT INTO moderation_appeals(id,user_id,email,category,message,
+       status,created_at) VALUES(?,?,?,?,?,'pending',?)`)
+      .bind(appealId, me?.id || body.userId || null, email || null,
+        String(body.category || "").slice(0, 40), message, Date.now()).run();
+    return json({ ok: true, appealId });
+  }
+  if (p === "/api/moderation/me" && req.method === "GET") {
+    const me = await authUser(env, req);
+    if (!me) return json({ error: "未登录" }, 401);
+    const st = await getAccountState(env, me.id);
+    const events = (await env.DB.prepare(
+      `SELECT category,rule_id,points,severity,surface,created_at,
+              reverted_at FROM moderation_events WHERE user_id=?
+       ORDER BY created_at DESC LIMIT 20`).bind(me.id).all()
+      .catch(() => ({ results: [] }))).results || [];
+    const appeals = (await env.DB.prepare(
+      `SELECT id,category,message,status,created_at,resolved_at
+       FROM moderation_appeals WHERE user_id=? OR email=?
+       ORDER BY created_at DESC LIMIT 20`)
+      .bind(me.id, me.email || "").all()
+      .catch(() => ({ results: [] }))).results || [];
+    return json({ ok: true, health: st.health, state: st.state,
+      until: st.until, effectivePoints: st.effectivePoints,
+      events: events.map((e) => ({ category: e.category,
+        ruleId: e.rule_id, points: e.points, severity: e.severity,
+        surface: e.surface, createdAt: e.created_at,
+        reverted: !!e.reverted_at })),
+      appeals });
+  }
+  if (p.startsWith("/api/moderation/admin/")) {
+    if (!env?.MEDIA_UPLOAD_SECRET)
+      return json({ error: "admin not wired" }, 503);
+    if (!modAdminOk(req, env)) return json({ error: "unauthorized" }, 401);
+    const body = req.method === "POST"
+      ? await req.json().catch(() => ({})) : {};
+    await ensureModeration(env);
+    if (p === "/api/moderation/admin/scan" && req.method === "POST")
+      return json({ ok: true,
+        ...(await modScan(env, { apply: !!body.apply, limit: body.limit })) });
+    if (p === "/api/moderation/admin/restore-hidden" && req.method === "POST") {
+      const ids = (Array.isArray(body.ids) ? body.ids : [])
+        .map((x) => String(x).slice(0, 128)).filter(Boolean).slice(0, 500);
+      let restored = 0;
+      for (const id of ids) {
+        const r = await env.DB.prepare(
+          "UPDATE sync_posts SET mod_status=NULL WHERE id=? AND mod_status='hidden'")
+          .bind(id).run().catch(() => null);
+        if (r?.meta?.changes) restored++;
+        const q = await env.DB.prepare(
+          `SELECT id,orig_status FROM moderation_queue
+           WHERE kind='work' AND ref_id=? AND status='pending'`)
+          .bind(id).first().catch(() => null);
+        if (q) {
+          const r2 = await env.DB.prepare(
+            `UPDATE user_works SET status=?,updated_at=?
+             WHERE id=? AND status='review'`)
+            .bind(q.orig_status || "approved", Date.now(), id).run()
+            .catch(() => null);
+          if (r2?.meta?.changes) restored++;
+        }
+        await env.DB.prepare(
+          `UPDATE moderation_queue SET status='resolved'
+           WHERE ref_id=? AND status='pending'`).bind(id).run().catch(() => {});
+      }
+      return json({ ok: true, restored });
+    }
+    if (p === "/api/moderation/admin/resolve-appeal" && req.method === "POST") {
+      const appeal = await env.DB.prepare(
+        "SELECT * FROM moderation_appeals WHERE id=?")
+        .bind(String(body.appealId || "")).first().catch(() => null);
+      if (!appeal) return json({ error: "申诉不存在" }, 404);
+      const action = body.action === "restore" ? "restore" : "reject";
+      await env.DB.prepare(
+        "UPDATE moderation_appeals SET status=?,resolved_at=? WHERE id=?")
+        .bind(action === "restore" ? "restored" : "rejected",
+          Date.now(), appeal.id).run();
+      let restored = null;
+      const userId = body.userId || appeal.user_id;
+      if (action === "restore" && userId)
+        restored = await modRestoreUser(env, userId);
+      return json({ ok: true, appealId: appeal.id, action, restored });
+    }
+    if (p === "/api/moderation/admin/confirm-ban" && req.method === "POST") {
+      if (!body.userId) return json({ error: "userId 必填" }, 400);
+      const r = await env.DB.prepare("UPDATE users SET banned=1 WHERE id=?")
+        .bind(String(body.userId)).run().catch(() => null);
+      return json({ ok: true, userId: body.userId,
+        banned: !!(r?.meta?.changes) });
+    }
+    if (p === "/api/moderation/admin/restore-user" && req.method === "POST") {
+      if (!body.userId) return json({ error: "userId 必填" }, 400);
+      return json({ ok: true, userId: body.userId,
+        ...(await modRestoreUser(env, String(body.userId))) });
+    }
+    if (p === "/api/moderation/admin/add-term" && req.method === "POST") {
+      const term = String(body.term || "").slice(0, 40).trim();
+      if (!term) return json({ error: "term 必填" }, 400);
+      await env.DB.prepare(
+        `INSERT INTO lexicon_custom(term,category,verdict,active,created_at)
+         VALUES(?,?,?,1,?) ON CONFLICT(term) DO UPDATE SET
+         category=excluded.category,verdict=excluded.verdict,active=1`)
+        .bind(term, String(body.category || "sensitive").slice(0, 40),
+          ["block", "suspect", "review"].includes(body.verdict)
+            ? body.verdict : "block", Date.now()).run();
+      await refreshCustomLexicon(env, true);
+      return json({ ok: true, term, version: LEXICON_VERSION });
+    }
+    if (p === "/api/moderation/admin/remove-term" && req.method === "POST") {
+      const term = String(body.term || "").slice(0, 40).trim();
+      if (!term) return json({ error: "term 必填" }, 400);
+      await env.DB.prepare(
+        "UPDATE lexicon_custom SET active=0 WHERE term=?")
+        .bind(term).run().catch(() => {});
+      await refreshCustomLexicon(env, true);
+      return json({ ok: true, term });
+    }
+    return json({ error: "not found" }, 404);
+  }
+  return json({ error: "not found" }, 404);
+}
+
 // ===== src/notify.js =====
 // Notifications + traffic （推流） + creator stats: sole server owner
 // (formal129, user 2026-12-23 22:34-22:39). Audit root cause this
@@ -3027,13 +4430,17 @@ async function handleMusic(req, env, url, fetchImpl = fetch) {
 // seed display counts stay client-side (src/counts.js, src/heat.js)
 // and are never stored or presented as real users.
 //   POST /api/sync/push    {entries:[{id,kind,itemKey,text,color?,replyTo?,at?}]}
-//                          -> {ok, acked:[id]}        (auth, idempotent)
+//                          -> {ok, acked, rejected}  (auth, idempotent;
+//                             v113 moderation: 422 + rejected when blocked)
+//   POST /api/sync/delete  {id,kind?,itemKey?} -> {ok,deleted} (auth;
+//                             own post, or work author on own work)
 //   GET  /api/sync/pull?itemKey=&kind=&limit=&before=
 //                          -> {items, counts}         (guest ok, mine if auth)
 //   POST /api/sync/react   {itemKey,kind,on} -> {ok,kind,on,counts} (auth)
 //   POST /api/sync/follow  {accountId,on}    -> {ok,accountId,on,followers} (auth)
 //   GET  /api/sync/state   -> {liked,collected,heated,shared,follows} (auth)
 //   GET  /api/sync/counts?itemKeys=a,b,...   -> {counts:{key:{...}}} (guest ok)
+
 
 
 
@@ -3059,8 +4466,8 @@ async function workVisible(env, itemKey, user) {
 async function countsFor(env, itemKey) {
   const r = await env.DB.prepare(
     `SELECT
-       (SELECT COUNT(*) FROM sync_posts WHERE item_key=? AND kind='comment') comment,
-       (SELECT COUNT(*) FROM sync_posts WHERE item_key=? AND kind='danmaku') danmaku,
+       (SELECT COUNT(*) FROM sync_posts WHERE item_key=? AND kind='comment' AND deleted_at IS NULL AND COALESCE(mod_status,'')<>'hidden') comment,
+       (SELECT COUNT(*) FROM sync_posts WHERE item_key=? AND kind='danmaku' AND deleted_at IS NULL AND COALESCE(mod_status,'')<>'hidden') danmaku,
        (SELECT COUNT(*) FROM sync_reactions WHERE item_key=? AND kind='like') "like",
        (SELECT COUNT(*) FROM sync_reactions WHERE item_key=? AND kind='collect') collect,
        (SELECT COUNT(*) FROM sync_reactions WHERE item_key=? AND kind='heat') heat,
@@ -3086,6 +4493,13 @@ async function handleSync(req, env, url) {
     const me = await authUser(env, req);
     if (!me) return json({ error: "未登录" }, 401);
     if (me.banned) return json({ error: "账号已被限制" }, 403);
+    await ensureModeration(env);
+    await refreshCustomLexicon(env);
+    const acct = await enforce(env, me.id, "comment").catch(() => null);
+    if (!acct) return json({ error: "账号状态没查到，稍后再发" }, 503);
+    if (!acct.allowed)
+      return json({ error: "account_restricted", category: acct.category,
+        message: acct.message, state: acct.state, until: acct.until }, 403);
     const body = await req.json().catch(() => ({}));
     const entries = Array.isArray(body.entries) ? body.entries.slice(0, MAX_BATCH) : null;
     if (!entries) return json({ error: "entries required" }, 400);
@@ -3094,7 +4508,7 @@ async function handleSync(req, env, url) {
       "SELECT COUNT(*) n FROM sync_posts WHERE user_id=? AND created_at>?")
       .bind(me.id, now - 60000).first();
     if (recent.n >= PUSH_PER_MIN) return json({ error: "rate limited" }, 429);
-    const acked = [], stmts = [], fresh = [];
+    const acked = [], stmts = [], fresh = [], rejected = [];
     const seenIds = new Set(), gateCache = new Map();
     for (const e of entries) {
       const text = String(e?.text || "").trim();
@@ -3102,6 +4516,22 @@ async function handleSync(req, env, url) {
           !text || text.length > SYNC_MAX_TEXT) continue; // unacked: client keeps it queued
       if (seenIds.has(e.id)) { acked.push(e.id); continue; }
       seenIds.add(e.id);
+      // v113 authoritative moderation, fail-closed: block/suspect/
+      // care never insert, never notify, never count.
+      let verdict;
+      try { verdict = checkText({ surface: e.kind, text }); }
+      catch { verdict = { verdict: "suspect", category: "sensitive",
+        ruleId: "check-error", points: 2, severity: "low",
+        message: "这条可能含违规表达，换个说法再发吧" }; }
+      if (verdict.verdict !== "allow") {
+        rejected.push({ id: e.id,
+          error: verdict.verdict === "care" ? "care_notice" : "content_blocked",
+          category: verdict.category, message: verdict.message });
+        if (verdict.verdict !== "care")
+          await recordBlock(env, { userId: me.id, result: verdict,
+            surface: e.kind, text }).catch(() => {});
+        continue;
+      }
       if (!gateCache.has(e.itemKey))
         gateCache.set(e.itemKey, await workVisible(env, e.itemKey, me));
       if (!gateCache.get(e.itemKey)) { acked.push(e.id); continue; }
@@ -3132,7 +4562,89 @@ async function handleSync(req, env, url) {
           replyTo: syncIdOk(e.replyTo) ? e.replyTo : "" });
       }
     }
-    return json({ ok: true, acked });
+    return json({ ok: rejected.length === 0, acked, rejected },
+      rejected.length ? 422 : 200);
+  }
+
+  if (p === "/api/sync/delete" && req.method === "POST") {
+    const me = await authUser(env, req);
+    if (!me) return json({ error: "未登录" }, 401);
+    const body = await req.json().catch(() => ({}));
+    const id = String(body.id || ""), kind = body.kind || null;
+    const itemKey = body.itemKey || null;
+    if (!syncIdOk(id) || (kind && !POST_KINDS.has(kind)) ||
+        (itemKey && !syncIdOk(itemKey)))
+      return json({ error: "id invalid" }, 400);
+    await ensureModeration(env);
+    try { await ensureNotify(env); } catch {}
+    const rows = (await env.DB.prepare(
+      "SELECT * FROM sync_posts WHERE id=? OR client_id=?")
+      .bind(id, id).all().catch(() => ({ results: [] }))).results || [];
+    const row = rows.find((r) => r.id === id) ||
+      rows.find((r) => r.user_id === me.id) ||
+      rows.find((r) => itemKey && r.item_key === itemKey) || rows[0];
+    // Not found but well-formed: idempotent ok (already gone /
+    // never synced). Kind/item mismatch is also a no-op.
+    if (!row || (kind && row.kind !== kind) ||
+        (itemKey && row.item_key !== itemKey))
+      return json({ ok: true, deleted: 0 });
+    const mine = row.user_id === me.id;
+    let author = false;
+    if (!mine) {
+      const w = await env.DB.prepare(
+        "SELECT user_id FROM user_works WHERE id=?")
+        .bind(row.item_key).first().catch(() => null);
+      author = !!w && w.user_id === me.id;
+    }
+    if (!mine && !author) return json({ error: "无权删除" }, 403);
+    if (row.deleted_at) return json({ ok: true, deleted: 0 });
+    const now = Date.now();
+    const children = (await env.DB.prepare(
+      `SELECT id,kind FROM sync_posts
+       WHERE item_key=? AND (reply_to=? OR reply_to=?)
+         AND deleted_at IS NULL`)
+      .bind(row.item_key, row.client_id, row.id).all()
+      .catch(() => ({ results: [] }))).results || [];
+    const main = await env.DB.prepare(
+      `UPDATE sync_posts SET deleted_at=?,deleted_by=?
+       WHERE id=? AND deleted_at IS NULL`).bind(now, me.id, row.id).run();
+    let childDeleted = 0;
+    for (const c of children) {
+      const r = await env.DB.prepare(
+        `UPDATE sync_posts SET deleted_at=?,deleted_by=?
+         WHERE id=? AND deleted_at IS NULL`).bind(now, me.id, c.id).run()
+        .catch(() => null);
+      if (r?.meta?.changes) childDeleted++;
+    }
+    // Withdraw unread notifications for the deleted rows (read
+    // ones stay as history); schema-adaptive.
+    for (const cid of [row.id, ...children.map((c) => c.id)])
+      try { await env.DB.prepare(
+        "DELETE FROM notifications WHERE comment_id=? AND read_at IS NULL")
+        .bind(cid).run(); } catch {}
+    // Keep work_stats aggregate in step (counts endpoint itself
+    // is derived from sync_posts rows and filters deleted).
+    for (const k of [row.kind, ...children.map((c) => c.kind)])
+      try { await env.DB.prepare(
+        `UPDATE work_stats SET ${k === "danmaku" ? "danmaku" : "comments"}=
+         MAX(0,${k === "danmaku" ? "danmaku" : "comments"}-1)
+         WHERE work_id=?`).bind(row.item_key).run(); } catch {}
+    // Work author deleting someone else's comment: gentle notice
+    // to the commenter, no points.
+    if (author && !mine) {
+      try {
+        const nid = "ntf-" + [...crypto.getRandomValues(new Uint8Array(9))]
+          .map((x) => x.toString(16).padStart(2, "0")).join("");
+        await env.DB.prepare(
+          `INSERT INTO notifications(id,user_id,type,actor_id,actor_name,
+           work_id,comment_id,text,created_at,updated_at)
+           VALUES(?,?,'comment',?,?,?,?,'作者删除了你的评论',?,?)`)
+          .bind(nid, row.user_id, me.id, me.name || "奈索拉用户",
+            row.item_key, row.id, now, now).run();
+      } catch {}
+    }
+    return json({ ok: true, deleted: main?.meta?.changes || 0,
+      children: childDeleted });
   }
 
   if (p === "/api/sync/pull" && req.method === "GET") {
@@ -3147,12 +4659,15 @@ async function handleSync(req, env, url) {
       Math.floor(Number(url.searchParams.get("limit"))) || 100));
     const before = Number(url.searchParams.get("before")) || null;
     try { await ensureNotify(env); } catch {}
+    await ensureModeration(env);
     const rows = (await env.DB.prepare(
-      `SELECT sp.client_id id, sp.kind, sp.item_key itemKey, sp.text, sp.color,
+      `SELECT sp.id serverId, sp.client_id id, sp.kind, sp.item_key itemKey, sp.text, sp.color,
               sp.reply_to replyTo, sp.created_at at, sp.user_id userId,
               COALESCE(u.name, sp.author_name) authorName, u.username authorUsername, sp.author_region authorRegion
        FROM sync_posts sp LEFT JOIN users u ON u.id=sp.user_id
-       WHERE sp.item_key=? ${POST_KINDS.has(kind) ? "AND sp.kind=?" : ""}
+       WHERE sp.item_key=? AND sp.deleted_at IS NULL
+         AND COALESCE(sp.mod_status,'')<>'hidden'
+         ${POST_KINDS.has(kind) ? "AND sp.kind=?" : ""}
          ${before ? "AND sp.created_at<?" : ""}
        ORDER BY sp.created_at DESC LIMIT ?`)
       .bind(...[itemKey, ...(POST_KINDS.has(kind) ? [kind] : []),
@@ -3186,6 +4701,7 @@ async function handleSync(req, env, url) {
     if (r?.meta?.changes)
       await notifyRealEvent(env, { actor: me, type: body.kind,
         workId: body.itemKey, on: !!body.on });
+    await ensureModeration(env);
     return json({ ok: true, kind: body.kind, on: !!body.on,
                   counts: await countsFor(env, body.itemKey) });
   }
@@ -3229,6 +4745,7 @@ async function handleSync(req, env, url) {
   }
 
   if (p === "/api/sync/counts" && req.method === "GET") {
+    await ensureModeration(env);
     const keys = (url.searchParams.get("itemKeys") || "").split(",")
       .filter(syncIdOk).slice(0, 50);
     if (!keys.length) return json({ error: "itemKeys required" }, 400);
@@ -3475,6 +4992,7 @@ function maintenanceGate(req, env, url) {
 
 
 
+
 // formal134 (user 2026-12-24 clarified): new user uploads land in
 // Coritan Singapore; Cloudflare R2 takes no new video (maintenance
 // and distribution only).
@@ -3514,53 +5032,47 @@ async function ensureTable(env) {
   ensured = true;
 }
 const clean = (v, n) => String(v || "").slice(0, n);
-// formal134 fast review (user 00:39 审核时间变短): server is the
-// verdict owner at complete. Graded lexicon mirrors the client
-// precheck grades (src/moderation.js) — block = reject with
-// reason, review/minor/declare = human queue, clean + verified
-// account + sane format = auto-approve immediately. Safety line
-// unchanged: auto-pass is only for fully clean works; AI analysis
-// enqueue never blocks publishing.
-const FAST_LEXICON = {
-  block: ["加微信赚钱", "刷单返利", "刷单", "返利平台", "博彩", "赌博网站",
-    "网赌", "代开发票", "出售账号", "买卖账号", "引流加群", "裸聊",
-    "色情直播", "毒品", "贩毒", "吸毒", "制毒", "枪支买卖", "枪支弹药",
-    "爆炸物制作", "自制炸药", "办假证", "假学历", "代考", "替考",
-    "黑客接单", "盗号", "洗钱", "跑分", "套现", "高利贷", "裸贷",
-    "传销", "资金盘", "杀猪盘", "约炮", "嫖娼", "卖淫", "招嫖",
-    "偷拍裙底", "儿童色情"],
-  review: ["高空挑战", "跳楼", "自残", "自杀方法", "飙车", "酒驾",
-    "生吃", "整蛊路人", "危险挑战", "窒息挑战", "吞食挑战"],
-  minor: ["小学生", "初中生", "未成年", "儿童不宜"],
-  declare: ["点击购买", "限时秒杀", "加微信", "私聊下单", "全网最低价",
-    "扫码购买", "厂家直销", "清仓处理", "限时优惠"],
-};
+// formal134 fast review, v113 single-owner: the lexicon and the
+// verdict live in moderation.js (the old lexicon mirror of
+// the client precheck is deleted). block/suspect -> rejected with
+// a generic reason (never echo the hit term); danger/minor/
+// declare/care -> human review queue; clean + verified + sane
+// account state -> auto-approve. Fail-closed: a checkText throw
+// goes to review, never to approved.
 const MANUAL_DECLARATIONS = ["危险行为，请勿模仿", "疑似引人不适，请谨慎观看",
   "未成年人出镜已获监护人同意"];
 function fastReviewVerdict(work, user) {
   const text = `${work.title || ""} ${work.desc || ""} ` +
     `${safeJsonArr(work.tags).join(" ")}`;
-  const hit = (g) => FAST_LEXICON[g].find((w) => text.includes(w));
-  const block = hit("block");
-  if (block) return { status: "rejected",
-    reason: `含疑似违规词「${block}」，请修改后再投稿`,
-    note: "未通过机器审核：改掉违规内容后可重新投稿。" };
-  const mid = hit("review") || hit("minor") || hit("declare");
-  if (mid) return { status: "review",
-    reason: `含「${mid}」，人工复核`,
-    note: "已进入人工复核：这类内容要多看一眼，通过后立刻进推荐。" };
+  let verdict;
+  try { verdict = checkText({ surface: "publish", text }); }
+  catch { verdict = { verdict: "review", category: "sensitive",
+    ruleId: "check-error", points: 0, severity: "low" }; }
+  if (verdict.verdict === "block" || verdict.verdict === "suspect")
+    return { status: "rejected", category: verdict.category,
+      ruleId: verdict.ruleId, points: verdict.points,
+      severity: verdict.severity,
+      reason: "作品含违规内容，修改标题/文案/标签后再投稿",
+      note: "未通过机器审核：改掉违规内容后可重新投稿。" };
+  if (verdict.verdict === "review" || verdict.verdict === "care")
+    return { status: "review", category: verdict.category,
+      ruleId: verdict.ruleId, points: 0, severity: verdict.severity,
+      reason: verdict.verdict === "care"
+        ? "内容需要人工确认" : "这类内容需人工复核",
+      note: "已进入人工复核：这类内容要多看一眼，通过后立刻进推荐。" };
   if (MANUAL_DECLARATIONS.includes(work.declaration || ""))
     return { status: "review", reason: "自主声明需人工复核",
       note: "已进入人工复核：带这类声明的作品要多看一眼，通过后立刻进推荐。" };
   if (work.copyright === "转载" && !clean(work.source, 200).trim())
     return { status: "review", reason: "转载未填来源",
       note: "已进入人工复核：转载作品补上来源会更快通过。" };
+  if (user?.banned || ["post_banned", "temp_banned", "restricted",
+      "permanent"].includes(user?.accountState || ""))
+    return { status: "review", reason: "账号状态异常",
+      note: "已进入人工复核：账号状态需要确认。" };
   if (!user?.verified_at)
     return { status: "review", reason: "账号未完成真人认证",
       note: "已进入人工复核：完成真人认证后，后续作品机器快审秒过。" };
-  if (user?.banned)
-    return { status: "review", reason: "账号状态异常",
-      note: "已进入人工复核：账号状态需要确认。" };
   return { status: "approved", reason: "",
     note: "机器快审已通过，已进推荐，流量会慢慢涨。" };
 }
@@ -3817,6 +5329,28 @@ async function handlePublish(req, env, url, fetchImpl, ctx) {
   if (p === "/api/publish/init" && req.method === "POST") {
     const b = await req.json().catch(() => ({}));
     if (!clean(b.title, 80).trim()) return json({ error: "标题不能为空" }, 400);
+    // v113: check title/desc/tags BEFORE creating the row or
+    // accepting media bytes; block/suspect -> 422, no row.
+    await refreshCustomLexicon(env);
+    let initVerdict;
+    try {
+      initVerdict = checkText({ surface: "publish",
+        text: `${clean(b.title, 80)} ${clean(b.desc, 5000)} ` +
+          `${(Array.isArray(b.tags) ? b.tags : []).map((t) => clean(t, 40)).join(" ")}` });
+    } catch {
+      return json({ error: "content_blocked", category: "sensitive",
+        message: "这条可能含违规表达，换个说法再发吧" }, 422);
+    }
+    if (initVerdict.verdict === "block" ||
+        initVerdict.verdict === "suspect") {
+      await recordBlock(env, { userId: me.id, result: initVerdict,
+        surface: "publish",
+        text: `${clean(b.title, 80)} ${clean(b.desc, 5000)}` })
+        .catch(() => {});
+      return json({ error: "content_blocked",
+        category: initVerdict.category,
+        message: initVerdict.message }, 422);
+    }
     // formal127 8K cap: client-measured dims per file (mediaDims)
     // or single width/height; over 7680x4320 is refused outright.
     const dims = Array.isArray(b.mediaDims) ? b.mediaDims.slice(0, 9)
@@ -3892,7 +5426,28 @@ async function handlePublish(req, env, url, fetchImpl, ctx) {
     const vu = await env.DB.prepare(
       "SELECT verified_at,banned FROM users WHERE id=?")
       .bind(me.id).first().catch(() => null);
-    const verdict = fastReviewVerdict(work, vu || {});
+    await refreshCustomLexicon(env);
+    const acct = await getAccountState(env, me.id).catch(() => null);
+    const verdict = fastReviewVerdict(work,
+      { ...(vu || {}), accountState: acct?.state || "" });
+    if (verdict.status === "rejected" && verdict.category)
+      await recordBlock(env, { userId: me.id,
+        result: { verdict: "block", category: verdict.category,
+          ruleId: verdict.ruleId, points: verdict.points,
+          severity: verdict.severity },
+        surface: "publish",
+        text: `${work.title || ""} ${work.desc || ""}` }).catch(() => {});
+    if (verdict.status === "review" && verdict.category) {
+      await ensureModeration(env).catch(() => {});
+      await env.DB.prepare(
+        `INSERT INTO moderation_queue(id,kind,ref_id,category,rule_id,
+         status,orig_status,created_at)
+         VALUES(?,?,?,?,?,'pending','uploading',?)`)
+        .bind("mq-" + [...crypto.getRandomValues(new Uint8Array(9))]
+          .map((x) => x.toString(16).padStart(2, "0")).join(""),
+          "work", work.id, verdict.category, verdict.ruleId, Date.now())
+        .run().catch(() => {});
+    }
     const upd = await env.DB.prepare(
       `UPDATE user_works SET status=?,reject_reason=?,updated_at=?
        WHERE id=? AND status='uploading'`)
@@ -4596,6 +6151,7 @@ export default { async fetch(req, env, ctx) {
     (await handleMusic(req, env, url)) ||
     (await handleNotify(req, env, url, ctx)) ||
     (await handleAiAnalysis(req, env, url)) ||
+    (await handleModeration(req, env, url)) ||
     (await handleSync(req, env, url)) ||
     (await handleDm(req, env, url)) ||
     (await handleVerify(req, env, url)) ||
