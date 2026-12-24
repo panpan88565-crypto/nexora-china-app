@@ -8162,7 +8162,7 @@ function heatFromCounts(c, featured = false) {
     (c.comment || 0) * 1.8 + (c.share || 0) * 0.45 +
     (c.danmaku || 0) * 0.3;
   const soft = v <= 900 ? v : 900 + (v - 900) * 0.55;
-  return Math.min(featured ? 2850 : 900,
+  return Math.min(featured ? 2850 : 900, c.like || 0,
     Math.max(0, Math.round(soft)));
 }
 function seedHeatBaseline(itemKey) {
