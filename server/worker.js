@@ -870,7 +870,7 @@ async function handlePoolAdmin(req, env, url, fetchImpl, ctx) {
     const poolDetailOk = poolAdminOk(req, env) ||
       ["founder", "admin", "super_admin", "superadmin"]
         .includes(String(me248?.role || "").toLowerCase());
-    if (!poolDetailOk) return json({ ok: true, formal: 248 });
+    if (!poolDetailOk) return json({ ok: true, formal: 249 });
     const used = await poolUsage(env);
     const agg = async (sql) => {
       try { return (await env.DB.prepare(sql).all()).results || []; }
@@ -887,7 +887,7 @@ async function handlePoolAdmin(req, env, url, fetchImpl, ctx) {
        SUM(CASE WHEN tier='hot' THEN 1 ELSE 0 END) hot,
        SUM(CASE WHEN tier='hot' AND replica_state='ready' THEN 1 ELSE 0 END) hot_ready
        FROM video_objects`).first().catch(() => ({}));
-    return json({ ok: true, formal: 248,
+    return json({ ok: true, formal: 249,
       segments: POOL_SEGMENTS.map(seg => ({ name: seg.name,
         status: seg.status, switchGB: seg.switchGB,
         usedGB: +(used[seg.name] || 0).toFixed(4),
@@ -1069,6 +1069,134 @@ async function handlePoolAdmin(req, env, url, fetchImpl, ctx) {
       .first().catch(() => ({ n: -1 }));
     return json({ ok: results.every(r => r.ok), results,
       hotReplicaPending: left?.n ?? -1 });
+  }
+
+  if (url.pathname === "/api/pool/transfer-r2" && req.method === "POST") {
+    // formal249 R2 keep-100 transfer (founder 2026-12-25: R2 keeps
+    // 100, the rest move to this week's new warehouses). Two
+    // explicit phases, never combined: "copy" copies R2->dest,
+    // verifies dest size+Range206, only then promotes primary;
+    // "delete-r2" re-verifies dest and primary==dest, only then
+    // deletes the R2 object via the MEDIA binding. Any failure
+    // keeps the R2 original. Keep-100 ids are hard-guarded here.
+    const KEEP100 = new Set("internal-1002 internal-1003 internal-1005 internal-1006 internal-1008 internal-1009 internal-1010 internal-1047 internal-1054 internal-1057 internal-1064 internal-1069 internal-1076 internal-1081 internal-1088 internal-1095 internal-1097 internal-1103 internal-1111 internal-1112 internal-1121 internal-1133 internal-1139 internal-1141 internal-1153 internal-1154 internal-1157 internal-1159 internal-1165 internal-1167 internal-1168 internal-1170 internal-1173 internal-1174 internal-1175 internal-1178 internal-1179 internal-1180 internal-1183 internal-1186 internal-1187 internal-1189 internal-1190 internal-1191 internal-1192 internal-1193 internal-1194 internal-1195 internal-1197 internal-1198 internal-1199 internal-1200 internal-1201 internal-1203 internal-622 internal-623 internal-624 internal-625 internal-626 internal-633 internal-641 internal-643 internal-651 internal-653 internal-655 internal-656 internal-657 internal-658 internal-659 internal-660 internal-661 internal-663 internal-664 internal-666 internal-668 internal-669 internal-670 internal-671 internal-672 internal-673 internal-674 internal-675 internal-676 internal-677 internal-678 internal-679 internal-681 internal-682 internal-683 internal-684 internal-776 internal-777 internal-810 internal-877 internal-985 internal-990 internal-991 internal-993 internal-996 internal-999".split(" "));
+    const DESTS = new Set(["internetport", "cdnshark", "tigris"]);
+    const phase = String(body.phase || "");
+    const items = Array.isArray(body.items) ? body.items.slice(0, 10) : [];
+    if (!["copy", "delete-r2"].includes(phase) || !items.length)
+      return json({ error: "phase copy|delete-r2, items 1..10" }, 400);
+    const used = await poolUsage(env);
+    const verifyDest = async (dest, key, expect) => {
+      const v = await s3Fetch(env, dest, "GET", key,
+        { unsignedHeaders: { range: "bytes=0-0" }, fetchImpl })
+        .catch(() => null);
+      const total = +((v?.headers.get("content-range") || "")
+        .match(/\/(\d+)$/)?.[1] || 0);
+      try { await v?.body?.cancel(); } catch {}
+      return { ok: v?.status === 206 && total > 0 &&
+        (!expect || total === expect), status: v?.status || 0, total };
+    };
+    const results = [];
+    for (const it of items) {
+      const id = String(it?.id || ""), dest = String(it?.dest || "");
+      try {
+        if (!/^internal-\d+$/.test(id) || !DESTS.has(dest)) {
+          results.push({ id, dest, ok: false, step: "validate" }); continue;
+        }
+        if (KEEP100.has(id)) {
+          results.push({ id, dest, ok: false, step: "keep100-guard" }); continue;
+        }
+        const row = await env.DB.prepare(
+          "SELECT * FROM video_objects WHERE id=?").bind(id).first();
+        if (!row) { results.push({ id, dest, ok: false, step: "no-pointer" }); continue; }
+        const key = row.primary_key || `media-v1/${id}.mp4`;
+        const expect = +row.bytes || 0;
+        if (phase === "delete-r2") {
+          if (row.primary_provider !== dest) {
+            results.push({ id, dest, ok: false, step: "primary-not-dest",
+              primary: row.primary_provider }); continue;
+          }
+          const v = await verifyDest(dest, key, expect);
+          if (!v.ok) { results.push({ id, dest, ok: false,
+            step: "reverify", ...v }); continue; }
+          if (!env?.MEDIA?.delete) {
+            results.push({ id, dest, ok: false, step: "r2-binding-missing",
+              verifiedTotal: v.total }); continue;
+          }
+          await env.MEDIA.delete(key);
+          const head = await env.MEDIA.head(key).catch(() => "err");
+          results.push({ id, dest, ok: head === null, phase,
+            bytes: expect, verifiedTotal: v.total, r2Gone: head === null });
+          continue;
+        }
+        // phase copy
+        if (row.primary_provider === dest) {
+          const v = await verifyDest(dest, key, expect);
+          results.push({ id, dest, ok: v.ok, phase, already: true,
+            bytes: expect, verifiedTotal: v.total }); continue;
+        }
+        if (row.primary_provider !== "r2-legacy") {
+          results.push({ id, dest, ok: false, step: "primary-not-r2",
+            primary: row.primary_provider }); continue;
+        }
+        const seg = poolSeg(dest);
+        if ((used[dest] || 0) + expect / 1e9 > seg.switchGB) {
+          results.push({ id, dest, ok: false, step: "switch-line",
+            usedGB: used[dest], switchGB: seg.switchGB }); continue;
+        }
+        let copied = false;
+        const replicaReady = row.replica_provider === dest &&
+          row.replica_state === "ready";
+        if (!replicaReady) {
+          const srcRes = await (fetchImpl || fetch)(
+            "https://cdn.wanglingyouwelcomeyou.xyz/" + key);
+          if (!srcRes?.ok) { results.push({ id, dest, ok: false,
+            step: "source", status: srcRes?.status || 0 }); continue; }
+          const len = +(srcRes.headers.get("content-length") || 0);
+          if (expect && len && len !== expect) {
+            try { await srcRes.body?.cancel(); } catch {}
+            results.push({ id, dest, ok: false, step: "source-size",
+              len, expect }); continue;
+          }
+          const put = await s3Fetch(env, dest, "PUT", key,
+            { body: srcRes.body, unsignedPayload: true,
+              unsignedHeaders: len ? { "content-length": String(len) } : {},
+              headers: { "content-type": "video/mp4" }, fetchImpl });
+          if (!put?.ok) { results.push({ id, dest, ok: false,
+            step: "put", status: put?.status || 0 }); continue; }
+          try { await put.body?.cancel(); } catch {}
+          copied = true;
+        }
+        const v = await verifyDest(dest, key, expect);
+        if (!v.ok) { results.push({ id, dest, ok: false, step: "verify",
+          copied, ...v }); continue; }
+        const keepReplica = row.replica_provider &&
+          row.replica_provider !== dest;
+        await env.DB.prepare(
+          `UPDATE video_objects SET primary_provider=?,primary_key=?,
+           replica_provider=?,replica_key=?,replica_state=?,
+           state='ready',updated_at=? WHERE id=? AND primary_provider='r2-legacy'`)
+          .bind(dest, key,
+            keepReplica ? row.replica_provider : null,
+            keepReplica ? row.replica_key : null,
+            keepReplica ? row.replica_state : "none",
+            Date.now(), id).run();
+        const after = await env.DB.prepare(
+          "SELECT primary_provider FROM video_objects WHERE id=?")
+          .bind(id).first();
+        const promoted = after?.primary_provider === dest;
+        if (promoted) used[dest] = (used[dest] || 0) + expect / 1e9;
+        results.push({ id, dest, ok: promoted, phase, copied,
+          replicaReady, bytes: expect, verifiedTotal: v.total,
+          primary: after?.primary_provider || null });
+      } catch (e) {
+        results.push({ id, dest, ok: false,
+          error: String(e?.message || e).slice(0, 160) });
+      }
+    }
+    return json({ ok: results.every(r => r.ok), formal: 249, phase,
+      results, usedGB: Object.fromEntries(["internetport","cdnshark","tigris"]
+        .map(n => [n, +(used[n] || 0).toFixed(4)])) });
   }
   return json({ error: "not found" }, 404);
 }
