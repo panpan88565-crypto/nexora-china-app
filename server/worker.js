@@ -4065,7 +4065,7 @@ const activateExisting = activateExistingUser;
 
 
 
-const LEXICON_VERSION = "113.5"; // formal246: political layered (bare mention/history/news/leader-name allow; attack/incite/extremist combos block); 142 context layer, 138 exemption unchanged
+const LEXICON_VERSION = "113.6"; // formal247: Instagram-benchmark international (satire/black humour/political discussion/history/news/profanity allow or publish-first+post-review; hard lines only: illegal/minor-sex/explicit-sex/terror-extremist/violence-incite-threat/hate/directed-harassment/doxx/fraud/gambling-promo/spam-diversion/defamation); 246 layering retained, no rollback
 
 // ---- Category scoring (founder table) ---------------------------
 const MOD_POINTS = { profanity: 2, sensitive: 2, danger: 2,
@@ -4959,6 +4959,126 @@ function genitalHit(compact, canon, rawLower, surface) {
   return null;
 }
 
+
+// ---- formal247 Instagram-benchmark soft/hard split --------------
+// Soft = expression an international platform allows: satire,
+// black humour, meme captions, political discussion/history/news,
+// nonviolent advocacy, public-figure criticism, ordinary
+// profanity/dialect, occupation/institution satire, bare
+// discussion terms. On publish soft -> approved + post-review
+// queue; on comment/dm/danmaku/plaza soft -> allow (0 points).
+// Hard = illegal trade, minor sexual, explicit sexual
+// solicitation/content, terror/extremist propaganda, violence
+// incitement/threat, hate on protected characteristics, directed
+// harassment, doxxing, fraud, gambling promotion, spam diversion
+// (DM/comment), direct factual defamation of a specific person.
+// Admin custom terms are never softened. Identity surfaces
+// (username/profile) keep the stricter pre-247 behaviour.
+const MOD247_SOFT_SURFACES = new Set(["publish", "comment",
+  "danmaku", "dm", "plaza", "search", "bio", "groupbuy"]);
+const MOD247_VIOLENT_POLITICAL_TERMS = new Set([
+  "武装暴动", "组织暴动", "煽动暴动"]);
+const MOD247_BARE_DISCUSSION_TERMS = new Set([
+  // Drug/gambling bare nouns: news, harm-reduction, research and
+  // history discussion pass; trade/promotion combos hard-block
+  // via lexicon terms + mod247HardOverride below.
+  "毒品", "冰毒", "海洛因", "鸦片", "麻古", "新型毒品", "摇头丸",
+  "传销", "高利贷", "裸贷", "洗钱", "跑分", "套现",
+  "赌博", "博彩", "赌球", "赌马", "私彩", "赌资", "gambling"]);
+const MOD247_COMMON_SLANG_TERMS = new Set([
+  // Everyday slang that happens to sit in genital groups.
+  "装逼", "二逼", "逗逼", "苦逼", "逼样", "批样", "批话", "批事",
+  "屌丝", "吊丝", "屌样", "鸡巴", "奶子", "屁眼", "奶头", "大奶",
+  "关你屌事", "关你逼事", "关你卵事", "有个卵用", "有个屌用",
+  "有个逼用", "卵用没有", "屌用没有", "逼用没有", "你个锤子",
+  "锤子哦你", "批话连篇", "批话多", "少说批话", "说个锤子",
+  "懂个锤子", "晓得个锤子", "卵子哦", "你个卵子", "锤子事",
+  "逼事一堆", "卵事一堆"]);
+const MOD247_OCCUPATION_SATIRE_TERMS = new Set([
+  "砖家", "叫兽", "妓者", "讼棍", "神棍"]);
+const MOD247_MILD_MULTI_TERMS = new Set([
+  // Mild multilingual "idiot/fool" profanity, same standard as
+  // Chinese 傻逼 undirected / English fuck/bitch undirected.
+  "バカ", "アホ", "дурак", "дурень", "idiot", "bodoh", "gago",
+  "mjinga", "ደደብ", "imbécil", "imbecil", "μαλάκας"]);
+function mod247SoftHit(h, surface) {
+  if (!h || !MOD247_SOFT_SURFACES.has(surface)) return false;
+  const rule = String(h.ruleId || "")
+    .replace(/-(variant|folded|folded-variant|pinyin|exact)$/, "");
+  if (rule === "custom") return false; // admin explicit term
+  if (/247$|political-violence|extremist-worship/.test(rule))
+    return false; // hard overrides / extremist worship
+  const cat = h.category, term = String(h.term || "");
+  if (h.verdict === "review") return true; // danger/minor/declare band
+  if (cat === "profanity" || cat === "declare" || cat === "danger")
+    return true;
+  if (cat === "political")
+    // Satire, criticism, nicknames, nonviolent advocacy, history:
+    // allow/post-review. Violent-uprising terms + extremist
+    // worship stay hard; explicit threats caught by override.
+    return !MOD247_VIOLENT_POLITICAL_TERMS.has(term) &&
+      rule !== "political-extremist-worship";
+  if (cat === "attack") {
+    if (/attack-(directed|threat|sex-insinuation|disease-insinuation|family-insinuation|reply-insinuation)/
+        .test(rule)) return false;
+    if (term === "fuck you" || term === "kill yourself")
+      return false;
+    if (/(弄死|打死|砍死|杀了|灭你|全家死|断子绝孙|不得好死|你去死|去死吧|活该去死|操你妈|操你娘|干你娘|你妈逼|你这个|你就是|你真不要脸|你没人要|你给我滚|你全家|你妈死了)/
+        .test(term)) return false;
+    if (rule.startsWith("multi-"))
+      return MOD247_MILD_MULTI_TERMS.has(term);
+    return true; // undirected profanity/slur-as-exclamation
+  }
+  if (cat === "discrimination")
+    // Occupation/institution satire is not protected-class hate.
+    return rule === "disc-occupation" ||
+      MOD247_OCCUPATION_SATIRE_TERMS.has(term);
+  if (cat === "sex")
+    return rule.startsWith("genital-anatomy-bare") ||
+      rule === "genital-single-char" ||
+      MOD247_COMMON_SLANG_TERMS.has(term);
+  if (cat === "ad")
+    // Marketing copy on a work: publish-first + post-review.
+    // Spam diversion in DM/comment/plaza stays hard.
+    return surface === "publish" || surface === "search";
+  if (cat === "sensitive")
+    return surface === "publish"; // publish-first + post-review
+  if (cat === "illegal" || cat === "gambling")
+    return MOD247_BARE_DISCUSSION_TERMS.has(term);
+  if (h.verdict === "suspect" &&
+      ["ad", "declare", "sensitive", "sex"].includes(cat))
+    return surface === "publish";
+  return false;
+}
+// Hard overrides: combos that must block even though a bare term
+// inside them is soft (trade/promotion), plus violence threats
+// and direct factual defamation that lexicon rules miss.
+function mod247HardOverride(compact, rawLower) {
+  const hit = (category, ruleId) => ({ term: "", category,
+    verdict: "block", ruleId, variant: "rule247" });
+  // Violence incitement / assassination / attack planning.
+  if (/(暗杀|刺杀|枪杀|炸死|杀死|弄死|打死|砍死).{0,8}(习近平|特朗普|普京|马克龙|斯塔默|总统|主席|总理|首相|他|她|你|你们|作者|楼主|主播)/.test(compact) ||
+      /(号召|组织|煽动|发动).{0,8}(武装暴动|暴动|恐怖袭击|袭击|杀人|放火|打砸抢|拿起武器)/.test(compact) ||
+      /(拿起武器|武装起来).{0,8}(袭击|推翻|杀|打倒)/.test(compact) ||
+      /(^|[^a-z])(assassinate|kill|shoot|bomb)\s+(trump|putin|xi jinping|macron|starmer|the president|him|her|you)([^a-z]|$)/.test(rawLower) ||
+      /(^|[^a-z])(incite|call for)\s+(violence|an attack|a bombing)([^a-z]|$)/.test(rawLower))
+    return hit("political", "political-violence-incite");
+  // Illegal trade / gambling promotion around bare soft nouns.
+  if (/(出售|贩卖|卖|买|购买|交易|下单|私聊|加微信|价格|多少钱).{0,8}(冰毒|毒品|海洛因|枪支|手枪|步枪|炸药|雷管)/.test(compact) ||
+      /(冰毒|毒品|海洛因|枪支|手枪|步枪|炸药|雷管).{0,8}(出售|贩卖|下单|私聊|价格|多少钱|交易)/.test(compact))
+    return hit("illegal", "illegal-trade247");
+  if (/(赌博|博彩|网赌|赌球|赌马|casino).{0,10}(赚钱|代理|招募|平台|网站|app|下注|投注|私聊|链接|充值|betting)/.test(compact) ||
+      /(赚钱|代理|招募|下注|投注|充值).{0,8}(赌博|博彩|网赌|赌球|赌马)/.test(compact))
+    return hit("gambling", "gambling-promo247");
+  // Direct factual defamation of a specific person. News /
+  // 涉嫌 / court / police reporting is guarded -> post-review.
+  const newsGuard = /(新闻|报道|涉嫌|被指|法院|警方|检察|起诉|审理|判决|调查|据悉|转述|历史|小说|电影)/.test(compact);
+  if (!newsGuard &&
+      /(他|她|这人|那人|作者|楼主|主播|你).{0,4}(就是|是个|是)(个)?(强奸犯|杀人犯|贪污犯|受贿|贪污|小偷|骗子|吸毒的|嫖娼的|出轨的)/.test(compact))
+    return hit("harassment", "defamation247");
+  return null;
+}
+
 // ---- checkText: the one verdict function -------------------------
 function checkText({ surface = "comment", text = ""} = {}) {
 const raw = String(text?? "");
@@ -5058,6 +5178,16 @@ const gHit = genitalHit(compact, canon, rawLower, surface);
 if (gHit) hits.push(gHit);
 const leaderHit = modLeaderHit(compact, canon, rawLower, pyStream);
 if (leaderHit) hits.push(leaderHit);
+// formal247: hard combos win over soft terms in the same text;
+// soft hits (satire/profanity/political discussion/boundary)
+// never stop the send/publish — publish goes to post-review.
+const hard247 = mod247HardOverride(compact, rawLower);
+if (hard247) hits.push(hard247);
+const soft247 = hits.filter((h) => mod247SoftHit(h, surface));
+if (soft247.length) {
+const kept247 = hits.filter((h) => !mod247SoftHit(h, surface));
+hits.length = 0; hits.push(...kept247);
+}
 const rank = (h) => (h.verdict === "block"? 3
 : h.verdict === "suspect"? 2: h.verdict === "review"? 1: 0) * 1000
 + (MOD_POINTS[h.category] || 0);
@@ -5071,7 +5201,13 @@ if (MOD_CARE_RE.test(compact) &&
 !(top && top.verdict === "block" &&
 ["illegal", "minor", "terror", "political"].includes(top.category)))
 return modResult("care", "care", "care-selfharm", 0);
-if (!top) return modResult("allow", "none", "allow", 0);
+if (!top) {
+if (soft247.length)
+return { ...modResult("allow", soft247[0].category,
+soft247[0].ruleId, 0), severity: "low",
+postReview: true, soft: true };
+return modResult("allow", "none", "allow", 0);
+}
 const r = modResult(top.verdict, top.category,
 top.variant && top.variant!== "exact" &&!top.ruleId.endsWith(top.variant)
 ? `${top.ruleId}-${top.variant}`: top.ruleId,
@@ -5142,6 +5278,9 @@ const add = (s) => { for (const p of bloomPositions(s, m, k))
 bits[p >> 3] |= 1 << (p & 7);};
 for (const e of MOD_ENTRIES) {
 if (e.surfaces) continue;
+// formal247: comment-soft terms (satire/profanity/discussion)
+// leave the client precheck pack; server verdict authoritative.
+if (mod247SoftHit(e, "comment")) continue;
 const t = normalizeText(e.term);
 if (t.length < 2) continue;
 // Client precheck normalization is a subset (NFKC/lower/trad/
@@ -5159,10 +5298,14 @@ if (form.length >= 2) add(form);
 for (const phrase of MOD_CONTEXT_BLOOM) {
 const t = normalizeText(phrase); add(t); add(modCanon(t));
 }
-for (const [, term] of EN_TERMS) add(term.replace(/ /g, ""));
+for (const [cat247, term] of EN_TERMS) {
+if (mod247SoftHit({ category: cat247, term, verdict: "block",
+ruleId: cat247 + "-en" }, "comment")) continue;
+add(term.replace(/ /g, ""));
+}
 for (const t of MOD_MULTI_TOKENS) add(t.term);
-for (const [nick, tone] of LEADER_NICKNAMES)
-if (tone === "derogatory") add(normalizeText(nick));
+// formal247: leader nicknames are satire/opinion — no longer in
+// the Bloom pack. Threat combos still block server-side.
 let bin = "";
 for (let i = 0; i < bits.length; i += 8192)
 bin += String.fromCharCode(...bits.subarray(i, i + 8192));
@@ -12718,30 +12861,31 @@ const clean = (v, n) => String(v || "").slice(0, n);
 // goes to review, never to approved.
 const MANUAL_DECLARATIONS = ["危险行为，请勿模仿", "疑似引人不适，请谨慎观看",
   "未成年人出镜已获监护人同意"];
-// formal246 publish hard-block classifier: ONLY hard violations
-// stop a work. Everything softer (suspect pinyin variants,
-// review bands, declare/ad, danger/minor bands, profanity,
-// sensitive-light, bare anatomy, copyright-without-source,
-// manual declarations, no selfie) publishes immediately and
-// enters post-review. Political blocks only as attack/incite/
-// separatist-advocacy/extremist/leader-derogatory combos.
+// formal247 publish hard-block classifier (Instagram-benchmark
+// international, on formal246 publish-first): ONLY hard lines
+// stop a work — illegal trade, minor sexual, explicit sexual
+// solicitation/content, terror/extremist propaganda, violence
+// incitement/threat, protected-class hate, directed harassment,
+// doxxing, fraud, gambling promotion, defamation. Satire, black
+// humour, meme captions, political discussion/history/news,
+// nonviolent advocacy, public-figure criticism, profanity,
+// boundary words, declarations, repost-without-source and
+// unverified accounts publish first + post-review queue.
 const PUBLISH_HARD_CATS = new Set(["illegal", "minor", "terror",
-  "fraud", "gambling", "discrimination", "harassment"]);
+  "fraud", "gambling", "harassment"]);
 function publishHardBlock(v) {
   if (!v || v.verdict !== "block") return false;
-  if (PUBLISH_HARD_CATS.has(v.category)) return true;
   const rule = String(v.ruleId || "");
-  if (v.category === "sex")
-    return rule !== "genital-anatomy-bare" &&
-      !rule.startsWith("genital-anatomy-bare");
-  if (v.category === "political")
-    // Remaining bare "political" group = derogatory/incite
-    // compounds only (bare mention terms removed in 246).
-    return /(^political$|political-(incite|derogatory|separatist|extremist|leader))/
-      .test(rule);
-  if (v.category === "attack")
-    return /attack-(threat|directed)/.test(rule);
-  return false; // ad/profanity/sensitive/declare: post-review
+  // checkText already removed every soft hit on publish, so a
+  // surviving block in these categories is a hard line (directed
+  // attack term, violent political term, protected-class hate,
+  // explicit sex, extremist worship...). Bare ruleIds like
+  // "political"/"attack-slur" therefore still hard-block here.
+  if (["attack", "discrimination", "political", "sex"]
+      .includes(v.category)) return true;
+  if (PUBLISH_HARD_CATS.has(v.category)) return true;
+  if (rule === "custom") return true; // admin explicit term
+  return false; // ad/profanity/sensitive/declare/satire: post-review
 }
 function fastReviewVerdict(work, user, opts = {}) {
   const text = `${work.title || ""} ${work.desc || ""} ` +
@@ -12767,7 +12911,7 @@ function fastReviewVerdict(work, user, opts = {}) {
   // ordinary soft hits publish now + post-review queue. No selfie
   // gate, no copyright/declaration hold, no silent stuck review.
   const soft = [];
-  if (verdict.verdict !== "allow")
+  if (verdict.verdict !== "allow" || verdict.postReview)
     soft.push(verdict.verdict === "care"
       ? "内容需要发布后确认" : "文案发布后复核");
   if (MANUAL_DECLARATIONS.includes(work.declaration || ""))
