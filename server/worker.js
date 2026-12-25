@@ -505,7 +505,382 @@ function scheduleMediaCacheFill(ctx, env, provider, key, total, fetchImpl, delay
   })());
 }
 
+
+// ===== formal243 unified video pool + profile social =====
+// Founder ruling 2026-12-25: every connected warehouse joins the
+// pool. Live primary segments: Coritan / Internetport / CDNShark /
+// Tigris (probe-passed). IDrive/SUFY replica-only (quota nature
+// unconfirmed, never a unique copy). Edge pending founder card
+// verification — never allocated, no card touched. R2 legacy video
+// read-only primary for 438 stock items, no new video. B2 user
+// data and Neon archive never mix into video. Edge-cache code
+// above is untouched; pool reads route through handleMedia so
+// cache HIT/MISS behaviour is inherited per provider+key.
+const POOL_SEGMENTS = [
+  { name:"coritan", status:"live", switchGB:9.6, baseUsedGB:6.319663288 },
+  { name:"internetport", status:"live", switchGB:9.6, baseUsedGB:0.0194 },
+  { name:"cdnshark", status:"live", switchGB:4.8, baseUsedGB:0 },
+  { name:"tigris", status:"live", switchGB:4.8, baseUsedGB:0 },
+  { name:"idrive", status:"replica-only", switchGB:9.6, baseUsedGB:0 },
+  { name:"sufy", status:"replica-only", switchGB:9.0, baseUsedGB:0 },
+  { name:"edge", status:"pending-card", switchGB:4.8, baseUsedGB:0 },
+  { name:"r2-legacy", status:"readonly", switchGB:9.6, baseUsedGB:8.23 },
+];
+const poolSeg = (n) => POOL_SEGMENTS.find(x => x.name === n) || null;
+const poolEnsuredDbs = new WeakSet();
+async function ensurePoolTables(env) {
+  if (!env?.DB || poolEnsuredDbs.has(env.DB)) return;
+  for (const sql of [
+    `CREATE TABLE IF NOT EXISTS video_objects(
+      id TEXT PRIMARY KEY, sha256 TEXT, bytes INTEGER NOT NULL DEFAULT 0,
+      tier TEXT NOT NULL DEFAULT 'cold', primary_provider TEXT NOT NULL,
+      primary_key TEXT NOT NULL, replica_provider TEXT, replica_key TEXT,
+      replica_state TEXT NOT NULL DEFAULT 'none',
+      state TEXT NOT NULL DEFAULT 'ready', updated_at INTEGER NOT NULL DEFAULT 0)`,
+    `CREATE INDEX IF NOT EXISTS idx_video_objects_primary ON video_objects(primary_provider)`,
+    `CREATE INDEX IF NOT EXISTS idx_video_objects_replica ON video_objects(replica_provider,replica_state)`,
+    `CREATE TABLE IF NOT EXISTS profile_likes(
+      visitor_id TEXT NOT NULL, target_id TEXT NOT NULL, day TEXT NOT NULL,
+      count INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY(visitor_id,target_id,day))`,
+    `CREATE TABLE IF NOT EXISTS profile_urges(
+      visitor_id TEXT NOT NULL, target_id TEXT NOT NULL, day TEXT NOT NULL,
+      created_at INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY(visitor_id,target_id,day))`,
+  ]) { try { await env.DB.prepare(sql).run(); } catch {} }
+  poolEnsuredDbs.add(env.DB);
+}
+function poolHash01(str) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  h ^= h >>> 16; h = Math.imul(h, 0x85ebca6b) >>> 0;
+  h ^= h >>> 13; h = Math.imul(h, 0xc2b2ae35) >>> 0;
+  h ^= h >>> 16; return ((h >>> 0) + 1) / 4294967297;
+}
+// usedGB per segment from pointer table (primary bytes + ready
+// replica bytes) on top of baseUsedGB stock not in pointers.
+async function poolUsage(env) {
+  await ensurePoolTables(env);
+  const used = {};
+  for (const seg of POOL_SEGMENTS) used[seg.name] = seg.baseUsedGB;
+  try {
+    const rows = (await env.DB.prepare(
+      `SELECT primary_provider p, COALESCE(SUM(bytes),0) b
+       FROM video_objects WHERE primary_provider<>'coritan'
+         AND primary_provider<>'r2-legacy' GROUP BY primary_provider`)
+      .all()).results || [];
+    for (const r of rows) if (used[r.p] != null) used[r.p] += r.b / 1e9;
+    const reps = (await env.DB.prepare(
+      `SELECT replica_provider p, COALESCE(SUM(bytes),0) b
+       FROM video_objects WHERE replica_state='ready'
+         AND replica_provider IS NOT NULL GROUP BY replica_provider`)
+      .all()).results || [];
+    for (const r of reps) if (used[r.p] != null) used[r.p] += r.b / 1e9;
+  } catch {}
+  return used;
+}
+function poolPick(id, bytes, used, { primary = true, exclude = null } = {}) {
+  const need = bytes / 1e9;
+  const cands = POOL_SEGMENTS.filter(seg =>
+    seg.name !== exclude &&
+    (primary ? seg.status === "live"
+             : (seg.status === "live" || seg.status === "replica-only")) &&
+    seg.switchGB - (used[seg.name] || 0) >= need);
+  if (!cands.length) return null;
+  // Replica prefers quota-unconfirmed warehouses (loss tolerable).
+  const pool = !primary && cands.some(c => c.status === "replica-only")
+    ? cands.filter(c => c.status === "replica-only") : cands;
+  let best = null, bestScore = -1;
+  for (const seg of pool) {
+    const w = Math.max(0.01, seg.switchGB - (used[seg.name] || 0));
+    const score = Math.pow(poolHash01(id + ":" + seg.name), 1 / w);
+    if (score > bestScore) { bestScore = score; best = seg.name; }
+  }
+  return best;
+}
+async function poolPointer(env, id) {
+  await ensurePoolTables(env);
+  const row = await env.DB.prepare(
+    "SELECT * FROM video_objects WHERE id=?").bind(id).first()
+    .catch(() => null);
+  if (row) return row;
+  const m = /^internal-(\d+)$/.exec(id);
+  if (!m) return null;
+  const n = +m[1];
+  const primary = (n <= 807 || n >= 1205) ? "coritan" : "r2-legacy";
+  return { id, bytes: 0, tier: "cold", primary_provider: primary,
+    primary_key: `media-v1/${id}.mp4`, replica_provider: null,
+    replica_key: null, replica_state: "none", state: "legacy-fallback" };
+}
+async function poolFetchTarget(req, env, url, fetchImpl, ctx, provider, key) {
+  if (provider === "r2-legacy") {
+    const headers = {};
+    const range = req.headers.get("range");
+    if (range) headers.range = range;
+    else if (req.method === "HEAD") headers.range = "bytes=0-0";
+    const res = await (fetchImpl || fetch)(
+      "https://cdn.wanglingyouwelcomeyou.xyz/" + key, { headers });
+    if (req.method === "HEAD" && res) {
+      const out = new Headers(res.headers);
+      const total = (res.headers.get("content-range") || "")
+        .match(/\/(\d+)$/)?.[1];
+      if (total && !range) { out.set("content-length", total);
+        out.delete("content-range"); }
+      try { await res.body?.cancel(); } catch {}
+      return new Response(null,
+        { status: res.status === 206 && !range ? 200 : res.status,
+          headers: out });
+    }
+    return res;
+  }
+  const inner = new URL(url);
+  inner.pathname = `/media/${provider}/${key}`;
+  const innerReq = new Request(inner.href, { method: req.method,
+    headers: req.headers });
+  return handleMedia(innerReq, env, inner, fetchImpl, ctx);
+}
+async function servePoolMedia(req, env, url, fetchImpl, ctx) {
+  const m = url.pathname.match(/^\/media\/pool\/([A-Za-z0-9_-]+)\.mp4$/);
+  if (!m) return new Response("not found", { status: 404 });
+  if (!["GET", "HEAD"].includes(req.method))
+    return new Response("method not allowed", { status: 405 });
+  const ptr = await poolPointer(env, m[1]).catch(() => null);
+  if (!ptr) return new Response("not found", { status: 404 });
+  const targets = [
+    { provider: ptr.primary_provider, key: ptr.primary_key },
+    ...(ptr.replica_provider && ptr.replica_state === "ready"
+      ? [{ provider: ptr.replica_provider, key: ptr.replica_key }] : []),
+  ];
+  let last = null;
+  for (const t of targets) {
+    try {
+      const res = await poolFetchTarget(req, env, url, fetchImpl, ctx,
+        t.provider, t.key);
+      if (res && (res.status === 200 || res.status === 206)) {
+        const out = new Headers(res.headers);
+        out.set("x-nexora-pool", t.provider);
+        out.set("x-nexora-pool-id", ptr.id);
+        return new Response(res.body, { status: res.status, headers: out });
+      }
+      last = res;
+      try { await res?.body?.cancel(); } catch {}
+    } catch { last = null; }
+  }
+  return last || new Response("storage upstream error", { status: 502 });
+}
+const poolAdminOk = (req, env) => uploadAuthorized(req, env);
+async function handlePoolAdmin(req, env, url, fetchImpl, ctx) {
+  if (!url.pathname.startsWith("/api/pool/")) return null;
+  if (req.method === "OPTIONS") return json({ ok: true });
+  await ensurePoolTables(env);
+  if (url.pathname === "/api/pool/status" && req.method === "GET") {
+    const used = await poolUsage(env);
+    const agg = async (sql) => {
+      try { return (await env.DB.prepare(sql).all()).results || []; }
+      catch { return []; } };
+    const prim = await agg(`SELECT primary_provider p, COUNT(*) n,
+      COALESCE(SUM(bytes),0) b FROM video_objects GROUP BY primary_provider`);
+    const reps = await agg(`SELECT replica_provider p, replica_state st,
+      COUNT(*) n, COALESCE(SUM(bytes),0) b FROM video_objects
+      WHERE replica_provider IS NOT NULL
+      GROUP BY replica_provider, replica_state`);
+    const totals = await env.DB.prepare(
+      `SELECT COUNT(*) n, COALESCE(SUM(bytes),0) b,
+       SUM(CASE WHEN sha256 IS NULL OR sha256='' THEN 1 ELSE 0 END) sha_missing,
+       SUM(CASE WHEN tier='hot' THEN 1 ELSE 0 END) hot,
+       SUM(CASE WHEN tier='hot' AND replica_state='ready' THEN 1 ELSE 0 END) hot_ready
+       FROM video_objects`).first().catch(() => ({}));
+    return json({ ok: true, formal: 243,
+      segments: POOL_SEGMENTS.map(seg => ({ name: seg.name,
+        status: seg.status, switchGB: seg.switchGB,
+        usedGB: +(used[seg.name] || 0).toFixed(4),
+        remainingGB: seg.status === "live" || seg.status === "replica-only"
+          ? +Math.max(0, seg.switchGB - (used[seg.name] || 0)).toFixed(4) : 0 })),
+      pointers: totals, primary: prim, replicas: reps,
+      edge: "pending founder card verification, not allocated",
+      b2: "user-data only, video=0", neon: "archive only, no hot video" });
+  }
+  if (!poolAdminOk(req, env)) return json({ error: "unauthorized" }, 401);
+  const body = req.method === "POST"
+    ? await req.json().catch(() => ({})) : {};
+  if (url.pathname === "/api/pool/import" && req.method === "POST") {
+    const rows = Array.isArray(body.pointers) ? body.pointers : [];
+    if (!rows.length || rows.length > 400)
+      return json({ error: "pointers 1..400 per call" }, 400);
+    const valid = new Set(POOL_SEGMENTS.map(s => s.name));
+    let imported = 0, rejected = 0;
+    const stmts = [];
+    for (const r of rows) {
+      const id = String(r.id || "");
+      const primary = String(r.primary || r.primary_provider || "");
+      const replica = r.replica || r.replica_provider || null;
+      if (!/^[A-Za-z0-9_-]+$/.test(id) || !valid.has(primary) ||
+          primary === "edge" || (replica && (!valid.has(replica) ||
+          replica === "edge" || replica === "r2-legacy" ||
+          replica === primary))) { rejected++; continue; }
+      stmts.push(env.DB.prepare(
+        `INSERT INTO video_objects(id,sha256,bytes,tier,primary_provider,
+          primary_key,replica_provider,replica_key,replica_state,state,updated_at)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?)
+         ON CONFLICT(id) DO UPDATE SET sha256=COALESCE(excluded.sha256,video_objects.sha256),
+          bytes=excluded.bytes,tier=excluded.tier,
+          primary_provider=excluded.primary_provider,
+          primary_key=excluded.primary_key,
+          replica_provider=excluded.replica_provider,
+          replica_key=excluded.replica_key,
+          replica_state=CASE WHEN video_objects.replica_state='ready'
+            AND video_objects.replica_provider=excluded.replica_provider
+            THEN 'ready' ELSE excluded.replica_state END,
+          state=excluded.state,updated_at=excluded.updated_at`)
+        .bind(id, r.sha256 || null, +r.bytes || 0,
+          r.tier === "hot" ? "hot" : "cold", primary,
+          String(r.primaryKey || r.primary_key || `media-v1/${id}.mp4`),
+          replica, replica ? String(r.replicaKey || r.replica_key ||
+            `media-v1/${id}.mp4`) : null,
+          replica ? "pending" : "none", "ready", Date.now()));
+      imported++;
+    }
+    if (stmts.length) await env.DB.batch(stmts);
+    return json({ ok: true, imported, rejected });
+  }
+  if (url.pathname === "/api/pool/assign" && req.method === "POST") {
+    const id = String(body.id || "");
+    const bytes = +body.bytes || 0;
+    const tier = body.tier === "hot" ? "hot" : "cold";
+    if (!/^[A-Za-z0-9_-]+$/.test(id) || bytes <= 0)
+      return json({ error: "id/bytes required" }, 400);
+    const used = await poolUsage(env);
+    const primary = poolPick(id, bytes, used, { primary: true });
+    if (!primary) return json({ ok: false, error: "pool-full" }, 507);
+    const replica = tier === "hot"
+      ? poolPick(id, bytes, used, { primary: false, exclude: primary })
+      : null;
+    const out = { ok: true, id, bytes, tier, primary, replica,
+      primaryKey: `media-v1/${id}.mp4`,
+      replicaKey: replica ? `media-v1/${id}.mp4` : null,
+      uploadPath: `/media/${primary}/media-v1/${id}.mp4`,
+      poolUrl: `/media/pool/${id}.mp4`,
+      switchLinesGB: Object.fromEntries(POOL_SEGMENTS
+        .filter(s => s.status === "live" || s.status === "replica-only")
+        .map(s => [s.name, s.switchGB])) };
+    if (body.register) {
+      await env.DB.prepare(
+        `INSERT INTO video_objects(id,sha256,bytes,tier,primary_provider,
+          primary_key,replica_provider,replica_key,replica_state,state,updated_at)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?)
+         ON CONFLICT(id) DO UPDATE SET bytes=excluded.bytes,
+          tier=excluded.tier,primary_provider=excluded.primary_provider,
+          replica_provider=excluded.replica_provider,
+          replica_state=excluded.replica_state,state=excluded.state,
+          updated_at=excluded.updated_at`)
+        .bind(id, body.sha256 || null, bytes, tier, primary,
+          out.primaryKey, replica, out.replicaKey,
+          replica ? "pending" : "none", "uploading", Date.now()).run();
+      out.registered = true;
+    }
+    return json(out);
+  }
+  if (url.pathname === "/api/pool/probe" && req.method === "POST") {
+    const name = String(body.provider || "");
+    const seg = poolSeg(name);
+    if (!seg || seg.status === "pending-card" || seg.status === "readonly")
+      return json({ ok: false, provider: name,
+        error: seg?.status === "pending-card"
+          ? "edge pending founder card verification" : "not a pool segment" },
+        400);
+    const key = `media-v1/pool-probe-${Date.now()}.txt`;
+    const payload = "nexora-pool-probe";
+    const put = await s3Fetch(env, name, "PUT", key,
+      { body: payload, headers: { "content-type": "text/plain" },
+        fetchImpl }).catch(() => null);
+    if (!put?.ok) return json({ ok: false, provider: name,
+      step: "put", status: put?.status || 0 });
+    try { await put.body?.cancel(); } catch {}
+    const range = await s3Fetch(env, name, "GET", key,
+      { unsignedHeaders: { range: "bytes=0-3" }, fetchImpl })
+      .catch(() => null);
+    const rangeOk = range?.status === 206;
+    try { await range?.body?.cancel(); } catch {}
+    const get = await s3Fetch(env, name, "GET", key, { fetchImpl })
+      .catch(() => null);
+    const text = get?.ok ? await get.text().catch(() => "") : "";
+    const del = await s3Fetch(env, name, "DELETE", key, { fetchImpl })
+      .catch(() => null);
+    try { await del?.body?.cancel(); } catch {}
+    const after = await s3Fetch(env, name, "GET", key, { fetchImpl })
+      .catch(() => null);
+    const gone = after?.status === 404;
+    try { await after?.body?.cancel(); } catch {}
+    return json({ ok: rangeOk && text === payload && gone,
+      provider: name, put: true, range206: rangeOk,
+      read: text === payload, deleted: !!(del && (del.ok || del.status === 404)),
+      gone404: gone });
+  }
+  if (url.pathname === "/api/pool/replicate" && req.method === "POST") {
+    const limit = Math.min(5, Math.max(1, +body.limit || 3));
+    const ids = Array.isArray(body.ids) ? body.ids.slice(0, 5) : null;
+    const rows = ids?.length
+      ? (await env.DB.prepare(
+          `SELECT * FROM video_objects WHERE id IN (${ids.map(() => "?").join(",")})
+           AND replica_provider IS NOT NULL AND replica_state<>'ready'`)
+          .bind(...ids).all()).results || []
+      : (await env.DB.prepare(
+          `SELECT * FROM video_objects WHERE tier='hot'
+           AND replica_provider IS NOT NULL AND replica_state<>'ready'
+           ORDER BY bytes ASC LIMIT ?`).bind(limit).all()).results || [];
+    const results = [];
+    for (const row of rows) {
+      try {
+        const srcRes = row.primary_provider === "r2-legacy"
+          ? await (fetchImpl || fetch)(
+              "https://cdn.wanglingyouwelcomeyou.xyz/" + row.primary_key)
+          : await s3Fetch(env, row.primary_provider, "GET",
+              row.primary_key, { fetchImpl });
+        if (!srcRes?.ok) { results.push({ id: row.id, ok: false,
+          step: "source", status: srcRes?.status || 0 }); continue; }
+        const len = srcRes.headers.get("content-length") ||
+          String(row.bytes || "");
+        const put = await s3Fetch(env, row.replica_provider, "PUT",
+          row.replica_key, { body: srcRes.body, unsignedPayload: true,
+            unsignedHeaders: len ? { "content-length": len } : {},
+            headers: { "content-type": "video/mp4" }, fetchImpl });
+        if (!put?.ok) { results.push({ id: row.id, ok: false,
+          step: "put", status: put?.status || 0 }); continue; }
+        try { await put.body?.cancel(); } catch {}
+        const verify = await s3Fetch(env, row.replica_provider, "GET",
+          row.replica_key,
+          { unsignedHeaders: { range: "bytes=0-0" }, fetchImpl })
+          .catch(() => null);
+        const total = +((verify?.headers.get("content-range") || "")
+          .match(/\/(\d+)$/)?.[1] || 0);
+        try { await verify?.body?.cancel(); } catch {}
+        const ok = verify?.status === 206 &&
+          (!row.bytes || total === row.bytes);
+        if (ok) await env.DB.prepare(
+          `UPDATE video_objects SET replica_state='ready',updated_at=?
+           WHERE id=?`).bind(Date.now(), row.id).run();
+        results.push({ id: row.id, ok, replica: row.replica_provider,
+          bytes: row.bytes, verifiedTotal: total });
+      } catch (e) {
+        results.push({ id: row.id, ok: false,
+          error: String(e?.message || e).slice(0, 120) });
+      }
+    }
+    const left = await env.DB.prepare(
+      `SELECT COUNT(*) n FROM video_objects WHERE tier='hot'
+       AND replica_provider IS NOT NULL AND replica_state<>'ready'`)
+      .first().catch(() => ({ n: -1 }));
+    return json({ ok: results.every(r => r.ok), results,
+      hotReplicaPending: left?.n ?? -1 });
+  }
+  return json({ error: "not found" }, 404);
+}
+
 async function handleMedia(req, env, url, fetchImpl, ctx) {
+  if (url.pathname.startsWith("/media/pool/"))
+    return servePoolMedia(req, env, url, fetchImpl, ctx);
   const m = url.pathname.match(/^\/media\/([a-z0-9]+)\/(.+)$/); // formal201: b2 has a digit; [a-z]+ made /media/b2/* dead
   if (!m || !PROVIDERS[m[1]]) return null;
   // formal193: US B2 holds user profile media. The ONLY public B2
@@ -14543,6 +14918,172 @@ async function handleOAuth(req, env, url, deps) {
   return null;
 }
 
+
+// formal243 profile heart-like (max 5/day/visitor/profile) and
+// urge (1/day/visitor/profile), server-counted in D1. Visitors
+// list merges profile_likes with existing profile_visit events so
+// people who visited without liking still show （来访过）.
+const shanghaiDay = (now = Date.now()) =>
+  new Date(now + 8 * 3600e3).toISOString().slice(0, 10);
+async function resolveProfileTarget(env, raw) {
+  const id = String(raw || "").trim();
+  if (!id) return null;
+  const user = await env.DB.prepare(
+    "SELECT id,name,username,avatar,role,official_verified_at,official_badge_label FROM users WHERE id=? OR username=? LIMIT 1")
+    .bind(id, id).first().catch(() => null);
+  if (user) return { kind: "user", id: user.id, user };
+  const official = typeof OFFICIAL_STATS_BY_ALIAS !== "undefined"
+    ? OFFICIAL_STATS_BY_ALIAS[id] : null;
+  if (official) return { kind: "official", id: official.id, official };
+  if (/^(seed|seeduser)[-_]/i.test(id) || /^bot-/.test(id) ||
+      /^nexora-/.test(id)) return { kind: "seed", id };
+  return null;
+}
+async function profileLikedTotal(env, target) {
+  let sum = 0;
+  try {
+    const r = await env.DB.prepare(
+      "SELECT COALESCE(SUM(count),0) n FROM profile_likes WHERE target_id=?")
+      .bind(target.id).first();
+    sum = r?.n || 0;
+  } catch {}
+  if (target.kind === "official")
+    return target.official.likedTotal + sum;
+  if (target.kind === "user") {
+    try {
+      const st = await statsFor(env, target.user);
+      return (st.likedTotal || 0) + sum;
+    } catch { return sum; }
+  }
+  return null; // seed: client works like-sum owns the total
+}
+async function handleProfileSocial(req, env, url) {
+  const p = url.pathname;
+  if (!["/api/profile-like", "/api/profile-likes/today",
+        "/api/profile-urge", "/api/profile-urge/today"].includes(p))
+    return null;
+  if (req.method === "OPTIONS") return json({ ok: true });
+  await ensurePoolTables(env);
+  const me = await auth(env, req).catch(() => null);
+  if (!me) return json({ ok: false, error: "未登录" }, 401);
+  const day = shanghaiDay();
+  const dayStart = Date.parse(day + "T00:00:00+08:00");
+  if (p === "/api/profile-like" && req.method === "GET") {
+    const target = await resolveProfileTarget(env,
+      url.searchParams.get("targetId"));
+    if (!target) return json({ ok: false, error: "用户不存在" }, 404);
+    const row = await env.DB.prepare(
+      "SELECT count FROM profile_likes WHERE visitor_id=? AND target_id=? AND day=?")
+      .bind(me.id, target.id, day).first().catch(() => null);
+    return json({ ok: true, targetId: target.id, day,
+      todayCount: row?.count || 0, count: row?.count || 0, limit: 5,
+      likedTotal: await profileLikedTotal(env, target) });
+  }
+  if (p === "/api/profile-like" && req.method === "POST") {
+    const b = await req.json().catch(() => ({}));
+    const target = await resolveProfileTarget(env, b.targetId);
+    if (!target) return json({ ok: false, error: "用户不存在" }, 404);
+    if (target.id === me.id)
+      return json({ ok: false, code: "self",
+        error: "不能给自己主页点赞" }, 400);
+    const row = await env.DB.prepare(
+      `INSERT INTO profile_likes(visitor_id,target_id,day,count,updated_at)
+       VALUES(?,?,?,1,?)
+       ON CONFLICT(visitor_id,target_id,day)
+       DO UPDATE SET count=count+1,updated_at=excluded.updated_at
+       WHERE profile_likes.count<5
+       RETURNING count`)
+      .bind(me.id, target.id, day, Date.now()).first().catch(() => null);
+    const likedTotal = await profileLikedTotal(env, target);
+    if (!row) return json({ ok: false, code: "limit", day,
+      todayCount: 5, count: 5, limit: 5, likedTotal,
+      error: "今天已点满5次，明天再来" }, 429);
+    if (typeof recordEvent === "function")
+      await recordEvent(env, target.id, null, "profile_like", 1,
+        Date.now(), `profile-like:${me.id}`).catch(() => {});
+    return json({ ok: true, targetId: target.id, day,
+      todayCount: row.count, count: row.count, limit: 5, likedTotal });
+  }
+  if (p === "/api/profile-likes/today" && req.method === "GET") {
+    const likes = (await env.DB.prepare(
+      `SELECT pl.visitor_id id, pl.count, pl.updated_at at,
+              u.name, u.username, u.avatar
+       FROM profile_likes pl LEFT JOIN users u ON u.id=pl.visitor_id
+       WHERE pl.target_id=? AND pl.day=? ORDER BY pl.updated_at DESC`)
+      .bind(me.id, day).all().catch(() => ({ results: [] }))).results || [];
+    const byId = new Map(likes.map(r => [r.id,
+      { id: r.id, name: r.name || "奈索拉用户", username: r.username || "",
+        avatar: r.avatar || "", at: r.at, count: r.count, likes: r.count }]));
+    try {
+      const visits = (await env.DB.prepare(
+        `SELECT se.source, MAX(se.at) at, u.id, u.name, u.username, u.avatar
+         FROM stats_events se LEFT JOIN users u
+           ON ('visit:' || u.id)=se.source
+         WHERE se.user_id=? AND se.kind='profile_visit' AND se.at>=?
+         GROUP BY se.source ORDER BY at DESC LIMIT 100`)
+        .bind(me.id, dayStart).all()).results || [];
+      for (const v of visits) {
+        const vid = v.id || String(v.source || "").replace(/^visit:/, "");
+        if (!vid || vid === me.id || byId.has(vid)) continue;
+        byId.set(vid, { id: vid, name: v.name || "奈索拉用户",
+          username: v.username || "", avatar: v.avatar || "",
+          at: v.at, count: 0, likes: 0 });
+      }
+    } catch {}
+    const visitors = [...byId.values()]
+      .sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, 100);
+    const todayCount = likes.reduce((a, r) => a + (r.count || 0), 0);
+    return json({ ok: true, day, todayCount, today: todayCount,
+      visitors, items: visitors });
+  }
+  if (p === "/api/profile-urge" && req.method === "GET") {
+    const target = await resolveProfileTarget(env,
+      url.searchParams.get("targetId"));
+    if (!target) return json({ ok: false, error: "用户不存在" }, 404);
+    const row = await env.DB.prepare(
+      "SELECT created_at FROM profile_urges WHERE visitor_id=? AND target_id=? AND day=?")
+      .bind(me.id, target.id, day).first().catch(() => null);
+    return json({ ok: true, targetId: target.id, day,
+      urgedToday: !!row, urged: !!row, limit: 1 });
+  }
+  if (p === "/api/profile-urge" && req.method === "POST") {
+    const b = await req.json().catch(() => ({}));
+    const target = await resolveProfileTarget(env, b.targetId);
+    if (!target) return json({ ok: false, error: "用户不存在" }, 404);
+    if (target.id === me.id)
+      return json({ ok: false, code: "self",
+        error: "不能催更自己" }, 400);
+    const ins = await env.DB.prepare(
+      `INSERT OR IGNORE INTO profile_urges(visitor_id,target_id,day,created_at)
+       VALUES(?,?,?,?)`).bind(me.id, target.id, day, Date.now()).run()
+      .catch(() => null);
+    const changed = ins?.meta?.changes ?? ins?.changes ?? 0;
+    if (!changed) return json({ ok: false, code: "already_urged",
+      urgedToday: true, urged: true, day,
+      error: "今天已催过啦，明天再催" }, 429);
+    if (typeof recordEvent === "function")
+      await recordEvent(env, target.id, null, "profile_urge", 1,
+        Date.now(), `profile-urge:${me.id}`).catch(() => {});
+    return json({ ok: true, targetId: target.id, day,
+      urgedToday: true, urged: true, limit: 1 });
+  }
+  if (p === "/api/profile-urge/today" && req.method === "GET") {
+    const rows = (await env.DB.prepare(
+      `SELECT pu.visitor_id id, pu.created_at at,
+              u.name, u.username, u.avatar
+       FROM profile_urges pu LEFT JOIN users u ON u.id=pu.visitor_id
+       WHERE pu.target_id=? AND pu.day=? ORDER BY pu.created_at DESC
+       LIMIT 100`).bind(me.id, day).all()
+      .catch(() => ({ results: [] }))).results || [];
+    const urges = rows.map(r => ({ id: r.id,
+      name: r.name || "奈索拉用户", username: r.username || "",
+      avatar: r.avatar || "", at: r.at }));
+    return json({ ok: true, day, todayCount: urges.length,
+      today: urges.length, urges, visitors: urges, items: urges });
+  }
+  return json({ ok: false, error: "method not allowed" }, 405);
+}
+
 // ===== src/index.js =====
 const handleOfficialVerification =
   createOfficialVerificationHandler({ authUser });
@@ -14561,6 +15102,8 @@ export default { async fetch(req, env, ctx) {
   return maintenanceGate(req, env, url) ||
     (await handleHealthMaintenance(req, env, url)) ||
     (await handleStorageProbe(req, env, url)) ||
+    (await handlePoolAdmin(req, env, url, undefined, ctx)) ||
+    (await handleProfileSocial(req, env, url)) ||
     (await handleMedia(req, env, url, undefined, ctx)) ||
     (await handlePublish(req, env, url, undefined, ctx)) ||
     (await handleLocation(req, env, url)) ||
