@@ -27,3 +27,12 @@ NEON_REGION = "ap-southeast-1"
 INTERNETPORT_ENDPOINT = "https://s3.ipswarm.com"
 INTERNETPORT_BUCKET = "ip-1002322"
 CDNSHARK_REGION = "cdnshark-sto-hdd-01"
+PLAZA_LIVE = "1"
+
+[[durable_objects.bindings]]
+name = "PLAZA_ROOM"
+class_name = "PlazaRoom"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["PlazaRoom"]

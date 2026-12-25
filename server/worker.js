@@ -452,6 +452,33 @@ const mediaFillInFlight = new Set();
 const mediaCacheKey = (provider, key) => new Request(
   "https://nexora-media-cache.invalid/media/" + provider + "/" +
   key.split("/").map(encodeURIComponent).join("/"));
+// formal258E shard cache for >24MiB objects (hot190: 25 items,
+// Coritan segment 20, max 98.4MiB — full-object fill bypassed
+// them, so every colo visit was a MISS straight to signed-S3
+// TTFB, FORMAL258D). On-demand 8MiB shards, first 16 only
+// (128MiB, covers the largest hot item), cache key carries the
+// range segment (?nxrange=start-end), stored as a synthetic 200
+// (Cache API will not store a 206) with immutable headers plus
+// x-nexora-shard-total/start so a hit can synthesise a correct
+// 206 without touching upstream. Serve only explicit-start
+// ranges; a range reaching past its shard is truncated to the
+// shard end (valid 206, range clients resume at the next
+// shard). Suffix ranges, HEAD and no-range GETs fall through to
+// upstream exactly as before (a miss still fills shard 0 / the
+// requested shard in waitUntil, delayed like the full fill so
+// it never steals the first stream). Bounded shard count is
+// what makes invalidation exact: PUT/DELETE deletes the full
+// key plus all 16 shard keys. Beyond 128MiB, DM media, and
+// <=24MiB objects (full-object path) are untouched. First
+// viewer in a colo still MISSes; colo-local eviction can drop
+// shards under pressure — no worse than today, never stale
+// past an explicit PUT/DELETE invalidation.
+const MEDIA_SHARD_BYTES = 8 * 1024 * 1024;
+const MEDIA_SHARD_MAX_INDEX = 15;
+const mediaShardKey = (provider, key, index) => new Request(
+  mediaCacheKey(provider, key).url + "?nxrange=" +
+  (index * MEDIA_SHARD_BYTES) + "-" +
+  ((index + 1) * MEDIA_SHARD_BYTES - 1));
 async function mediaCacheMatch(provider, key) {
   try {
     if (typeof caches === "undefined") return null;
@@ -460,8 +487,15 @@ async function mediaCacheMatch(provider, key) {
 }
 async function mediaCacheInvalidate(provider, key) {
   try {
-    if (typeof caches !== "undefined")
-      await caches.default.delete(mediaCacheKey(provider, key));
+    if (typeof caches === "undefined") return;
+    await caches.default.delete(mediaCacheKey(provider, key));
+    // formal258E: shard count is bounded (16) precisely so this
+    // invalidation is complete — no orphan shard can serve
+    // pre-PUT bytes after an overwrite/delete.
+    await Promise.all(Array.from(
+      { length: MEDIA_SHARD_MAX_INDEX + 1 }, (_, i) =>
+        caches.default.delete(mediaShardKey(provider, key, i))
+          .catch(() => false)));
   } catch {}
 }
 function parseMediaRange(range, total) {
@@ -504,6 +538,103 @@ function scheduleMediaCacheFill(ctx, env, provider, key, total, fetchImpl, delay
     } catch {} finally { mediaFillInFlight.delete(id); }
   })());
 }
+
+// formal258E: shard hit -> synthesised 206, no upstream fetch.
+// Any doubt (suffix/bad range, shard beyond cap, missing or
+// inconsistent stored metadata, short body) returns null and the
+// caller falls through to the existing upstream path unchanged.
+async function mediaShardServe(provider, key, range) {
+  try {
+    if (typeof caches === "undefined") return null;
+    const m = /^bytes=(\d+)-(\d*)$/.exec(String(range || "").trim());
+    if (!m) return null; // suffix/bad: upstream decides, as before
+    const index = Math.floor(+m[1] / MEDIA_SHARD_BYTES);
+    if (index > MEDIA_SHARD_MAX_INDEX) return null;
+    const cached = await caches.default.match(
+      mediaShardKey(provider, key, index));
+    if (!cached) return null;
+    const total = Number(cached.headers.get("x-nexora-shard-total") || 0);
+    const shardStart = Number(
+      cached.headers.get("x-nexora-shard-start") || -1);
+    if (!total || total <= MEDIA_CACHE_MAX ||
+        shardStart !== index * MEDIA_SHARD_BYTES) return null;
+    const r = parseMediaRange(range, total);
+    if (r === "bad") return null;
+    const out = new Headers({
+      "cache-control": "public, max-age=31536000, immutable",
+      "x-content-type-options": "nosniff",
+      "access-control-allow-origin": "*",
+      "accept-ranges": "bytes",
+      "x-nexora-cache": "HIT",
+      "x-nexora-cache-shard": shardStart + "-" +
+        (Math.min(shardStart + MEDIA_SHARD_BYTES, total) - 1) });
+    for (const h of ["content-type", "etag", "last-modified"])
+      if (cached.headers.get(h)) out.set(h, cached.headers.get(h));
+    if (r === "unsat") {
+      out.set("content-range", `bytes */${total}`);
+      return new Response(null, { status: 416, headers: out });
+    }
+    const shardEnd = Math.min(shardStart + MEDIA_SHARD_BYTES, total) - 1;
+    if (r.start > shardEnd) return null;
+    const end = Math.min(r.end, shardEnd);
+    const buf = await cached.arrayBuffer();
+    if (buf.byteLength !== shardEnd - shardStart + 1) return null;
+    out.set("content-range", `bytes ${r.start}-${end}/${total}`);
+    out.set("content-length", String(end - r.start + 1));
+    return new Response(
+      buf.slice(r.start - shardStart, end - shardStart + 1),
+      { status: 206, headers: out });
+  } catch { return null; }
+}
+function scheduleMediaShardFill(ctx, env, provider, key, total,
+    range, fetchImpl, delayMs) {
+  if (!ctx?.waitUntil || typeof caches === "undefined") return;
+  if (!total || total <= MEDIA_CACHE_MAX) return;
+  const m = /^bytes=(\d+)-/.exec(String(range || "").trim());
+  const index = m ? Math.floor(+m[1] / MEDIA_SHARD_BYTES) : 0;
+  if (index > MEDIA_SHARD_MAX_INDEX) return;
+  const shardStart = index * MEDIA_SHARD_BYTES;
+  if (shardStart >= total) return;
+  const shardEnd = Math.min(shardStart + MEDIA_SHARD_BYTES, total) - 1;
+  const shardLen = shardEnd - shardStart + 1;
+  const id = provider + "/" + key + "#shard" + index;
+  if (mediaFillInFlight.has(id) || mediaFillInFlight.size >= 2) return;
+  mediaFillInFlight.add(id);
+  ctx.waitUntil((async () => {
+    try {
+      if (delayMs) await new Promise(r => setTimeout(r, delayMs));
+      if (await caches.default.match(
+        mediaShardKey(provider, key, index))) return;
+      const res = await s3Fetch(env, provider, "GET", key, {
+        unsignedHeaders: { range: `bytes=${shardStart}-${shardEnd}` },
+        fetchImpl });
+      // Only a true 206 for exactly this shard of exactly this
+      // total is stored; an upstream that ignores Range (200
+      // full body) or a replaced object (total changed) is
+      // cancelled, never buffered or pinned.
+      const cr = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(
+        res?.headers.get("content-range") || "");
+      const len = +(res?.headers.get("content-length") || 0);
+      if (!res || res.status !== 206 || !cr ||
+          +cr[1] !== shardStart || +cr[2] !== shardEnd ||
+          +cr[3] !== total || (len && len !== shardLen)) {
+        try { await res?.body?.cancel(); } catch {} return;
+      }
+      const headers = new Headers({
+        "cache-control": "public, max-age=31536000, immutable",
+        "x-content-type-options": "nosniff",
+        "access-control-allow-origin": "*",
+        "content-length": String(shardLen),
+        "x-nexora-shard-total": String(total),
+        "x-nexora-shard-start": String(shardStart) });
+      for (const h of ["content-type", "etag", "last-modified"])
+        if (res.headers.get(h)) headers.set(h, res.headers.get(h));
+      await caches.default.put(mediaShardKey(provider, key, index),
+        new Response(res.body, { status: 200, headers }));
+    } catch {} finally { mediaFillInFlight.delete(id); }
+  })());
+}
+
 
 
 // ===== formal243 unified video pool + profile social =====
@@ -641,6 +772,54 @@ async function poolFetchTarget(req, env, url, fetchImpl, ctx, provider, key) {
     headers: req.headers });
   return handleMedia(innerReq, env, inner, fetchImpl, ctx);
 }
+// formal248 hot-copy routing: for tier='hot' pointers (the hot
+// 190 set once replicated) the ready copy nearest the request
+// colo/continent is tried first; cold pointers keep primary
+// first so replica-only quota warehouses are not burned on cold
+// reads. A copy whose warehouse is not wired (no endpoint/creds)
+// is demoted but kept as last fallback; r2-legacy is a public
+// CDN read and needs no creds. Edge cache stays keyed by
+// provider+key inside handleMedia, so copy choice never
+// fragments the cache, and the pool URL itself is immutable.
+const POOL_PROVIDER_ZONE = { coritan: "apac-sg", idrive: "apac-sg",
+  sufy: "apac", tigris: "global", "r2-legacy": "global",
+  cdnshark: "eu", internetport: "unknown", edge: "global" };
+const POOL_COLO_ZONE = { SIN: "apac-sg", KUL: "apac-sg",
+  CGK: "apac", HKG: "apac", TPE: "apac", NRT: "apac",
+  KIX: "apac", ICN: "apac", SYD: "apac", MEL: "apac",
+  BOM: "apac", DEL: "apac" };
+function poolTargetOrder(req, env, ptr) {
+  const targets = [
+    { provider: ptr.primary_provider, key: ptr.primary_key, role: "primary" },
+    ...(ptr.replica_provider && ptr.replica_state === "ready"
+      ? [{ provider: ptr.replica_provider, key: ptr.replica_key,
+           role: "replica" }] : []),
+  ];
+  if (targets.length < 2 || ptr.tier !== "hot") return targets;
+  const colo = String(req.cf?.colo || "").toUpperCase();
+  const want = POOL_COLO_ZONE[colo] ||
+    ({ AS: "apac", OC: "apac", EU: "eu", NA: "na",
+       SA: "na", AF: "eu" })[String(req.cf?.continent || "")] ||
+    "global";
+  const score = (t) => {
+    const zone = POOL_PROVIDER_ZONE[t.provider] || "unknown";
+    let v = zone === want ? 0
+      : zone === "apac-sg" && want === "apac" ? 1
+      : zone === "apac" && want === "apac-sg" ? 1
+      : zone === "global" ? 2 : zone === "unknown" ? 3 : 4;
+    const seg = poolSeg(t.provider);
+    if (seg && !["live", "replica-only", "readonly"].includes(seg.status))
+      v += 10; // pending-card etc: never first choice
+    if (t.provider !== "r2-legacy") {
+      const prov = resolveProvider(env, t.provider);
+      if (!prov || !creds(env, prov)) v += 10; // not wired: fallback only
+    }
+    if (t.role === "primary") v -= 0.5; // tie: primary wins
+    return v;
+  };
+  return targets.map((t) => ({ ...t, _score: score(t) }))
+    .sort((a, b) => a._score - b._score);
+}
 async function servePoolMedia(req, env, url, fetchImpl, ctx) {
   const m = url.pathname.match(/^\/media\/pool\/([A-Za-z0-9_-]+)\.mp4$/);
   if (!m) return new Response("not found", { status: 404 });
@@ -648,11 +827,7 @@ async function servePoolMedia(req, env, url, fetchImpl, ctx) {
     return new Response("method not allowed", { status: 405 });
   const ptr = await poolPointer(env, m[1]).catch(() => null);
   if (!ptr) return new Response("not found", { status: 404 });
-  const targets = [
-    { provider: ptr.primary_provider, key: ptr.primary_key },
-    ...(ptr.replica_provider && ptr.replica_state === "ready"
-      ? [{ provider: ptr.replica_provider, key: ptr.replica_key }] : []),
-  ];
+  const targets = poolTargetOrder(req, env, ptr);
   let last = null;
   for (const t of targets) {
     try {
@@ -662,6 +837,15 @@ async function servePoolMedia(req, env, url, fetchImpl, ctx) {
         const out = new Headers(res.headers);
         out.set("x-nexora-pool", t.provider);
         out.set("x-nexora-pool-id", ptr.id);
+        out.set("x-nexora-pool-tier", ptr.tier || "cold");
+        if (req.cf?.colo)
+          out.set("x-nexora-pool-colo", String(req.cf.colo));
+        // formal248: pool objects are immutable by id; guarantee
+        // the edge-cache header even when an upstream (r2-legacy
+        // CDN) omits it. Errors never reach this branch.
+        if (!out.get("cache-control"))
+          out.set("cache-control",
+            "public, max-age=31536000, immutable");
         return new Response(res.body, { status: res.status, headers: out });
       }
       last = res;
@@ -676,6 +860,17 @@ async function handlePoolAdmin(req, env, url, fetchImpl, ctx) {
   if (req.method === "OPTIONS") return json({ ok: true });
   await ensurePoolTables(env);
   if (url.pathname === "/api/pool/status" && req.method === "GET") {
+    // formal248: segment names/usage/pointer aggregates are ops
+    // data. Only the internal token (poolAdminOk) or a
+    // founder/admin session sees detail; everyone else (incl.
+    // logged-in ordinary users and anonymous health checks the
+    // client may rely on) gets a bare ok, no warehouse layout.
+    const me248 = poolAdminOk(req, env) ? null
+      : await authUser(env, req).catch(() => null);
+    const poolDetailOk = poolAdminOk(req, env) ||
+      ["founder", "admin", "super_admin", "superadmin"]
+        .includes(String(me248?.role || "").toLowerCase());
+    if (!poolDetailOk) return json({ ok: true, formal: 248 });
     const used = await poolUsage(env);
     const agg = async (sql) => {
       try { return (await env.DB.prepare(sql).all()).results || []; }
@@ -692,7 +887,7 @@ async function handlePoolAdmin(req, env, url, fetchImpl, ctx) {
        SUM(CASE WHEN tier='hot' THEN 1 ELSE 0 END) hot,
        SUM(CASE WHEN tier='hot' AND replica_state='ready' THEN 1 ELSE 0 END) hot_ready
        FROM video_objects`).first().catch(() => ({}));
-    return json({ ok: true, formal: 243,
+    return json({ ok: true, formal: 248,
       segments: POOL_SEGMENTS.map(seg => ({ name: seg.name,
         status: seg.status, switchGB: seg.switchGB,
         usedGB: +(used[seg.name] || 0).toFixed(4),
@@ -1004,6 +1199,12 @@ async function handleMedia(req, env, url, fetchImpl, ctx) {
       out.set("content-length", String(total));
       return new Response(isHead ? null : buf, { status: 200, headers: out });
     }
+    // formal258E: >24MiB shard hit (explicit-start ranges only);
+    // null falls through to upstream exactly as before.
+    if (!isDmMedia && range && !isHead) {
+      const shardHit = await mediaShardServe(m[1], key, range);
+      if (shardHit) return shardHit;
+    }
     const res = await s3Fetch(env, m[1], "GET", key,
       { unsignedHeaders: range ? { range }
           : isHead ? { range: "bytes=0-0" } : {}, fetchImpl });
@@ -1039,6 +1240,11 @@ async function handleMedia(req, env, url, fetchImpl, ctx) {
         (res.status === 200 ? res.headers.get("content-length") : 0) || 0);
       scheduleMediaCacheFill(ctx, env, m[1], key, total, fetchImpl,
         range ? 6000 : 1500);
+      // formal258E: >24MiB fills the requested 8MiB shard instead
+      // (full fill above returns early past MEDIA_CACHE_MAX;
+      // shard fill returns early at/below it — exactly one runs).
+      scheduleMediaShardFill(ctx, env, m[1], key, total, range,
+        fetchImpl, range ? 6000 : 1500);
     }
     if (isHead) {
       const total = (res.headers.get("content-range") || "")
@@ -6166,7 +6372,12 @@ function profileCountsFromRow(user, r = {}) {
 const OFFICIAL_PROFILE_STATS = {
   "nexora-official": { username: "nexora", works: 83, likedTotal: 10822, fanBase: 1298, following: 29 },
   "bot-lily": { username: "lilyShanhai", works: 17, likedTotal: 1104, fanBase: 170, following: 20 },
-  "bot-jingxuan": { username: "nexoraJingxuan", works: 136, likedTotal: 76266, fanBase: 2742, following: 30 },
+  // formal258E: likedTotal 76266->76276 (exact 136-row scale
+  // like-sum at audit, FORMAL258D drift +10; client counts.js
+  // OFFICIAL_WORKS_SCALE mirrors it). works/fanBase/following
+  // retained scale (136/2742/30): live 精选 homepage grids 114
+  // after stripped-row backflow fix, 粉丝2742 must not drop.
+  "bot-jingxuan": { username: "nexoraJingxuan", works: 136, likedTotal: 76276, fanBase: 2742, following: 30 },
   "bot-shanhai": { username: "shanhaiTrip", works: 16, likedTotal: 2847, fanBase: 392, following: 17 },
   "bot-shijing": { username: "shijingYanhuo", works: 206, likedTotal: 23433, fanBase: 2064, following: 38 },
   "bot-yuanshan": { username: "yuanshanLetter", works: 22, likedTotal: 2633, fanBase: 372, following: 8 },
@@ -8813,17 +9024,26 @@ async function handleHot(req, url, fetchImpl = fetch) {
 // Seed lines, translation and moderation stay with their existing
 // owners (client plaza.js / translate.js / moderation.js) — this
 // room only carries real users' messages, never seed activity
-// dressed as real people. Binding required at deploy time:
+// dressed as real people. Binding required at deploy time
+// (formal248 confirmed: class exported at file end; binding
+// itself is a deploy-time step,
+// code alone does not open the room):
 //   [[durable_objects.bindings]] name = "PLAZA_ROOM"
-//   class_name = "PlazaRoom"  (+ a DO migration)
+//   class_name = "PlazaRoom"
+//   [[migrations]] tag = "v1"  new_sqlite_classes = ["PlazaRoom"]
+//   [vars] PLAZA_LIVE = "1"   (only when founder opens it)
 // Until the Worker is deployed with that binding, /api/plaza/ws
 // answers 501 and the client keeps its labelled seed room.
 
 
 const PLAZA_MAX_TEXT = 500, MAX_NAME = 40, HISTORY = 100, MIN_GAP_MS = 800;
 
+const plazaLang = (v) => /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})?$/
+  .test(String(v || "")) ? String(v) : "";
 class PlazaRoom {
-  constructor(state) { this.state = state; }
+  // formal248: keep env so the room can call the single-owner
+  // translateOne() for per-recipient plaza translation.
+  constructor(state, env) { this.state = state; this.env = env; }
 
   async fetch(req) {
     if (req.headers.get("upgrade") !== "websocket")
@@ -8832,7 +9052,9 @@ class PlazaRoom {
     const [client, server] = Object.values(pair);
     this.state.acceptWebSocket(server); // hibernation API
     server.serializeAttachment({ lastAt: 0,
-      name: req.headers.get("x-nexora-plaza-name") || "奈索拉用户" });
+      name: req.headers.get("x-nexora-plaza-name") || "奈索拉用户",
+      uid: req.headers.get("x-nexora-plaza-uid") || "",
+      lang: plazaLang(req.headers.get("x-nexora-plaza-lang")) });
     const history = (await this.state.storage.get("history")) || [];
     server.send(JSON.stringify({ type: "history", messages: history }));
     return new Response(null, { status: 101, webSocket: client });
@@ -8863,20 +9085,55 @@ class PlazaRoom {
     const now = Date.now();
     const att = ws.deserializeAttachment() || { lastAt: 0 };
     if (now - att.lastAt < MIN_GAP_MS) return; // per-socket rate limit
-    ws.serializeAttachment({ lastAt: now });
+    // formal248: preserve name/uid/lang — overwriting the whole
+    // attachment with {lastAt} silently renamed every sender to
+    // the default from their second message on.
+    ws.serializeAttachment({ ...att, lastAt: now });
     // formal172: name is server-verified at upgrade (attachment),
     // never client-sent — no impersonating founder/小兰 in plaza.
     const msg = { type: "msg",
       name: String(att.name || "奈索拉用户").slice(0, MAX_NAME),
       text, ...(sticker ? { sticker } : {}), at: now };
     const history = (await this.state.storage.get("history")) || [];
-    history.push(msg);
+    history.push(msg); // history keeps the original text only
     await this.state.storage.put("history", history.slice(-HISTORY));
     // Broadcast to everyone else; the sender already rendered its own
     // bubble locally, so echoing it back would duplicate the row.
-    const payload = JSON.stringify(msg);
-    for (const peer of this.state.getWebSockets())
-      if (peer !== ws) { try { peer.send(payload); } catch {} }
+    // formal248 multilingual plaza: recipients whose session lang
+    // differs from the sender's get ONE translated copy (original
+    // kept in originalText) via the same translateOne owner as
+    // /api/translate; translation failure/timeout falls back to
+    // the original, never a fabricated line, never a lost message.
+    const peers = this.state.getWebSockets().filter((p) => p !== ws);
+    const srcLang = plazaLang(att.lang) ||
+      plazaLang(data?.lang);
+    const byLang = new Map();
+    for (const peer of peers) {
+      const lang = plazaLang(peer.deserializeAttachment?.()?.lang);
+      const key = text && lang && srcLang &&
+        lang.toLowerCase() !== srcLang.toLowerCase() ? lang : "";
+      if (!byLang.has(key)) byLang.set(key, []);
+      byLang.get(key).push(peer);
+    }
+    await Promise.all([...byLang.entries()]
+      .map(async ([lang, group], gi) => {
+        let out = msg;
+        // cap distinct translated langs per message; extra
+        // groups still receive the original, never nothing
+        if (lang && gi < 9) {
+          const got = await Promise.race([
+            translateOne(this.env, text, lang, fetch)
+              .catch(() => null),
+            new Promise((r) => setTimeout(() => r(null), 2500)),
+          ]);
+          if (got?.text) out = { ...msg, text: got.text,
+            originalText: text, translated: true,
+            targetLang: lang, detected: got.detected || srcLang };
+        }
+        const payload = JSON.stringify(out);
+        for (const peer of group)
+          { try { peer.send(payload); } catch {} }
+      }));
   }
 
   webSocketClose() {}
@@ -8884,6 +9141,13 @@ class PlazaRoom {
 }
 
 async function handlePlaza(req, env, url) {
+  // formal248: capability probe (booleans only, no layout/secret)
+  // so the client can tell 筹备中 from live without a failed WS.
+  if (url.pathname === "/api/plaza/status" && req.method === "GET")
+    return json({ ok: true, formal: 248,
+      live: !!(env?.PLAZA_ROOM &&
+        String(env.PLAZA_LIVE || "") === "1"),
+      translate: "/api/translate" });
   if (url.pathname !== "/api/plaza/ws") return null;
   // formal172: binding alone never opens the room. Live requires
   // PLAZA_LIVE=1 AND a real session; until then 501 + labelled
@@ -8897,6 +9161,12 @@ async function handlePlaza(req, env, url) {
   const id = env.PLAZA_ROOM.idFromName("global");
   const headers = new Headers(req.headers);
   headers.set("x-nexora-plaza-name", String(me.name || me.username || "奈索拉用户"));
+  headers.set("x-nexora-plaza-uid", String(me.id || ""));
+  // formal248: recipient language for plaza translation; explicit
+  // ?lang= wins, then the account lang field if present.
+  headers.set("x-nexora-plaza-lang",
+    plazaLang(url.searchParams.get("lang")) ||
+    plazaLang(me.lang || me.language || ""));
   return env.PLAZA_ROOM.get(id).fetch(new Request(req, { headers }));
 }
 
@@ -13012,6 +13282,11 @@ const workRow = (r) => {
     mediaUrl: mediaUrls[0] || "", mediaUrls,
     coverUrl: r.cover_key ? `/media/${r.provider}/${r.cover_key}`
       : (kind === "image" || kind === "gif" ? mediaUrls[0] || "" : ""),
+    // formal258E 待补标记, derived from cover_key (no column, can
+    // never go stale): video work with no cover object. Founder
+    // w-be2b47319dad18acf1 flags true until cover backfill lands;
+    // client publish flow surfaces it instead of silent "".
+    coverPending: kind === "video" && !r.cover_key,
     music: (() => { try { return JSON.parse(r.music || "null"); } catch { return null; } })(),
     rejectReason: r.reject_reason || "", pinned: !!r.pinned,
     // formal129: event-driven counts from work_stats (seed heat
@@ -13067,6 +13342,23 @@ const WORK_COLS = `w.id,w.title,w.desc,w.topic,w.tags,w.media_key,
   u.ip_city author_ip_city,u.ip_dial author_ip_dial`;
 const WORK_JOIN = `FROM user_works w JOIN users u ON u.id=w.user_id
   LEFT JOIN work_stats s ON s.work_id=w.id`;
+// formal248 featured single truth: user_works.featured is the
+// ONLY featured field for user works (seed-library featured set
+// HEAT_FEATURED_N is a different domain: seed heat baseline).
+// Count and list MUST share this one predicate so a displayed
+// 精选 count can never disagree with the 精选 list; workRow's
+// featured flag reads the same column. Scope binds are appended
+// by callers after the expiry bind.
+const FEATURED_WHERE = `w.status='approved' AND w.visibility='公开'
+  AND COALESCE(w.featured,0)=1
+  AND (w.expires_at IS NULL OR w.expires_at>?)`;
+async function featuredCount(env, scopeSql = "", scopeBinds = []) {
+  const r = await env.DB.prepare(
+    `SELECT COUNT(*) n FROM user_works w JOIN users u ON u.id=w.user_id
+     WHERE ${FEATURED_WHERE} ${scopeSql}`)
+    .bind(Date.now(), ...scopeBinds).first().catch(() => null);
+  return r?.n ?? 0;
+}
 async function handlePublish(req, env, url, fetchImpl, ctx) {
   const p = url.pathname;
   if (!p.startsWith("/api/publish")) return null;
@@ -13082,7 +13374,30 @@ async function handlePublish(req, env, url, fetchImpl, ctx) {
        WHERE w.status='approved' AND w.visibility='公开'
          AND (w.expires_at IS NULL OR w.expires_at>?)
        ORDER BY w.created_at DESC LIMIT 100`).bind(Date.now()).all();
-    return json({ ok: true, works: (rows.results || []).map(workRow) });
+    const works248 = (rows.results || []).map(workRow);
+    return json({ ok: true, works: works248,
+      featuredCount: Math.max(await featuredCount(env),
+        works248.filter((w) => w.featured).length) });
+  }
+  // formal248: 精选 list + count, one predicate (FEATURED_WHERE),
+  // optional ?authorId= scope (username or id, same as
+  // user-works). featuredCount is the full matching total, not
+  // the page size, so count/list reconcile even past LIMIT.
+  if (p === "/api/publish/featured-works" && req.method === "GET") {
+    const authorId = clean(url.searchParams.get("authorId"), 64);
+    const scope = authorId ? "AND (u.username=? OR u.id=?)" : "";
+    const binds = authorId ? [authorId, authorId] : [];
+    const rows = await env.DB.prepare(
+      `SELECT ${WORK_COLS} ${WORK_JOIN}
+       WHERE ${FEATURED_WHERE} ${scope}
+       ORDER BY w.pinned DESC,w.created_at DESC LIMIT 200`)
+      .bind(Date.now(), ...binds).all()
+      .catch(() => ({ results: [] }));
+    const featuredWorks = (rows.results || []).map(workRow);
+    return json({ ok: true, works: featuredWorks,
+      featuredCount: Math.max(
+        await featuredCount(env, scope, binds),
+        featuredWorks.length) });
   }
   // formal196 following flow double-filter: server returns ONLY
   // approved+公开 works whose author is in my user_follows (by id
@@ -13127,8 +13442,11 @@ async function handlePublish(req, env, url, fetchImpl, ctx) {
          AND (u.username=? OR u.id=?)
        ORDER BY w.pinned DESC,w.created_at DESC LIMIT 200`)
       .bind(Date.now(), authorId, authorId).all();
-    return json({ ok: true,
-      works: (rows.results || []).map(workRow) });
+    const authorWorks = (rows.results || []).map(workRow);
+    return json({ ok: true, works: authorWorks,
+      featuredCount: Math.max(await featuredCount(env,
+        "AND (u.username=? OR u.id=?)", [authorId, authorId]),
+        authorWorks.filter((w) => w.featured).length) });
   }
   // Admin review (formal65): sole owner stays here. Guarded by the
   // existing upload secret header (constant-time, fail-closed when
@@ -13176,6 +13494,80 @@ async function handlePublish(req, env, url, fetchImpl, ctx) {
            AND created_at < ?`).bind(Date.now() - hours * 3600e3).run();
       }
       return json({ ok: true, deleted: dbChanges(r) });
+    }
+    // formal248 cover backfill (admin secret channel only, this
+    // whole /admin/ block): idempotent, never invents a URL.
+    //  - image/gif coverless works: cover_key := first media key
+    //    (a real object already in the same warehouse).
+    //  - explicit items [{workId,coverKey}]: accepted only when
+    //    coverKey is a covers-v1//media-v1 image key AND a ranged
+    //    GET against the work's own provider proves the object
+    //    exists (200/206); unwired provider = skipped, not faked.
+    //  - video coverless with no verified cover: left untouched
+    //    (client first-frame fallback), counted as needsCover.
+    // Default scope = founder/admin authors; ?authorId in body
+    // scopes to one author (username or id). dryRun unless
+    // body.apply===true. Re-running after apply changes 0 rows
+    // (UPDATE guards on cover_key empty).
+    if (p === "/api/publish/admin/cover-backfill" &&
+        req.method === "POST") {
+      const b = await req.json().catch(() => ({}));
+      const apply = b.apply === true;
+      const limit = Math.min(200, Math.max(1, Number(b.limit) || 100));
+      const authorId = clean(b.authorId, 64);
+      const rows = (await env.DB.prepare(
+        `SELECT w.id,w.user_id,w.provider,w.media_key,w.media_keys,
+          w.cover_key,w.media_type,w.status
+         FROM user_works w JOIN users u ON u.id=w.user_id
+         WHERE (w.cover_key IS NULL OR w.cover_key='')
+           AND w.status IN ('approved','review')
+           ${authorId ? "AND (u.username=? OR u.id=?)" :
+             "AND lower(COALESCE(u.role,'')) IN ('founder','admin','super_admin','superadmin')"}
+         ORDER BY w.created_at DESC LIMIT ?`)
+        .bind(...(authorId ? [authorId, authorId, limit] : [limit]))
+        .all().catch(() => ({ results: [] }))).results || [];
+      const explicit = new Map((Array.isArray(b.items) ? b.items : [])
+        .slice(0, 200).map((it) => [String(it?.workId || ""),
+          String(it?.coverKey || "")]));
+      let backfilled = 0, needsCover = 0, skipped = 0;
+      const items = [];
+      for (const w of rows) {
+        const kind = String(w.media_type || "").startsWith("image/")
+          ? (w.media_type === "image/gif" ? "gif" : "image")
+          : workKind(w);
+        const firstMedia = safeJsonArr(w.media_keys)
+          .find((k) => typeof k === "string" && k) || w.media_key || "";
+        let coverKey = "", via = "";
+        if ((kind === "image" || kind === "gif") && firstMedia) {
+          coverKey = firstMedia; via = "first-media";
+        } else if (explicit.has(w.id)) {
+          const cand = explicit.get(w.id);
+          if (!/^(covers-v1|media-v1)\/[A-Za-z0-9_\/.\-]+\.(jpg|jpeg|png|webp|gif|avif)$/i
+                .test(cand) || cand.includes("..")) { skipped++; continue; }
+          const probe = await s3Fetch(env, w.provider, "GET", cand,
+            { unsignedHeaders: { range: "bytes=0-0" }, fetchImpl })
+            .catch(() => null);
+          const exists = probe && (probe.status === 200 ||
+            probe.status === 206);
+          try { await probe?.body?.cancel(); } catch {}
+          if (!exists) { skipped++; continue; }
+          coverKey = cand; via = "explicit-verified";
+        }
+        if (!coverKey) { needsCover++; continue; }
+        if (apply) {
+          const r = await env.DB.prepare(
+            `UPDATE user_works SET cover_key=?,updated_at=?
+             WHERE id=? AND (cover_key IS NULL OR cover_key='')`)
+            .bind(coverKey, Date.now(), w.id).run().catch(() => null);
+          if (!dbChanged(r)) { skipped++; continue; }
+        }
+        backfilled++;
+        items.push({ workId: w.id, via,
+          coverUrl: `/media/${w.provider}/${coverKey}` });
+      }
+      return json({ ok: true, dryRun: !apply,
+        scanned: rows.length, backfilled, needsCover, skipped,
+        items });
     }
     const am = p.match(/^\/api\/publish\/admin\/([\w-]+)\/(approve|reject)$/);
     if (am && req.method === "POST") {
@@ -13230,9 +13622,19 @@ async function handlePublish(req, env, url, fetchImpl, ctx) {
     }
     const works = (rows.results || []).map(workRow);
     const counts = { total: works.length, approved: 0, review: 0,
-      rejected: 0, uploading: 0 };
-    for (const w of works) if (w.status in counts) counts[w.status]++;
-    return json({ ok: true, works, counts });
+      rejected: 0, uploading: 0, featured: 0 };
+    for (const w of works) {
+      if (w.status in counts) counts[w.status]++;
+      // formal248: same featured column + public-approved gate
+      // as FEATURED_WHERE, so own-profile 精选 count matches the
+      // public featured-works list for this author.
+      if (w.featured && w.status === "approved" &&
+          w.visibility === "公开" && !w.expired) counts.featured++;
+    }
+    counts.featured = Math.max(counts.featured,
+      await featuredCount(env, "AND u.id=?", [me.id]));
+    return json({ ok: true, works, counts,
+      featuredCount: counts.featured });
   }
   const pinM = p.match(/^\/api\/publish\/([\w-]+)\/pin$/);
   if (pinM && req.method === "POST") {
@@ -13404,6 +13806,9 @@ async function handlePublish(req, env, url, fetchImpl, ctx) {
       !(isCoverPut && ["approved", "review"].includes(work.status)))
     return json({ error: "作品已进入审核，不能再改文件" }, 409);
   if (m[2] === "complete" && req.method === "POST") {
+    // formal258E: coverless video completes WITH the flag, never
+    // silently — client must surface 封面待补 (derived, no column).
+    const coverPending = workKind(work) === "video" && !work.cover_key;
     if (work.status === "review")
       await expireReviewWorks(env).catch(() => {});
     if (work.status === "review" || work.status === "approved" ||
@@ -13412,7 +13817,7 @@ async function handlePublish(req, env, url, fetchImpl, ctx) {
         ? await env.DB.prepare(
             "SELECT status FROM user_works WHERE id=?")
             .bind(work.id).first().catch(() => null) : null;
-      return json({ ok: true, workId: work.id,
+      return json({ ok: true, workId: work.id, coverPending,
         status: cur?.status || work.status });
     }
     if (work.status && work.status !== "uploading")
@@ -13465,7 +13870,7 @@ async function handlePublish(req, env, url, fetchImpl, ctx) {
       // Lost a race with another complete: report the stored state.
       const now = await env.DB.prepare(
         "SELECT status FROM user_works WHERE id=?").bind(work.id).first();
-      return json({ ok: true, workId: work.id,
+      return json({ ok: true, workId: work.id, coverPending,
         status: now?.status || verdict.status });
     }
     if (verdict.status === "approved") {
@@ -13479,7 +13884,7 @@ async function handlePublish(req, env, url, fetchImpl, ctx) {
       if (ctx?.waitUntil) ctx.waitUntil(kick); else await kick;
     }
     return json({ ok: true, workId: work.id, status: verdict.status,
-      postReview: !!verdict.postReview,
+      coverPending, postReview: !!verdict.postReview,
       reviewReason: verdict.reason || "",
       reviewNote: verdict.note,
       ...(verdict.status === "rejected"
@@ -14593,7 +14998,10 @@ function makeActionSequence() { return [VERIFY_ACTIONS[0], VERIFY_ACTIONS[0]]; }
 
 const TTL_MS = 5 * 60 * 1000;          // 挑战有效期
 const RETENTION_MS = 72 * 3600 * 1000; // 待审原图最长保留，逾期 purge
-const MAX_FRAMES = 2, MIN_FRAMES = 2;
+// formal248: 1 frame accepted (new client), 2 frames still
+// accepted (old client), 0 rejected. Actions sequence is
+// unchanged so issued challenges stay valid for both.
+const MAX_FRAMES = 2, MIN_FRAMES = 1;
 const MAX_FRAME_BYTES = 350 * 1024, MAX_TOTAL_BYTES = 700 * 1024;
 const MAX_PER_DAY = 3;
 // formal107 (user 17:13 莫名达上限): only a submit that actually
@@ -14826,7 +15234,7 @@ function createSelfieVerify({ json, authUser, sha256, s3Fetch }) {
       return json({ ok: true, id, actions, expiresAt: now + TTL_MS,
         attemptsUsed: n?.c || 0,
         attemptsRemaining: MAX_PER_DAY - (n?.c || 0),
-        instruction: "正对镜头，停稳自动拍两张" });
+        instruction: "正对镜头，停稳自动拍" });
     }
     if (p === "/api/verify/selfie/submit" && req.method === "POST") {
       const body = await req.json().catch(() => ({}));
@@ -14844,7 +15252,7 @@ function createSelfieVerify({ json, authUser, sha256, s3Fetch }) {
         return json({ error: "动作序列不匹配" }, 400);
       const frames = Array.isArray(body.frames) ? body.frames : [];
       if (frames.length < MIN_FRAMES || frames.length > MAX_FRAMES)
-        return json({ error: "需提交 2 张正脸自拍" }, 400);
+        return json({ error: "需提交 1-2 张正脸自拍" }, 400);
       let total = 0;
       for (const f of frames) {
         let bytes;
