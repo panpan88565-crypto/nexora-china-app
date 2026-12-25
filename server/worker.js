@@ -434,7 +434,78 @@ async function handleStorageProbe(req, env, url, fetchImpl) {
   return json(out);
 }
 
-async function handleMedia(req, env, url, fetchImpl) {
+// formal242: edge cache for PUBLIC media only (video providers'
+// media-v1/covers-v1 + B2 public avatar/background, both already
+// whitelist-gated in handleMedia). Root cause of playback stall:
+// every cold GET paid 1.0-2.5s signed-S3 TTFB to Coritan because
+// Worker responses never enter the Cloudflare edge cache.
+// caches.default stores the FULL object under a key built from
+// provider+pathname only (no query, no signature, no auth header
+// ever enters the key or the stored response); Range hits are
+// sliced locally and answered 206. Private/user data has no route
+// into handleMedia, PUT/DELETE are never cached and invalidate.
+// Objects >24MB bypass (worker memory); miss fills run in
+// waitUntil after a delay so the fill never competes with the
+// first playback stream that triggered it.
+const MEDIA_CACHE_MAX = 24 * 1024 * 1024;
+const mediaFillInFlight = new Set();
+const mediaCacheKey = (provider, key) => new Request(
+  "https://nexora-media-cache.invalid/media/" + provider + "/" +
+  key.split("/").map(encodeURIComponent).join("/"));
+async function mediaCacheMatch(provider, key) {
+  try {
+    if (typeof caches === "undefined") return null;
+    return await caches.default.match(mediaCacheKey(provider, key));
+  } catch { return null; }
+}
+async function mediaCacheInvalidate(provider, key) {
+  try {
+    if (typeof caches !== "undefined")
+      await caches.default.delete(mediaCacheKey(provider, key));
+  } catch {}
+}
+function parseMediaRange(range, total) {
+  const m = /^bytes=(\d*)-(\d*)$/.exec(String(range || "").trim());
+  if (!m || (m[1] === "" && m[2] === "")) return "bad";
+  let start, end;
+  if (m[1] === "") {
+    const suf = +m[2];
+    if (!suf) return "bad";
+    start = Math.max(0, total - suf); end = total - 1;
+  } else {
+    start = +m[1];
+    end = m[2] === "" ? total - 1 : Math.min(+m[2], total - 1);
+  }
+  if (start >= total || start > end) return "unsat";
+  return { start, end };
+}
+function scheduleMediaCacheFill(ctx, env, provider, key, total, fetchImpl, delayMs) {
+  if (!ctx?.waitUntil || typeof caches === "undefined") return;
+  if (!total || total > MEDIA_CACHE_MAX) return;
+  const id = provider + "/" + key;
+  if (mediaFillInFlight.has(id) || mediaFillInFlight.size >= 2) return;
+  mediaFillInFlight.add(id);
+  ctx.waitUntil((async () => {
+    try {
+      if (delayMs) await new Promise(r => setTimeout(r, delayMs));
+      if (await mediaCacheMatch(provider, key)) return;
+      const res = await s3Fetch(env, provider, "GET", key, { fetchImpl });
+      if (!res || res.status !== 200) { try { await res?.body?.cancel(); } catch {} return; }
+      const len = +(res.headers.get("content-length") || 0);
+      if (len && len > MEDIA_CACHE_MAX) { try { await res.body?.cancel(); } catch {} return; }
+      const headers = new Headers({
+        "cache-control": "public, max-age=31536000, immutable",
+        "x-content-type-options": "nosniff",
+        "access-control-allow-origin": "*" });
+      for (const h of ["content-type", "etag", "last-modified"])
+        if (res.headers.get(h)) headers.set(h, res.headers.get(h));
+      await caches.default.put(mediaCacheKey(provider, key),
+        new Response(res.body, { status: 200, headers }));
+    } catch {} finally { mediaFillInFlight.delete(id); }
+  })());
+}
+
+async function handleMedia(req, env, url, fetchImpl, ctx) {
   const m = url.pathname.match(/^\/media\/([a-z0-9]+)\/(.+)$/); // formal201: b2 has a digit; [a-z]+ made /media/b2/* dead
   if (!m || !PROVIDERS[m[1]]) return null;
   // formal193: US B2 holds user profile media. The ONLY public B2
@@ -486,6 +557,7 @@ async function handleMedia(req, env, url, fetchImpl) {
       const res = await s3Fetch(env, m[1], "DELETE", key, { fetchImpl });
       if (!res) return new Response("storage not wired", { status: 503 });
       try { await res.body?.cancel(); } catch {}
+      if (res.ok || res.status === 404) await mediaCacheInvalidate(m[1], key);
       return new Response(JSON.stringify(
         { ok: res.ok || res.status === 404, provider: m[1], key }),
         { status: res.ok || res.status === 404 ? 200 : 502,
@@ -512,6 +584,7 @@ async function handleMedia(req, env, url, fetchImpl) {
         return new Response(JSON.stringify(
           { ok: false, error: "upstream upload failed", status: res.status }),
           { status: 502, headers: { "content-type": "application/json" } });
+      await mediaCacheInvalidate(m[1], key);
       return new Response(JSON.stringify(
         { ok: true, provider: m[1], key, ...(etag ? { etag } : {}) }),
         { status: 201, headers: { "content-type": "application/json" } });
@@ -521,6 +594,37 @@ async function handleMedia(req, env, url, fetchImpl) {
     // client HEAD becomes a 1-byte upstream Range GET and the total
     // length is restored from Content-Range.
     const isHead = req.method === "HEAD";
+    // formal242: edge-cache hit -> slice Range locally, no upstream
+    // signed fetch, no cold TTFB. Stored object is always the full
+    // public file; auth/query never part of key or response.
+    const cached = await mediaCacheMatch(m[1], key);
+    if (cached) {
+      const buf = await cached.arrayBuffer();
+      const total = buf.byteLength;
+      const out = new Headers({
+        "cache-control": "public, max-age=31536000, immutable",
+        "x-content-type-options": "nosniff",
+        "access-control-allow-origin": "*",
+        "accept-ranges": "bytes",
+        "x-nexora-cache": "HIT" });
+      for (const h of ["content-type", "etag", "last-modified"])
+        if (cached.headers.get(h)) out.set(h, cached.headers.get(h));
+      if (range) {
+        const r = parseMediaRange(range, total);
+        if (r === "unsat") {
+          out.set("content-range", `bytes */${total}`);
+          return new Response(null, { status: 416, headers: out });
+        }
+        if (r !== "bad") {
+          out.set("content-range", `bytes ${r.start}-${r.end}/${total}`);
+          out.set("content-length", String(r.end - r.start + 1));
+          return new Response(isHead ? null : buf.slice(r.start, r.end + 1),
+            { status: 206, headers: out });
+        }
+      }
+      out.set("content-length", String(total));
+      return new Response(isHead ? null : buf, { status: 200, headers: out });
+    }
     const res = await s3Fetch(env, m[1], "GET", key,
       { unsignedHeaders: range ? { range }
           : isHead ? { range: "bytes=0-0" } : {}, fetchImpl });
@@ -535,6 +639,16 @@ async function handleMedia(req, env, url, fetchImpl) {
       ? "public, max-age=31536000, immutable" : "no-store");
     out.set("x-content-type-options", "nosniff");
     out.set("access-control-allow-origin", "*");
+    out.set("x-nexora-cache", "MISS");
+    // formal242: schedule background full-object fill (delayed on
+    // Range playback so it never steals the first stream's pipe).
+    if (res.status === 200 || res.status === 206) {
+      const total = +((res.headers.get("content-range") || "")
+        .match(/\/(\d+)$/)?.[1] ||
+        (res.status === 200 ? res.headers.get("content-length") : 0) || 0);
+      scheduleMediaCacheFill(ctx, env, m[1], key, total, fetchImpl,
+        range ? 6000 : 1500);
+    }
     if (isHead) {
       const total = (res.headers.get("content-range") || "")
         .match(/\/(\d+)$/)?.[1];
@@ -14447,7 +14561,7 @@ export default { async fetch(req, env, ctx) {
   return maintenanceGate(req, env, url) ||
     (await handleHealthMaintenance(req, env, url)) ||
     (await handleStorageProbe(req, env, url)) ||
-    (await handleMedia(req, env, url)) ||
+    (await handleMedia(req, env, url, undefined, ctx)) ||
     (await handlePublish(req, env, url, undefined, ctx)) ||
     (await handleLocation(req, env, url)) ||
     (await handlePlaza(req, env, url)) ||
