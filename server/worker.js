@@ -4065,7 +4065,7 @@ const activateExisting = activateExistingUser;
 
 
 
-const LEXICON_VERSION = "113.4"; // formal142: context-composition layer (directed insinuation); 138 exemption unchanged
+const LEXICON_VERSION = "113.5"; // formal246: political layered (bare mention/history/news/leader-name allow; attack/incite/extremist combos block); 142 context layer, 138 exemption unchanged
 
 // ---- Category scoring (founder table) ---------------------------
 const MOD_POINTS = { profanity: 2, sensitive: 2, danger: 2,
@@ -4294,14 +4294,14 @@ const MOD_GROUPS = [
   "灭共","抵制共产党","抵制中共","推翻共产党","推翻中共","推翻政府","推翻政权",
   "焚烧中国国旗","侮辱国旗","侮辱国歌","辱华","江蛤蟆","江戏子","江贼民",
   "江独裁","猫泽东","猫则东","猫贼洞","胡王八","胡紧掏","湖紧掏","朱镕鸡",
-  "朱容鸡","李月月鸟","六四事件","六四惨案","六四运动","六四民运","64惨案",
-  "八九学潮","八九民运","天安门事件","天安门惨案","坦克压大学生","血洗京城",
-  "法轮功","李洪志","台独","台湾独立","台湾国","台湾共和国","一中一台",
-  "台独分子","支持台独","台湾应该独立","台湾有权独立","藏独","西藏独立",
-  "藏独立","疆独","东突厥斯坦解放组织","东突解放组织","港独","香港独立",
-  "支持港独","新疆独立","内蒙独立","东突厥斯坦独立","雪山狮子旗","分裂国家",
+  "朱容鸡","李月月鸟",
+  "坦克压大学生","血洗京城",
+  
+  
+  
+  
   "煽动分裂国家","颠覆国家政权","煽动颠覆国家政权","武装暴动","组织暴动",
-  "煽动暴动","发动颜色革命","满洲第三帝国","蒙古分裂","支持藏独","支持疆独",
+  "煽动暴动","发动颜色革命","满洲第三帝国","蒙古分裂",
   "台湾独立运动","西藏独立运动","新疆独立运动"]],
 // Publish-only review bands (old publish review/minor/declare,
 // now owned here): danger/minor/declare never block a comment.
@@ -4630,6 +4630,10 @@ category: "political", verdict: "block", ruleId: "political-incite"},
 category: "political", verdict: "block", ruleId: "political-derogatory"},
 { re: /(支持|搞|闹|宣扬)(台独|藏独|疆独|港独|台湾独立|西藏独立|新疆独立|香港独立)/,
 category: "political", verdict: "block", ruleId: "political-separatist"},
+// formal246 extremist propaganda: org name alone (news/history)
+// allows; propaganda/recruitment/loyalty combo blocks.
+{ re: /(宣扬|加入|支持|招募|效忠|为).{0,6}(东突厥斯坦解放组织|东突解放组织|伊斯兰国|基地组织|恐怖组织)/,
+category: "terror", verdict: "block", ruleId: "terror-propaganda"},
 // Minor sexual / solicitation composition (critical).
 { re: /(未成年|小学生|初中生|儿童|幼女|萝莉|小女孩|小男孩).{0,6}(裸聊|约炮|色情|裸照|私聊|加微信|开房|摸摸|亲亲)/,
 category: "minor", verdict: "block", ruleId: "minor-combo"},
@@ -4873,7 +4877,7 @@ if (!hitNick) continue;
 if (tone === "derogatory")
 return { term: "", category: "political", verdict: "block",
 ruleId: "political-leader-nickname", variant: "rule" };
-if (tone === "praise" && (derog || MOD_IRONY_RE.test(compact)))
+if (tone === "praise" && derog) // formal246: irony alone allows
 return { term: "", category: "political", verdict: "block",
 ruleId: "political-leader-nickname-irony", variant: "rule" };
 }
@@ -12714,42 +12718,108 @@ const clean = (v, n) => String(v || "").slice(0, n);
 // goes to review, never to approved.
 const MANUAL_DECLARATIONS = ["危险行为，请勿模仿", "疑似引人不适，请谨慎观看",
   "未成年人出镜已获监护人同意"];
-function fastReviewVerdict(work, user) {
+// formal246 publish hard-block classifier: ONLY hard violations
+// stop a work. Everything softer (suspect pinyin variants,
+// review bands, declare/ad, danger/minor bands, profanity,
+// sensitive-light, bare anatomy, copyright-without-source,
+// manual declarations, no selfie) publishes immediately and
+// enters post-review. Political blocks only as attack/incite/
+// separatist-advocacy/extremist/leader-derogatory combos.
+const PUBLISH_HARD_CATS = new Set(["illegal", "minor", "terror",
+  "fraud", "gambling", "discrimination", "harassment"]);
+function publishHardBlock(v) {
+  if (!v || v.verdict !== "block") return false;
+  if (PUBLISH_HARD_CATS.has(v.category)) return true;
+  const rule = String(v.ruleId || "");
+  if (v.category === "sex")
+    return rule !== "genital-anatomy-bare" &&
+      !rule.startsWith("genital-anatomy-bare");
+  if (v.category === "political")
+    // Remaining bare "political" group = derogatory/incite
+    // compounds only (bare mention terms removed in 246).
+    return /(^political$|political-(incite|derogatory|separatist|extremist|leader))/
+      .test(rule);
+  if (v.category === "attack")
+    return /attack-(threat|directed)/.test(rule);
+  return false; // ad/profanity/sensitive/declare: post-review
+}
+function fastReviewVerdict(work, user, opts = {}) {
   const text = `${work.title || ""} ${work.desc || ""} ` +
     `${safeJsonArr(work.tags).join(" ")}`;
   let verdict;
   try { verdict = checkText({ surface: "publish", text }); }
   catch { verdict = { verdict: "review", category: "sensitive",
     ruleId: "check-error", points: 0, severity: "low" }; }
-  if (verdict.verdict === "block" || verdict.verdict === "suspect")
+  if (publishHardBlock(verdict))
     return { status: "rejected", category: verdict.category,
       ruleId: verdict.ruleId, points: verdict.points,
       severity: verdict.severity,
-      reason: "作品含违规内容，修改标题/文案/标签后再投稿",
-      note: "未通过机器审核：改掉违规内容后可重新投稿。" };
-  if (verdict.verdict === "review" || verdict.verdict === "care")
-    return { status: "review", category: verdict.category,
-      ruleId: verdict.ruleId, points: 0, severity: verdict.severity,
-      reason: verdict.verdict === "care"
-        ? "内容需要人工确认" : "这类内容需人工复核",
-      note: "已进入人工复核：这类内容要多看一眼，通过后立刻进推荐。" };
+      reason: "作品含硬违规内容（违法/色情/未成年/恐怖/仇恨/诈骗/攻击煽动类），修改后再投稿；如认为误判可申诉",
+      note: "未通过机器审核：改掉硬违规内容后可重新投稿，如认为误判可通过申诉入口反馈。" };
+  if (!opts.privileged && (user?.banned ||
+      ["post_banned", "temp_banned", "restricted", "permanent"]
+        .includes(user?.accountState || "")))
+    return { status: "review", category: "account",
+      ruleId: "account-state", points: 0, severity: "low",
+      reason: "账号状态异常，作品暂缓公开；如认为误判可申诉",
+      note: "账号状态需要确认，确认后立刻公开；自己主页可见，如认为误判可申诉。" };
+  // formal246: founder/admin direct-publish (post-review audit);
+  // ordinary soft hits publish now + post-review queue. No selfie
+  // gate, no copyright/declaration hold, no silent stuck review.
+  const soft = [];
+  if (verdict.verdict !== "allow")
+    soft.push(verdict.verdict === "care"
+      ? "内容需要发布后确认" : "文案发布后复核");
   if (MANUAL_DECLARATIONS.includes(work.declaration || ""))
-    return { status: "review", reason: "自主声明需人工复核",
-      note: "已进入人工复核：带这类声明的作品要多看一眼，通过后立刻进推荐。" };
+    soft.push("自主声明发布后复核");
   if (work.copyright === "转载" && !clean(work.source, 200).trim())
-    return { status: "review", reason: "转载未填来源",
-      note: "已进入人工复核：转载作品补上来源会更快通过。" };
-  if (user?.banned || ["post_banned", "temp_banned", "restricted",
-      "permanent"].includes(user?.accountState || ""))
-    return { status: "review", reason: "账号状态异常",
-      note: "已进入人工复核：账号状态需要确认。" };
-  // formal141: selfie gate single owner — official+admin exempt,
-  // official-only / plain users unchanged, minor never exempt.
-  if (!selfieGateDecision(user).pass)
-    return { status: "review", reason: "账号未完成真人认证",
-      note: "已进入人工复核：完成真人认证后，后续作品机器快审秒过。" };
-  return { status: "approved", reason: "",
-    note: "机器快审（文字）已通过，已进推荐，流量会慢慢涨；媒体内容抽检复核中。" };
+    soft.push("转载未填来源，发布后补来源");
+  const postReview = !!opts.privileged || soft.length > 0;
+  return { status: "approved", category: verdict.category || "",
+    ruleId: verdict.ruleId || "", points: 0,
+    severity: verdict.severity || "low", postReview,
+    reason: soft.join("；"),
+    note: opts.privileged
+      ? "已直接发布，事后巡查中；自己主页立即可见。"
+      : verdict.verdict === "care"
+        ? (verdict.message || "已发布，发布后复核中。")
+        : postReview
+          ? "已发布，发布后复核中；自己主页立即可见，不用等审核。"
+          : "机器快审（文字）已通过，已进推荐，流量会慢慢涨；媒体内容抽检复核中。" };
+}
+// formal246 stuck-review sweep: a review row older than 30min
+// auto-approves (account-state rows excepted) so nothing sits
+// silently in 审核中 forever. Opportunistic + throttled; own
+// my-works and the public pool both trigger it.
+let lastReviewSweep = 0;
+async function expireReviewWorks(env, now = Date.now()) {
+  if (now - lastReviewSweep < 60000) return 0;
+  lastReviewSweep = now;
+  let rows = [];
+  try {
+    rows = (await env.DB.prepare(
+      `SELECT * FROM user_works WHERE status='review'
+       AND COALESCE(updated_at,created_at,0) < ?
+       AND COALESCE(reject_reason,'') NOT LIKE '%账号状态%'
+       ORDER BY created_at ASC LIMIT 20`)
+      .bind(now - 30 * 60000).all()).results || [];
+  } catch { return 0; }
+  let n = 0;
+  for (const w of rows) {
+    const r = await env.DB.prepare(
+      `UPDATE user_works SET status='approved',reject_reason='',
+       updated_at=? WHERE id=? AND status='review'`)
+      .bind(now, w.id).run().catch(() => null);
+    if (!dbChanged(r)) continue;
+    n++;
+    await env.DB.prepare(
+      `UPDATE moderation_queue SET status='resolved'
+       WHERE kind='work' AND ref_id=? AND status='pending'`)
+      .bind(w.id).run().catch(() => {});
+    try { await initTraffic(env, { ...w, status: "approved" }); }
+    catch {}
+  }
+  return n;
 }
 
 // formal125 (user 20:36 动图/视频/图片/文字四大内容): one kind
@@ -12861,6 +12931,7 @@ async function handlePublish(req, env, url, fetchImpl, ctx) {
   await ensureOfficialVerification(env);
   // Public pool feed: approved works only, newest first.
   if (p === "/api/publish/works" && req.method === "GET") {
+    await expireReviewWorks(env).catch(() => {});
     scheduleTrafficMaintenance(env, ctx);
     const rows = await env.DB.prepare(
       `SELECT ${WORK_COLS} ${WORK_JOIN}
@@ -12997,6 +13068,7 @@ async function handlePublish(req, env, url, fetchImpl, ctx) {
   // Strictly separate from the public user-works endpoint above,
   // which only ever serves approved+公开 to other people.
   if (p === "/api/publish/my-works" && req.method === "GET") {
+    await expireReviewWorks(env).catch(() => {});
     scheduleTrafficMaintenance(env, ctx, me.id);
     let rows;
     try {
@@ -13113,15 +13185,17 @@ async function handlePublish(req, env, url, fetchImpl, ctx) {
       return json({ error: "content_blocked", category: "sensitive",
         message: "这条可能含违规表达，换个说法再发吧" }, 422);
     }
-    if (initVerdict.verdict === "block" ||
-        initVerdict.verdict === "suspect") {
+    // formal246: only hard violations stop init; suspect/review
+    // soft hits create the row and publish + post-review.
+    if (publishHardBlock(initVerdict)) {
       await recordBlock(env, { userId: me.id, result: initVerdict,
         surface: "publish",
         text: `${clean(b.title, 80)} ${clean(b.desc, 5000)}` })
         .catch(() => {});
       return json({ error: "content_blocked",
         category: initVerdict.category,
-        message: initVerdict.message }, 422);
+        message: (initVerdict.message || "含硬违规内容") +
+          "；如认为误判可申诉" }, 422);
     }
     // formal127 8K cap: client-measured dims per file (mediaDims)
     // or single width/height; over 7680x4320 is refused outright.
@@ -13129,16 +13203,10 @@ async function handlePublish(req, env, url, fetchImpl, ctx) {
       : (b.width || b.height ? [{ width: b.width, height: b.height }] : []);
     if (dims.some((d) => exceeds8K(d?.width, d?.height)))
       return json({ error: "画质超过8K上限（7680×4320），请换8K以内的原片；平台不压缩你的作品" }, 413);
-    // formal113/141: server enforces the selfie gate single owner;
-    // official+admin (小兰) exempt, everyone else unchanged.
-    try {
-      const vu = await env.DB.prepare(
-        "SELECT * FROM users WHERE id=?").bind(me.id).first();
-      if (vu && !selfieGateDecision(vu).pass)
-        return json({ error: "先完成真人认证再发作品" }, 403);
-    } catch {
-      return json({ error: "认证状态没查到，稍后再发" }, 503);
-    }
+    // formal246: selfie gate no longer holds publishing (was a
+    // hard 403 at init for every unverified user — a main
+    // 审核太紧 root cause). Selfie badge/gates on other surfaces
+    // unchanged; works publish + post-review instead.
     const id = "w-" + [...crypto.getRandomValues(new Uint8Array(9))]
       .map((x) => x.toString(16).padStart(2, "0")).join("");
     const now = Date.now();
@@ -13192,9 +13260,17 @@ async function handlePublish(req, env, url, fetchImpl, ctx) {
       !(isCoverPut && ["approved", "review"].includes(work.status)))
     return json({ error: "作品已进入审核，不能再改文件" }, 409);
   if (m[2] === "complete" && req.method === "POST") {
+    if (work.status === "review")
+      await expireReviewWorks(env).catch(() => {});
     if (work.status === "review" || work.status === "approved" ||
-        work.status === "rejected")
-      return json({ ok: true, workId: work.id, status: work.status });
+        work.status === "rejected") {
+      const cur = work.status === "review"
+        ? await env.DB.prepare(
+            "SELECT status FROM user_works WHERE id=?")
+            .bind(work.id).first().catch(() => null) : null;
+      return json({ ok: true, workId: work.id,
+        status: cur?.status || work.status });
+    }
     if (work.status && work.status !== "uploading")
       return json({ error: "作品状态不对，不能投稿" }, 409);
     if (!work.media_key && !clean(work.desc, 5000).trim())
@@ -13207,8 +13283,11 @@ async function handlePublish(req, env, url, fetchImpl, ctx) {
       .bind(me.id).first().catch(() => null);
     await refreshCustomLexicon(env);
     const acct = await getAccountState(env, me.id).catch(() => null);
+    const privileged = await isPrivilegedAccount(env, me.id)
+      .catch(() => false);
     const verdict = fastReviewVerdict(work,
-      { ...(vu || {}), accountState: acct?.state || "" });
+      { ...(vu || {}), accountState: acct?.state || "" },
+      { privileged });
     if (verdict.status === "rejected" && verdict.category)
       await recordBlock(env, { userId: me.id,
         result: { verdict: "block", category: verdict.category,
@@ -13216,16 +13295,19 @@ async function handlePublish(req, env, url, fetchImpl, ctx) {
           severity: verdict.severity },
         surface: "publish",
         text: `${work.title || ""} ${work.desc || ""}` }).catch(() => {});
-    if (verdict.status === "review") {
+    if (verdict.status === "review" || verdict.postReview) {
       await ensureModeration(env).catch(() => {});
       await env.DB.prepare(
         `INSERT INTO moderation_queue(id,kind,ref_id,category,rule_id,
          status,orig_status,created_at)
-         VALUES(?,?,?,?,?,'pending','uploading',?)`)
+         VALUES(?,?,?,?,?,'pending',?,?)`)
         .bind("mq-" + [...crypto.getRandomValues(new Uint8Array(9))]
           .map((x) => x.toString(16).padStart(2, "0")).join(""),
-          "work", work.id, verdict.category || "manual_review",
-          verdict.ruleId || "", Date.now())
+          verdict.status === "review" ? "work" : "work_post_review",
+          work.id, verdict.category || "manual_review",
+          verdict.ruleId || "",
+          verdict.status === "review" ? "uploading" : "approved",
+          Date.now())
         .run().catch(() => {});
     }
     const upd = await env.DB.prepare(
@@ -13253,6 +13335,8 @@ async function handlePublish(req, env, url, fetchImpl, ctx) {
       if (ctx?.waitUntil) ctx.waitUntil(kick); else await kick;
     }
     return json({ ok: true, workId: work.id, status: verdict.status,
+      postReview: !!verdict.postReview,
+      reviewReason: verdict.reason || "",
       reviewNote: verdict.note,
       ...(verdict.status === "rejected"
         ? { rejectReason: verdict.reason } : {}) });
