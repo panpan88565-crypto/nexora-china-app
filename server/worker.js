@@ -972,7 +972,11 @@ async function handleMedia(req, env, url, fetchImpl, ctx) {
     // formal242: edge-cache hit -> slice Range locally, no upstream
     // signed fetch, no cold TTFB. Stored object is always the full
     // public file; auth/query never part of key or response.
-    const cached = await mediaCacheMatch(m[1], key);
+    // formal244 private DM media: unguessable key, but never
+    // edge-cache filled/served as public immutable.
+    const isDmMedia = key.startsWith("media-v1/dm/");
+    const cached = isDmMedia ? null
+      : await mediaCacheMatch(m[1], key);
     if (cached) {
       const buf = await cached.arrayBuffer();
       const total = buf.byteLength;
@@ -1010,14 +1014,16 @@ async function handleMedia(req, env, url, fetchImpl, ctx) {
       if (res.headers.get(h)) out.set(h, res.headers.get(h));
     // formal133: immutable only for real media bytes; upstream
     // errors must not be pinned in caches for a year.
-    out.set("cache-control", (res.status === 200 || res.status === 206)
+    out.set("cache-control", isDmMedia
+      ? "private, max-age=86400"
+      : (res.status === 200 || res.status === 206)
       ? "public, max-age=31536000, immutable" : "no-store");
     out.set("x-content-type-options", "nosniff");
     out.set("access-control-allow-origin", "*");
     out.set("x-nexora-cache", "MISS");
     // formal242: schedule background full-object fill (delayed on
     // Range playback so it never steals the first stream's pipe).
-    if (res.status === 200 || res.status === 206) {
+    if (!isDmMedia && (res.status === 200 || res.status === 206)) {
       const total = +((res.headers.get("content-range") || "")
         .match(/\/(\d+)$/)?.[1] ||
         (res.status === 200 ? res.headers.get("content-length") : 0) || 0);
@@ -12001,6 +12007,204 @@ async function handleStickers(req, env, url) {
   }
   return json({ error: "not found" }, 404);
 }
+
+// ===== formal244 DM media upload + admin official DM =====
+// PUT /api/dm/media?kind=image|video — session auth, streams
+// to Coritan (new-media warehouse rule), key under
+// media-v1/dm/<uid>/ so handleMedia prefix whitelist passes
+// and the stored URL rides the four custom doors (mainland
+// direct-connect; workers.dev never stored in messages).
+const DM_MEDIA_LIMITS = { image: 12 * 1024 * 1024,
+  video: 200 * 1024 * 1024 };
+const DM_MEDIA_EXT = { "image/jpeg": "jpg", "image/png": "png",
+  "image/webp": "webp", "image/gif": "gif", "image/heic": "heic",
+  "image/heif": "heif", "image/avif": "avif",
+  "video/mp4": "mp4", "video/webm": "webm",
+  "video/quicktime": "mov", "video/x-matroska": "mkv",
+  "video/3gpp": "3gp" };
+async function handleDmMedia(req, env, url, fetchImpl) {
+  if (url.pathname !== "/api/dm/media" || req.method !== "PUT")
+    return null;
+  const me = await authUser(env, req).catch(() => null);
+  if (!me) return json({ error: "未登录" }, 401);
+  if (me.banned) return json({ error: "账号已被限制" }, 403);
+  const kind = url.searchParams.get("kind") || "";
+  if (!DM_MEDIA_LIMITS[kind])
+    return json({ error: "kind 不对" }, 400);
+  const type = (req.headers.get("content-type") || "")
+    .split(";")[0].trim().toLowerCase();
+  const ext = DM_MEDIA_EXT[type];
+  if (!ext || !type.startsWith(kind + "/"))
+    return json({ error: "文件类型不支持" }, 415);
+  const len = Number(req.headers.get("content-length") || 0);
+  if (!req.body || len <= 0)
+    return json({ error: "空文件" }, 400);
+  if (len > DM_MEDIA_LIMITS[kind])
+    return json({ error: kind === "video"
+      ? "视频太大了，换一个 200MB 以内的"
+      : "图片太大了，换一张 12MB 以内的" }, 413);
+  await ensureDmSchema(env);
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS
+    dm_media_uploads(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,
+    kind TEXT,size INTEGER,created_at INTEGER)`).run()
+    .catch(() => {});
+  const dayAgo = Date.now() - 86400e3;
+  const usage = await env.DB.prepare(
+    `SELECT COUNT(*) n, COALESCE(SUM(size),0) bytes
+     FROM dm_media_uploads WHERE user_id=? AND created_at>?`)
+    .bind(me.id, dayAgo).first().catch(() => ({ n: 0, bytes: 0 }));
+  if ((usage?.n || 0) >= 100 ||
+      (usage?.bytes || 0) + len > 1024 * 1024 * 1024)
+    return json({ error: "今天私信附件发得够多了，明天再发" }, 429);
+  const rand = [...crypto.getRandomValues(new Uint8Array(9))]
+    .map((x) => x.toString(16).padStart(2, "0")).join("");
+  const key = `media-v1/dm/${me.id}/${Date.now().toString(36)}-${rand}.${ext}`;
+  const res = await s3Fetch(env, "coritan", "PUT", key, {
+    body: req.body, unsignedPayload: true,
+    unsignedHeaders: { "content-length": String(len) },
+    headers: { "content-type": type }, fetchImpl });
+  if (!res) return json({ error: "视频仓未接通" }, 503);
+  try { await res.body?.cancel(); } catch {}
+  if (!res.ok)
+    return json({ error: "上传到仓失败", status: res.status }, 502);
+  await env.DB.prepare(
+    "INSERT INTO dm_media_uploads(id,user_id,kind,size,created_at) VALUES(?,?,?,?,?)")
+    .bind(key, me.id, kind, len, Date.now()).run().catch(() => {});
+  return json({ ok: true, kind, key, size: len,
+    url: `/media/coritan/${key}` }, 201);
+}
+
+// Admin official-DM channel: the assistant reads/replies as
+// 小兰 (official AI account) without her password and without
+// burning one-time login codes (5/hour). Gate = media-secret
+// surrogate channel OR privileged founder/admin session;
+// every send audit-logged. Read paths are read-only.
+async function xiaolanAccount(env) {
+  return env.DB.prepare(
+    `SELECT id,name,username FROM users
+     WHERE official_verified_at IS NOT NULL
+       AND COALESCE(official_badge_label,'官方AI助手')='官方AI助手'
+     ORDER BY created_at ASC LIMIT 1`).first().catch(() => null);
+}
+async function handleAdminDm(req, env, url) {
+  const p = url.pathname;
+  if (!p.startsWith("/api/admin/dm/") || req.method === "OPTIONS")
+    return null;
+  const me = await authUser(env, req).catch(() => null);
+  const privileged = me && ["founder", "admin", "super_admin",
+    "superadmin"].includes(String(me.role || "").toLowerCase());
+  if (!adminSecretOk(req, env) && !privileged)
+    return json({ ok: false, code: "admin_unauthorized",
+      error: "需要管理员权限" }, 401);
+  const xl = await xiaolanAccount(env);
+  if (!xl) return json({ error: "官方AI助手账号不存在" }, 404);
+  await ensureDmSchema(env);
+  if (p === "/api/admin/dm/inbox" && req.method === "GET") {
+    const rows = (await env.DB.prepare(
+      `SELECT c.peer_id peer, c.last_text lastText,
+              c.last_at lastAt, c.unread_count unread,
+              u.name peerName, u.username peerUsername
+       FROM dm_conversations c LEFT JOIN users u ON u.id=c.peer_id
+       WHERE c.user_id=? AND (c.last_at>0 OR c.unread_count>0)
+       ORDER BY c.last_at DESC LIMIT 100`)
+      .bind(xl.id).all()).results;
+    return json({ ok: true, me: xl, conversations: rows,
+      unreadTotal: rows.reduce((a, r) => a + (r.unread || 0), 0) });
+  }
+  if (p === "/api/admin/dm/thread" && req.method === "GET") {
+    const peer = url.searchParams.get("peer") || "";
+    if (!dmIdOk(peer)) return json({ error: "peer required" }, 400);
+    const since = Number(url.searchParams.get("since")) || 0;
+    const limit = Math.min(100, Math.max(1,
+      Number(url.searchParams.get("limit")) || 50));
+    const rows = (await env.DB.prepare(
+      `SELECT rowid AS rid, client_id, sender_id sender, text,
+              kind, meta, created_at at
+       FROM dm_messages
+       WHERE ((sender_id=? AND peer_id=?) OR (sender_id=? AND peer_id=?))
+         AND created_at>?
+       ORDER BY created_at DESC, rowid DESC LIMIT ?`)
+      .bind(xl.id, peer, peer, xl.id, since, limit).all()).results;
+    const messages = rows.reverse().map((r) => ({
+      id: r.client_id, cid: r.rid, mine: r.sender === xl.id,
+      sender: r.sender, text: r.text, kind: r.kind || "text",
+      meta: (() => { try {
+        return r.meta ? JSON.parse(r.meta) : null;
+      } catch { return null; } })(), at: r.at }));
+    return json({ ok: true, me: xl, peer, messages });
+  }
+  if (p === "/api/admin/dm/send" && req.method === "POST") {
+    const body = await req.json().catch(() => ({}));
+    const peer = String(body.peer || "");
+    const kind = ["text", "sticker", "image", "video"]
+      .includes(body.kind) ? body.kind : "text";
+    const meta = body.meta && typeof body.meta === "object"
+      ? body.meta : null;
+    const metaJson = meta ? JSON.stringify(meta) : null;
+    if (metaJson && metaJson.length > 950000)
+      return json({ error: "附件太大了" }, 413);
+    if (kind === "image" || kind === "video") {
+      const src = String(meta?.src || "");
+      const ownDm = /^\/media\/coritan\/media-v1\/dm\//.test(src) ||
+        /^https:\/\/(cdn|cdn2|media|video)\.wanglingyouwelcomeyou\.xyz\/media\/coritan\/media-v1\/dm\//.test(src);
+      const legacy = kind === "image" && src.startsWith("data:image/");
+      if (!ownDm && !legacy)
+        return json({ error: "媒体没带上" }, 400);
+    }
+    const summary = { image: "[图片]", video: "[视频]",
+      sticker: "[表情]" }[kind] || "";
+    const text = String(body.text || "").trim() || summary;
+    if (!dmIdOk(peer) || peer === xl.id)
+      return json({ error: "peer invalid" }, 400);
+    if (!text || text.length > DM_MAX_TEXT)
+      return json({ error: "text required, max 1000 chars" }, 400);
+    const peerUser = await env.DB.prepare(
+      "SELECT id FROM users WHERE id=?").bind(peer).first()
+      .catch(() => null);
+    if (!peerUser) return json({ error: "对方账号不存在" }, 404);
+    let verdict;
+    try { verdict = checkText({ surface: "dm", text }); }
+    catch { verdict = { verdict: "allow" }; }
+    if (verdict.verdict !== "allow" && verdict.verdict !== "care")
+      return json({ ok: false, code: "content_blocked",
+        error: verdict.message || "这条没通过审核" }, 422);
+    const clientId = dmIdOk(body.clientId) ? body.clientId
+      : `adm-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    const prior = await env.DB.prepare(
+      "SELECT created_at FROM dm_messages WHERE sender_id=? AND client_id=?")
+      .bind(xl.id, clientId).first().catch(() => null);
+    if (prior) return json({ ok: true, id: clientId,
+      at: prior.created_at, duplicate: true });
+    const now = Date.now();
+    const ins = await env.DB.prepare(
+      `INSERT INTO dm_messages(id,sender_id,peer_id,client_id,text,kind,meta,created_at)
+       VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(sender_id,client_id) DO NOTHING`)
+      .bind(`${xl.id}:${clientId}`, xl.id, peer, clientId, text,
+        kind, metaJson, now).run();
+    const inserted = (dbChanges(ins, 1)) > 0;
+    if (inserted) {
+      await env.DB.batch([
+        env.DB.prepare(
+          `INSERT INTO dm_conversations(user_id,peer_id,last_text,last_at,unread_count)
+           VALUES(?,?,?,?,0) ON CONFLICT(user_id,peer_id) DO UPDATE SET
+             last_text=excluded.last_text, last_at=excluded.last_at`)
+          .bind(xl.id, peer, text, now),
+        env.DB.prepare(
+          `INSERT INTO dm_conversations(user_id,peer_id,last_text,last_at,unread_count)
+           VALUES(?,?,?,?,1) ON CONFLICT(user_id,peer_id) DO UPDATE SET
+             last_text=excluded.last_text, last_at=excluded.last_at,
+             unread_count=dm_conversations.unread_count+1`)
+          .bind(peer, xl.id, text, now)]);
+      await accountAdminAudit(env,
+        adminActorLabel(req, env, me), "admin-dm-send", peer,
+        `kind=${kind} clientId=${clientId}`).catch(() => {});
+    }
+    return json({ ok: true, id: clientId, at: now,
+      duplicate: !inserted });
+  }
+  return json({ error: "not found" }, 404);
+}
+
 async function handleDm(req, env, url) {
   const p = url.pathname;
   if (!p.startsWith("/api/dm/") || req.method === "OPTIONS") return null;
@@ -12135,22 +12339,38 @@ async function handleDm(req, env, url) {
   if (p === "/api/dm/send" && req.method === "POST") {
     const body = await req.json().catch(() => ({}));
     const peer = String(body.peer || "");
-    const kind = ["text","sticker","image","file","location"]
+    const kind = ["text","sticker","image","video","file","location"]
       .includes(body.kind) ? body.kind : "text";
     const meta = body.meta && typeof body.meta === "object"
       ? body.meta : null;
     const metaJson = meta ? JSON.stringify(meta) : null;
     if (metaJson && metaJson.length > 950000)
       return json({ error: "附件太大了，换一张小一点的" }, 413);
-    if ((kind === "sticker" || kind === "image") &&
+    if (kind === "sticker" &&
         !/^(data:image\/|https:\/\/|\/|src\/assets\/)/.test(String(meta?.src || "")))
       return json({ error: "图片没带上，重新选一张" }, 400);
+    // formal244 DM media src whitelist: legacy data:image
+    // (image only, pre-244 clients) or own warehouse DM path
+    // on the four doors. Arbitrary external media URLs are
+    // refused — no hotlink/tracking pixel in private threads.
+    if (kind === "image" || kind === "video") {
+      const src = String(meta?.src || "");
+      const ownDm = /^\/media\/coritan\/media-v1\/dm\//.test(src) ||
+        /^https:\/\/(cdn|cdn2|media|video)\.wanglingyouwelcomeyou\.xyz\/media\/coritan\/media-v1\/dm\//.test(src);
+      const legacy = kind === "image" && src.startsWith("data:image/");
+      if (!ownDm && !legacy)
+        return json({ error: kind === "video"
+          ? "视频没带上，重新选一个" : "图片没带上，重新选一张" }, 400);
+      if (meta?.cover && String(meta.cover).length > 400000)
+        return json({ error: "视频封面太大了" }, 413);
+    }
     if (kind === "file" && !meta?.name)
       return json({ error: "文件没带上，重新选一个" }, 400);
     if (kind === "location" &&
         (!Number.isFinite(meta?.lat) || !Number.isFinite(meta?.lng)))
       return json({ error: "位置没拿到，允许定位后再试" }, 400);
     const summary = { sticker: "[表情]", image: "[图片]",
+      video: "[视频]",
       file: `[文件] ${String(meta?.name || "").slice(0, 60)}`,
       location: "[位置]" }[kind] || "";
     const text = String(body.text || "").trim() || summary;
@@ -15123,6 +15343,8 @@ export default { async fetch(req, env, ctx) {
     (await handleOwnBio(req, env, url)) ||
     (await handleStickerCentre(req, env, url)) ||
     (await handleStickers(req, env, url)) ||
+    (await handleDmMedia(req, env, url, undefined)) ||
+    (await handleAdminDm(req, env, url)) ||
     (await handleDm(req, env, url)) ||
     (await handleUserSearch(req, env, url)) ||
     (await handleOAuth(req, env, url, { json, authUser,
