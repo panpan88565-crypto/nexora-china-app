@@ -1021,6 +1021,16 @@ async function handleMedia(req, env, url, fetchImpl, ctx) {
     out.set("x-content-type-options", "nosniff");
     out.set("access-control-allow-origin", "*");
     out.set("x-nexora-cache", "MISS");
+    // formal251 DM file download/system-open: ?dl=<filename>
+    // forces attachment with the real name; preview types
+    // without dl stay inline for the in-app viewer.
+    const dlName = isDmMedia ? url.searchParams.get("dl") : null;
+    if (dlName) {
+      const safe = dmFileName(dlName) || "file";
+      out.set("content-disposition",
+        `attachment; filename*=UTF-8''${encodeURIComponent(safe)}`);
+      out.set("cache-control", "private, no-store");
+    }
     // formal242: schedule background full-object fill (delayed on
     // Range playback so it never steals the first stream's pipe).
     if (!isDmMedia && (res.status === 200 || res.status === 206)) {
@@ -12015,7 +12025,50 @@ async function handleStickers(req, env, url) {
 // and the stored URL rides the four custom doors (mainland
 // direct-connect; workers.dev never stored in messages).
 const DM_MEDIA_LIMITS = { image: 12 * 1024 * 1024,
-  video: 200 * 1024 * 1024 };
+  video: 200 * 1024 * 1024, file: 100 * 1024 * 1024 };
+// formal251 DM file: previewable types keep their type, every
+// other file (executable/html/svg/js included) is stored as
+// octet-stream — download-only, never inline-run in a thread.
+const DM_FILE_TYPES = { pdf: "application/pdf",
+  txt: "text/plain", log: "text/plain", md: "text/plain",
+  csv: "text/csv", json: "application/json" };
+const DM_EXEC_EXT = new Set(["exe","msi","dmg","pkg","apk","ipa",
+  "bat","cmd","sh","ps1","com","scr","jar","deb","rpm","appimage",
+  "bin","run","html","htm","svg","js","mjs"]);
+const dmFileName = (raw) => String(raw || "")
+  .split(/[\\/]/).pop().replace(/[\u0000-\u001f\u007f]/g, "")
+  .trim().slice(0, 120);
+const dmFileExt = (name) => {
+  const m = String(name || "").toLowerCase()
+    .match(/\.([a-z0-9]{1,10})$/);
+  return m ? m[1] : "";
+};
+// Shared file-meta gate for dm/send + admin send: whitelist
+// fields only, own warehouse src (or legacy small data:),
+// size cap, filename moderation. Returns {meta} or {error}.
+function dmFileMetaGate(meta) {
+  const name = dmFileName(meta?.name);
+  const size = Number(meta?.size) || 0;
+  const srcUrl = String(meta?.src || meta?.dataUrl || "");
+  if (!name) return { error: "文件没带上，重新选一个", status: 400 };
+  if (size <= 0 || size > DM_MEDIA_LIMITS.file)
+    return { error: "文件太大了，换一个 100MB 以内的", status: 413 };
+  const ownDm = /^\/media\/coritan\/media-v1\/dm\//.test(srcUrl) ||
+    /^https:\/\/(cdn|cdn2|media|video)\.wanglingyouwelcomeyou\.xyz\/media\/coritan\/media-v1\/dm\//.test(srcUrl);
+  const legacy = srcUrl.startsWith("data:") && srcUrl.length <= 950000;
+  if (!ownDm && !legacy)
+    return { error: "文件没带上，重新选一个", status: 400 };
+  let verdict;
+  try { verdict = checkText({ surface: "dm", text: name }); }
+  catch { verdict = { verdict: "allow" }; }
+  if (verdict.verdict !== "allow" && verdict.verdict !== "care")
+    return { error: verdict.message || "文件名没通过审核，换个名字再发",
+      status: 422 };
+  const ext = dmFileExt(name);
+  return { meta: { src: srcUrl, name, size,
+    type: DM_FILE_TYPES[ext] || "application/octet-stream",
+    ext, exec: DM_EXEC_EXT.has(ext) || undefined } };
+}
 const DM_MEDIA_EXT = { "image/jpeg": "jpg", "image/png": "png",
   "image/webp": "webp", "image/gif": "gif", "image/heic": "heic",
   "image/heif": "heif", "image/avif": "avif",
@@ -12031,10 +12084,21 @@ async function handleDmMedia(req, env, url, fetchImpl) {
   const kind = url.searchParams.get("kind") || "";
   if (!DM_MEDIA_LIMITS[kind])
     return json({ error: "kind 不对" }, 400);
-  const type = (req.headers.get("content-type") || "")
+  const rawType = (req.headers.get("content-type") || "")
     .split(";")[0].trim().toLowerCase();
-  const ext = DM_MEDIA_EXT[type];
-  if (!ext || !type.startsWith(kind + "/"))
+  let type = rawType, ext = DM_MEDIA_EXT[type], fileName = "";
+  if (kind === "file") {
+    fileName = dmFileName(url.searchParams.get("name"));
+    if (!fileName) return json({ error: "文件名没带上" }, 400);
+    let verdict;
+    try { verdict = checkText({ surface: "dm", text: fileName }); }
+    catch { verdict = { verdict: "allow" }; }
+    if (verdict.verdict !== "allow" && verdict.verdict !== "care")
+      return json({ ok: false, code: "content_blocked",
+        error: verdict.message || "文件名没通过审核，换个名字再发" }, 422);
+    ext = dmFileExt(fileName) || "bin";
+    type = DM_FILE_TYPES[ext] || "application/octet-stream";
+  } else if (!ext || !type.startsWith(kind + "/"))
     return json({ error: "文件类型不支持" }, 415);
   const len = Number(req.headers.get("content-length") || 0);
   if (!req.body || len <= 0)
@@ -12042,6 +12106,7 @@ async function handleDmMedia(req, env, url, fetchImpl) {
   if (len > DM_MEDIA_LIMITS[kind])
     return json({ error: kind === "video"
       ? "视频太大了，换一个 200MB 以内的"
+      : kind === "file" ? "文件太大了，换一个 100MB 以内的"
       : "图片太大了，换一张 12MB 以内的" }, 413);
   await ensureDmSchema(env);
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS
@@ -12071,6 +12136,7 @@ async function handleDmMedia(req, env, url, fetchImpl) {
     "INSERT INTO dm_media_uploads(id,user_id,kind,size,created_at) VALUES(?,?,?,?,?)")
     .bind(key, me.id, kind, len, Date.now()).run().catch(() => {});
   return json({ ok: true, kind, key, size: len,
+    ...(kind === "file" ? { name: fileName, ext, type } : {}),
     url: `/media/coritan/${key}` }, 201);
 }
 
@@ -12136,11 +12202,16 @@ async function handleAdminDm(req, env, url) {
   if (p === "/api/admin/dm/send" && req.method === "POST") {
     const body = await req.json().catch(() => ({}));
     const peer = String(body.peer || "");
-    const kind = ["text", "sticker", "image", "video"]
+    const kind = ["text", "sticker", "image", "video", "file"]
       .includes(body.kind) ? body.kind : "text";
-    const meta = body.meta && typeof body.meta === "object"
+    let meta = body.meta && typeof body.meta === "object"
       ? body.meta : null;
-    const metaJson = meta ? JSON.stringify(meta) : null;
+    let metaJson = meta ? JSON.stringify(meta) : null;
+    if (kind === "file") {
+      const gate = dmFileMetaGate(meta);
+      if (gate.error) return json({ error: gate.error }, gate.status);
+      meta = gate.meta; metaJson = JSON.stringify(meta);
+    }
     if (metaJson && metaJson.length > 950000)
       return json({ error: "附件太大了" }, 413);
     if (kind === "image" || kind === "video") {
@@ -12152,7 +12223,8 @@ async function handleAdminDm(req, env, url) {
         return json({ error: "媒体没带上" }, 400);
     }
     const summary = { image: "[图片]", video: "[视频]",
-      sticker: "[表情]" }[kind] || "";
+      sticker: "[表情]",
+      file: `[文件] ${String(meta?.name || "").slice(0, 60)}` }[kind] || "";
     const text = String(body.text || "").trim() || summary;
     if (!dmIdOk(peer) || peer === xl.id)
       return json({ error: "peer invalid" }, 400);
@@ -12341,9 +12413,9 @@ async function handleDm(req, env, url) {
     const peer = String(body.peer || "");
     const kind = ["text","sticker","image","video","file","location"]
       .includes(body.kind) ? body.kind : "text";
-    const meta = body.meta && typeof body.meta === "object"
+    let meta = body.meta && typeof body.meta === "object"
       ? body.meta : null;
-    const metaJson = meta ? JSON.stringify(meta) : null;
+    let metaJson = meta ? JSON.stringify(meta) : null;
     if (metaJson && metaJson.length > 950000)
       return json({ error: "附件太大了，换一张小一点的" }, 413);
     if (kind === "sticker" &&
@@ -12364,8 +12436,11 @@ async function handleDm(req, env, url) {
       if (meta?.cover && String(meta.cover).length > 400000)
         return json({ error: "视频封面太大了" }, 413);
     }
-    if (kind === "file" && !meta?.name)
-      return json({ error: "文件没带上，重新选一个" }, 400);
+    if (kind === "file") {
+      const gate = dmFileMetaGate(meta);
+      if (gate.error) return json({ error: gate.error }, gate.status);
+      meta = gate.meta; metaJson = JSON.stringify(meta);
+    }
     if (kind === "location" &&
         (!Number.isFinite(meta?.lat) || !Number.isFinite(meta?.lng)))
       return json({ error: "位置没拿到，允许定位后再试" }, 400);
