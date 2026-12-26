@@ -8500,7 +8500,11 @@ async function recordSeedFollow(env, { actor, ownerId,
 // One-time-in-effect alias migration, idempotent and cheap on the
 // small follows table: drop username rows that duplicate a
 // canonical row, then rewrite remaining username rows to users.id.
+let normalizeAliasesAt = 0;
 async function normalizeFollowAliases(env) {
+  // 274: at most once per 10min per isolate (was every call).
+  if (Date.now() - normalizeAliasesAt < 600000) return;
+  normalizeAliasesAt = Date.now();
   try {
     await ensureNotify(env);
     await env.DB.prepare(
@@ -10875,7 +10879,13 @@ async function handleSync(req, env, url) {
       ? kindParam : "fans";
     if (!syncIdOk(accountId)) return json({ error: "accountId invalid" }, 400);
     await ensureNotify(env).catch(() => {});
-    await normalizeFollowAliases(env).catch(() => {});
+    // 274: read path no longer awaits normalizeFollowAliases
+    // (4 full-table write scans per kind x3 kinds; client door
+    // slice aborted at ~7.5s and re-asked the next door,
+    // restarting the writes — list never landed, stuck 加载中).
+    // Queries below are alias-aware (IN aliases / JOIN OR
+    // username/public_id); normalization still runs on follow
+    // write + sync/state paths.
     // formal219 exact resolution: id first, then username, then
     // public_id. The old id-OR-username first-row could pick a
     // legacy duplicate row, so every list queried a dead id and
