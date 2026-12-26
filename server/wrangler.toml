@@ -2,6 +2,7 @@ name = "nexora-api"
 main = "worker.js"
 compatibility_date = "2026-12-14"
 workers_dev = true
+keep_vars = true
 
 [ai]
 binding = "AI"
@@ -11,14 +12,9 @@ binding = "DB"
 database_name = "nexora-db"
 database_id = "26bb2798-b31c-40ec-b666-579133c9d460"
 
-
-
-
-
-
-
-
-
+[[r2_buckets]]
+binding = "MEDIA"
+bucket_name = "nexora-media"
 
 [vars]
 NEON_ENDPOINT = "https://br-wild-sound-bioy3uvs.storage.c-5.ap-southeast-1.aws.neon.tech"
