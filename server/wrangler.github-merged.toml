@@ -1,0 +1,34 @@
+name = "nexora-api"
+main = "worker.js"
+compatibility_date = "2026-12-14"
+workers_dev = true
+keep_vars = true
+
+[ai]
+binding = "AI"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "nexora-db"
+database_id = "26bb2798-b31c-40ec-b666-579133c9d460"
+
+[[r2_buckets]]
+binding = "MEDIA"
+bucket_name = "nexora-media"
+
+[vars]
+NEON_ENDPOINT = "https://br-wild-sound-bioy3uvs.storage.c-5.ap-southeast-1.aws.neon.tech"
+NEON_BUCKET = "uploads"
+NEON_REGION = "ap-southeast-1"
+INTERNETPORT_ENDPOINT = "https://s3.ipswarm.com"
+INTERNETPORT_BUCKET = "ip-1002322"
+CDNSHARK_REGION = "cdnshark-sto-hdd-01"
+PLAZA_LIVE = "1"
+
+[[durable_objects.bindings]]
+name = "PLAZA_ROOM"
+class_name = "PlazaRoom"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["PlazaRoom"]

@@ -449,8 +449,16 @@ async function handleStorageProbe(req, env, url, fetchImpl) {
 // first playback stream that triggered it.
 const MEDIA_CACHE_MAX = 24 * 1024 * 1024;
 const mediaFillInFlight = new Set();
+// formal286 avatar epoch: seed avatars were replaced same-key
+// (real-face purge, 461 objects) but this cache key ignores
+// ?v= and colo entries are immutable for a year, so a colo
+// could keep serving the old face. Avatar keys carry an epoch
+// segment; bump WITH client AVATAR_ASSET_VERSION (215).
+const AVATAR_CACHE_EPOCH = 215;
 const mediaCacheKey = (provider, key) => new Request(
   "https://nexora-media-cache.invalid/media/" + provider + "/" +
+  (/(^|\/)avatars\//.test(key)
+    ? "epoch" + AVATAR_CACHE_EPOCH + "/" : "") +
   key.split("/").map(encodeURIComponent).join("/"));
 // formal258E shard cache for >24MiB objects (hot190: 25 items,
 // Coritan segment 20, max 98.4MiB — full-object fill bypassed
@@ -1642,7 +1650,7 @@ function validateNewPassword(pw, email = "") {
   return { ok: true };
 }
 // ---- Activation single owner (formal140) -----------------------
-// One state machine for every channel: email link, 6-digit code,
+// One state machine for every channel: email link, 7-digit code,
 // reverse-mail proof, invite code, QR confirm, manual appeal.
 // All converge on users.email_verified_at (mailbox proven) and/or
 // users.activated_at (account activated; invite/manual may precede
@@ -1660,6 +1668,27 @@ const maskEmail = (email) => {
   if (!domain) return "***";
   return `${(local || "*").slice(0, 1)}***@${domain}`;
 };
+// formal250 founder rule: email domain ending .kp defaults minor
+// mode ON. Domain ONLY — never IP/language/name inference. Already
+// unlocked accounts (minor_unlocked_at) are never re-forced.
+const isKpEmail = (email) =>
+  /@[^@\s]+\.kp$/i.test(String(email || "").trim());
+async function applyKpMinorMode(env, u) {
+  if (u?.id && u.verified_at && u.minor_mode) { // 253 selfie pass auto-off
+    try { await env.DB.prepare(`UPDATE users SET minor_mode=0,is_minor=0,minor_unlocked_at=?,minor_unlock_by='selfie_verified' WHERE id=?`).bind(Date.now(),u.id).run(); } catch {}
+    return { ...u, minor_mode: 0, is_minor: 0 };
+  }
+  if (!u?.id || !isKpEmail(u.email) || u.minor_unlocked_at || u.verified_at) return u;
+  if (u.minor_mode === 1 && u.minor_source === "email_domain_kp")
+    return u;
+  try {
+    await env.DB.prepare(`UPDATE users SET minor_mode=1,
+      minor_source='email_domain_kp',is_minor=1 WHERE id=?`)
+      .bind(u.id).run();
+    return { ...u, minor_mode: 1, minor_source: "email_domain_kp",
+      is_minor: 1 };
+  } catch { return u; }
+}
 let emailSchemaReady = false;
 async function ensureEmailVerification(env) {
   if (emailSchemaReady) return;
@@ -1668,7 +1697,18 @@ async function ensureEmailVerification(env) {
     "ALTER TABLE users ADD COLUMN email_verification_required INTEGER DEFAULT 0",
     "ALTER TABLE users ADD COLUMN activated_at INTEGER",
     "ALTER TABLE users ADD COLUMN activation_method TEXT",
+    // formal250 .kp minor mode: minor_mode=1 + source mark +
+    // unlock audit columns (idempotent adds, unmigrated D1 safe).
+    "ALTER TABLE users ADD COLUMN minor_mode INTEGER DEFAULT 0",
+    "ALTER TABLE users ADD COLUMN minor_source TEXT",
+    "ALTER TABLE users ADD COLUMN minor_unlocked_at INTEGER",
+    "ALTER TABLE users ADD COLUMN minor_unlock_by TEXT",
   ]) { try { await env.DB.prepare(sql).run(); } catch {} }
+  try { await env.DB.prepare(`CREATE TABLE IF NOT EXISTS
+    minor_unlock_requests(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,
+    birthday TEXT,status TEXT NOT NULL DEFAULT 'pending',
+    reviewed_by TEXT,review_note TEXT,created_at INTEGER NOT NULL,
+    reviewed_at INTEGER)`).run(); } catch {}
   for (const sql of [
     `CREATE TABLE IF NOT EXISTS email_verification_codes(
       id TEXT PRIMARY KEY,user_id TEXT NOT NULL,email TEXT NOT NULL,
@@ -1748,7 +1788,11 @@ function emailGateDecision(env, user, opts = {}) {
   const start = gateStartAt(env);
   const mainlandVerified = ["1","true","yes"].includes(
     String(env?.EMAIL_MAINLAND_DELIVERY_VERIFIED || "").toLowerCase());
-  const base = { ...st, privileged, gateConfigured: !!start,
+  const base = { ...st, privileged,
+    accountStatus: accountStatusOf(env, user, now),
+    graceDeadlineAt: st.required && user
+      ? (Number(user.created_at) || now) + 7 * 86400e3 : null,
+    gateConfigured: !!start,
     mainlandDeliveryVerified: mainlandVerified, deadlineAt: null,
     blocked: false, supplementRequired: !st.verified };
   if (!user || st.verified || privileged) return base;
@@ -1764,14 +1808,30 @@ function emailGateDecision(env, user, opts = {}) {
   return { ...base, deadlineAt, blocked: now > deadlineAt };
 }
 const EMAIL_GATE_SURFACES = new Set(
-  ["publish", "comment", "danmaku", "dm", "profile"]);
+  ["publish", "comment", "danmaku", "dm", "profile", "plaza",
+   "groupbuy"]);
+// register-P0 state machine (derived, no new column): verified or
+// grandfathered = active; required+unverified within 7d =
+// pending_verification, past 7d = expired (never deleted, verify
+// restores); banned = restricted; suspended reserved for admin.
+function accountStatusOf(env, user, now = Date.now()) {
+  if (!user) return "guest";
+  if (user.banned) return "restricted";
+  const st = emailGateState(user);
+  if (st.verified || st.grandfathered) return "active";
+  const start = Number(user.created_at) || now;
+  return now > start + 7 * 86400e3
+    ? "expired" : "pending_verification";
+}
 function emailGateBlocked(env, user, surface, opts = {}) {
   if (!EMAIL_GATE_SURFACES.has(surface)) return null;
   const d = emailGateDecision(env, user, opts);
   if (!d.blocked) return null;
   return { ok: false, code: "email_verification_required", status: 403,
-    error: "邮箱还没验证，账号未激活：查收激活邮件（含垃圾箱）点链接或输验证码，" +
-      "也可以用注册邮箱反向发信证明所有权后再继续",
+    error: "账号已保存，但邮箱还没验证（待验证状态）：先浏览没问题；" +
+      "发布/评论/弹幕/私信/广场发言/团购操作要验证邮箱后解锁。" +
+      "到 设置→账号与安全→验证邮箱 获取验证码（含垃圾箱），" +
+      "邮件服务恢复前可稍后重试，不用重新注册",
     deadlineAt: d.deadlineAt };
 }
 // ---- Sender provider single owner (mainland routing) -----------
@@ -1864,7 +1924,7 @@ async function sendActivationMail(env, email, { code, links,
   const lines = [
     "你好，这是奈索拉的账号激活邮件。",
     "",
-    `验证码：${code}（10分钟内有效，在 App 里输入即可激活）`,
+    `7位验证码：${code}（10分钟内有效，在 App 里输入即可激活）`,
     "",
     "也可以点开下面的链接，确认后设置用户名和密码激活（30分钟内有效）：",
     ...links,
@@ -1888,7 +1948,24 @@ const pepperOf = (env) => env.EMAIL_CODE_PEPPER ||
   env.MEDIA_UPLOAD_SECRET || "nexora-email-code";
 const credHash = (env, kind, email, value) =>
   emailSha256(`${pepperOf(env)}:${kind}:${email}:${value}`);
-// Issue one activation request carrying BOTH the 6-digit code and
+// Founder decision 2026-12-26: mailbox codes are 7 digits.
+// Recovery/link credentials stay long high-entropy tokens and are
+// never downgraded to this code. Rejection sampling avoids the
+// modulo bias a plain % 10000000 would carry.
+const EMAIL_CODE_LENGTH = 7;
+const EMAIL_CODE_SPACE = 10 ** EMAIL_CODE_LENGTH;
+function newEmailCode() {
+  const limit = Math.floor(0x100000000 / EMAIL_CODE_SPACE) *
+    EMAIL_CODE_SPACE;
+  let n = limit;
+  while (n >= limit)
+    n = crypto.getRandomValues(new Uint32Array(1))[0];
+  return String(n % EMAIL_CODE_SPACE)
+    .padStart(EMAIL_CODE_LENGTH, "0");
+}
+const normalizeEmailCode = (value) =>
+  String(value || "").replace(/[\s-]/g, "");
+// Issue one activation request carrying BOTH the 7-digit code and
 // the link token (plus a reverse-mail code). Consuming any channel
 // consumes the row; resend supersedes prior unconsumed rows.
 // Mail failure never kills the request: reverse-mail / invite /
@@ -1917,9 +1994,7 @@ async function issueActivation(env, { email, userId = null,
     SET consumed_at=?,consumed_via='superseded'
     WHERE email=? AND consumed_at IS NULL`).bind(now, email).run()
     .catch(() => {});
-  const code = String(
-    crypto.getRandomValues(new Uint32Array(1))[0] % 1000000)
-    .padStart(6, "0");
+  const code = newEmailCode();
   const token = b64url(crypto.getRandomValues(new Uint8Array(32)));
   const reverseCode = b64url(crypto.getRandomValues(new Uint8Array(9)))
     .replace(/[-_]/g, "A").slice(0, 12).toUpperCase();
@@ -1946,10 +2021,15 @@ async function issueActivation(env, { email, userId = null,
   return { ok: true, id, mailSent, mailError,
     provider: selectEmailProvider(env, email).name,
     codeExpiresInSec: 600, linkExpiresInSec: 1800, cooldownSec: 60,
-    reverse: { address: activationInboundAddress(env),
-      subject: `NEXORA-ACTIVATE ${reverseCode}`, code: reverseCode },
-    fallbackHint: "没收到邮件先看垃圾箱；链接打不开可用 App 验证码，" +
-      "或反向发信、邀请码、申诉人工激活，不用开魔法" };
+    reverseAvailable: !!env?.EMAIL_INBOUND_WEBHOOK_SECRET,
+    ...(env?.EMAIL_INBOUND_WEBHOOK_SECRET ? { reverse: {
+      address: activationInboundAddress(env),
+      subject: `NEXORA-ACTIVATE ${reverseCode}`,
+      code: reverseCode } } : {}),
+    fallbackHint: mailSent
+      ? "没收到邮件先看垃圾箱；链接打不开可用 App 验证码，不用开魔法"
+      : "账号保存不受邮件影响；邮件暂时没发出去，稍后在" +
+        "设置→账号与安全→验证邮箱重试，不用重新注册" };
 }
 // Back-compat name (formal139 callers): now issues the unified
 // code+link+reverse request for an existing unverified user.
@@ -2066,6 +2146,14 @@ async function claimActivation(env, { token, email, code,
         error: "这个激活请求已经用过了" };
     return { ok: true, row, via: "reverse_mail" };
   }
+  const normalizedCode = normalizeEmailCode(code);
+  // Old 6-digit codes are invalidated, never dual-accepted: the
+  // stored hash may still match a pre-upgrade row, so format is
+  // gated before hashing. Format misses do not burn attempts.
+  if (!/^\d{7}$/.test(normalizedCode))
+    return { ok: false, code: "email_code_invalid_format",
+      status: 400,
+      error: "验证码是7位数字；旧6位验证码已失效，请重新获取" };
   if (row.code_expires_at <= now)
     return { ok: false, code: "email_code_expired", status: 400,
       error: "验证码过期了，重新获取；链接30分钟内仍可用" };
@@ -2073,7 +2161,7 @@ async function claimActivation(env, { token, email, code,
     return { ok: false, code: "email_code_locked", status: 429,
       error: "验证码试太多次了，重新获取或点邮件里的链接" };
   const hash = await credHash(env, "code", fmt.email,
-    String(code || "").trim());
+    normalizedCode);
   if (hash !== row.code_hash) {
     await env.DB.prepare(`UPDATE email_activation_requests
       SET attempts=attempts+1 WHERE id=?`).bind(row.id).run()
@@ -2595,6 +2683,13 @@ const pub = (u, env = {}) => ({ id: u.id, email: u.email, name: u.name, username
   emailGrandfathered: emailGateState(u).grandfathered,
   activated: !!u.activated_at || !!u.email_verified_at,
   activationMethod: u.activation_method || null,
+  minor_mode: u.minor_mode ? 1 : 0,
+  minorMode: !!u.minor_mode,
+  // formal251: own profile-visit authorization + seen baseline.
+  // NULL/absent column = authorized (default 1 backfills rows).
+  showProfileVisit: u.show_profile_visit !== 0,
+  visitorsSeenAt: u.visitors_seen_at || null,
+  minor_source: u.minor_source || null,
   ipLocation: publicIpLocation(u),
   emailGate: emailGateDecision(env, u) });
 // formal188: pub() enrichments (verification fields, email gate,
@@ -2883,23 +2978,29 @@ async function syncProfile(env, user, archive) {
   if ("dmMutualOnly" in st) priv.push(["dm_mutual_only", st.dmMutualOnly === false ? 0 : 1]);
   if ("showLikes" in st) priv.push(["show_likes", st.showLikes === false ? 0 : 1]);
   // formal206/209 relations privacy: following/fans default
-  // public; mutual DEFAULT PRIVATE — only explicit owner opt-in
-  // (showMutualList===true) plus a mutual viewer may see it.
-  // Self always sees all (enforced in relations route).
+  // public. formal251 supersedes formal209 mutual default:
+  // unset (NULL/absent archive key) = VISIBLE to mutual viewers,
+  // only an explicit showMutualList===false hides it (cloud-phone
+  // 223: 小兰 never set it, stats showed 1 mutual, list said
+  // 已隐藏）. Self always sees all (enforced in relations route).
   if ("showFollowingList" in st) priv.push(["show_following", st.showFollowingList === false ? 0 : 1]);
   if ("showFansList" in st) priv.push(["show_fans", st.showFansList === false ? 0 : 1]);
-  if ("showMutualList" in st) priv.push(["show_mutual", st.showMutualList === true ? 1 : 0]);
+  if ("showMutualList" in st) priv.push(["show_mutual", st.showMutualList === false ? 0 : 1]);
+  // formal251: visitor-list authorization, mirrored only when the
+  // archive actually carries the key (old archive never flips it).
+  if ("showProfileVisit" in st) priv.push(["show_profile_visit", st.showProfileVisit === false ? 0 : 1]);
   if (priv.length) {
     for (const col of ["is_private", "dm_mutual_only", "show_likes"])
       try { await env.DB.prepare(
         `ALTER TABLE users ADD COLUMN ${col} INTEGER DEFAULT 0`).run(); }
       catch {}
-    for (const col of ["show_following", "show_fans"])
+    for (const col of ["show_following", "show_fans",
+        "show_profile_visit"])
       try { await env.DB.prepare(
         `ALTER TABLE users ADD COLUMN ${col} INTEGER DEFAULT 1`).run(); }
       catch {}
     try { await env.DB.prepare(
-      `ALTER TABLE users ADD COLUMN show_mutual INTEGER DEFAULT 0`).run(); }
+      `ALTER TABLE users ADD COLUMN show_mutual INTEGER DEFAULT 1`).run(); }
     catch {}
     await env.DB.prepare(
       `UPDATE users SET ${priv.map(([c]) => `${c}=?`).join(",")} WHERE id=?`)
@@ -3104,7 +3205,7 @@ background:#6d4bd8;color:#fff;font-size:16px}button:disabled{opacity:.55}
 <label class="agree"><input type="checkbox" name="agree">
 <span>我已阅读并同意《用户协议》与《隐私政策》</span></label>
 <button id="btn" type="submit">确认激活</button></form>
-<p class="small">链接打不开或已过期也没关系：回到奈索拉 App，用邮件里的6位验证码激活，
+<p class="small">链接打不开或已过期也没关系：回到奈索拉 App，用邮件里的7位验证码激活，
 或用邀请码、反向发信、申诉人工激活。不用开魔法。</p></main>
 <script>
 var q=new URLSearchParams(location.search);
@@ -3130,7 +3231,7 @@ if(qr){
     msg.textContent="激活邮箱："+r.j.emailMasked+"。确认后完成激活。";
     if(!r.j.needsProfile)document.getElementById("profile").hidden=true;
     f.hidden=false;}).catch(function(){
-    msg.textContent="网络有点慢，刷新重试；也可以回 App 用6位验证码激活。";});
+    msg.textContent="网络有点慢，刷新重试；也可以回 App 用7位验证码激活。";});
   f.onsubmit=function(e){e.preventDefault();
     var fd=new FormData(f),btn=document.getElementById("btn");
     btn.disabled=true;msg.textContent="正在激活…";
@@ -3386,14 +3487,23 @@ async function recordAuthAttempt(env, req, email, kind) {
       Date.now()).run();
   } catch {}
 }
-const alreadyRegistered = () => json({ ok: false,
-  code: "email_already_registered",
-  error: "该账号已注册，请直接登录",
+// Anti-enumeration (GPT review + founder delegation): unauthenticated
+// responses never confirm whether an email has an account. Direct
+// registration conflicts, login misses and mail-start requests all
+// use one generic shape; existence guidance lives behind login or
+// in the mailbox itself.
+const registerConflict = () => json({ ok: false,
+  code: "register_conflict",
+  error: "这个邮箱暂时不能新建账号；如果你已有账号，请直接登录或找回密码",
   actions: ["login", "recover"] }, 409);
-const notRegistered = () => json({ ok: false,
-  code: "email_not_registered",
-  error: "该邮箱未注册，去注册",
-  actions: ["register"] }, 404);
+const badCredentials = () => json({ ok: false,
+  code: "bad_credentials",
+  error: "邮箱或密码不对；没账号请注册，忘了密码可以找回",
+  actions: ["register", "recover"] }, 401);
+const acceptedMail = (email, hint) => json({ ok: true,
+  accepted: true, emailMasked: maskEmail(email),
+  codeLength: EMAIL_CODE_LENGTH, codeExpiresInSec: 600,
+  linkExpiresInSec: 1800, cooldownSec: 60, hint });
 async function revokeAllSessions(env, uid) {
   const now = Date.now();
   await env.DB.prepare(`UPDATE sessions SET revoked_at=?
@@ -3442,20 +3552,12 @@ async function handleAccount(req, env, url, ctx) {
     const rg = await authRateGate(env, req, fmt.email, "probe");
     if (rg) return rg;
     await recordAuthAttempt(env, req, fmt.email, "probe");
-    const existing = await env.DB.prepare(
-      "SELECT id FROM users WHERE email=?").bind(fmt.email).first()
-      .catch(() => null);
-    if (existing) return json({ ok: true, existing: true,
-      code: "email_already_registered",
-      error: "该账号已注册，请直接登录",
-      actions: ["login", "recover"] });
     const v = await validateEmailForRegistration(env, body.email,
       { confirmSuggestion: !!body.confirmSuggestion });
     if (!v.ok) return json({ ok: false, ...v },
       v.retryable ? 503 : 400);
-    return json({ ok: true, existing: false,
-      code: "email_not_registered", error: "该邮箱未注册，去注册",
-      actions: ["register"], suggestion: v.suggestion || null });
+    return acceptedMail(v.email,
+      "如果该邮箱可以注册或需要恢复，我们会发送后续指引");
   }
 
   // ---- formal140 activation routes ----
@@ -3468,8 +3570,12 @@ async function handleAccount(req, env, url, ctx) {
     return json({ ok: true, version: EMAIL_VALIDATION_VERSION,
       channels: {
         emailLink: { available: emailSenderConfigured(env) },
-        emailCode: { available: emailSenderConfigured(env) },
-        reverseMail: { available: true,
+        emailCode: { available: emailSenderConfigured(env),
+          length: EMAIL_CODE_LENGTH },
+        directRegister: { available: true,
+          status: "pending_verification_first" },
+        reverseMail: {
+          available: !!env?.EMAIL_INBOUND_WEBHOOK_SECRET,
           address: activationInboundAddress(env) },
         invite: { available: true },
         qr: { available: true },
@@ -3487,9 +3593,103 @@ async function handleAccount(req, env, url, ctx) {
           ["1","true","yes"].includes(String(
             env.EMAIL_MAINLAND_DELIVERY_VERIFIED || "").toLowerCase()),
         graceDays: 7,
-        surfaces: ["publish","comment","danmaku","dm"] },
+        surfaces: ["publish","comment","danmaku","dm","profile",
+          "plaza","groupbuy"] },
       hint: "没收到邮件先看垃圾箱；链接打不开可用验证码、反向发信、" +
         "邀请码或申诉人工激活，不用开魔法" });
+  }
+  if (p === "/api/account/register/direct" && req.method === "POST") {
+    // register-P0 (B先注册后验证): account row + password hash +
+    // session FIRST; verification mail is best-effort after, so a
+    // mail-provider outage can never read as 注册失败. Unverified
+    // = pending_verification: browse/low-risk only, sensitive
+    // surfaces stay email-gated until mailbox proof. Mailbox owner
+    // reclaim (recover/start -> complete) rotates password and
+    // kills sessions, so squatting someone else's email gains no
+    // durable control. Existing-email conflicts use the generic
+    // anti-enumeration response, never an existence confirmation.
+    await ensureEmailVerification(env).catch(() => {});
+    const fmt = validateEmailFormat(body.email);
+    if (!fmt.ok) return json({ ok: false, ...fmt }, 400);
+    const cg = await captchaGate(env, body);
+    if (cg) return cg;
+    const rg = await authRateGate(env, req, fmt.email, "probe");
+    if (rg) return rg;
+    await recordAuthAttempt(env, req, fmt.email, "probe");
+    const existing = await env.DB.prepare(
+      "SELECT id FROM users WHERE email=?").bind(fmt.email).first()
+      .catch(() => null);
+    if (existing) return registerConflict();
+    const v = await validateEmailForRegistration(env, body.email,
+      { confirmSuggestion: !!body.confirmSuggestion });
+    if (!v.ok) return json({ ok: false, ...v },
+      v.retryable ? 503 : 400);
+    const profile = validateProfile(body, v.email);
+    if (!profile.ok) return json(profile, profile.status);
+    if (await usernameTaken(env, profile.username))
+      return json({ ok: false, code: "username_taken",
+        error: "这个奈索拉号被占用了，换一个" }, 409);
+    let u;
+    try {
+      u = await createActivatedUser(env, { email: v.email,
+        username: profile.username, name: profile.name,
+        password: profile.password, method: "register_unverified",
+        verified: false, activated: false });
+    } catch {
+      // Unique race (same email/username concurrently): re-check
+      // and answer the honest conflict, never a bare 500.
+      const again = await env.DB.prepare(
+        "SELECT id FROM users WHERE email=?").bind(v.email).first()
+        .catch(() => null);
+      if (again) return registerConflict();
+      if (await usernameTaken(env, profile.username))
+        return json({ ok: false, code: "username_taken",
+          error: "这个奈索拉号被占用了，换一个" }, 409);
+      return json({ ok: false, code: "register_failed",
+        error: "注册没保存成功，稍后再试；不会重复建号" }, 500);
+    }
+    if (body.minor === true || body.minor === "true") {
+      await env.DB.prepare(`UPDATE users SET minor_mode=1,
+        minor_source='self_declared',is_minor=1 WHERE id=?`)
+        .bind(u.id).run().catch(() => {});
+      u = { ...u, minor_mode: 1, minor_source: "self_declared",
+        is_minor: 1 };
+    }
+    u = await applyKpMinorMode(env, u);
+    let verification = null;
+    try {
+      verification = await issueActivation(env, { email: v.email,
+        userId: u.id, purpose: "verify_existing",
+        ip: ipOf(req), origin: originOf(req, url) });
+    } catch (e) {
+      verification = { ok: false, mailSent: false,
+        mailError: String(e?.message || e) };
+    }
+    await logActivation(env, { email: v.email, userId: u.id,
+      event: "registered_unverified", channel: "direct",
+      detail: verification?.mailSent ? "mail_sent" : "mail_failed",
+      ip: ipOf(req) }).catch(() => {});
+    const graceDeadlineAt = (Number(u.created_at) || Date.now()) +
+      7 * 86400e3;
+    return json({ ...(await sessionResponse(env, u, true, null, req)),
+      accountStatus: "pending_verification",
+      emailSupplementRequired: true, graceDeadlineAt,
+      mailSent: !!verification?.mailSent,
+      mailError: verification?.mailSent ? null
+        : (verification?.mailError || verification?.code || null),
+      verification: verification?.ok ? {
+        codeExpiresInSec: verification.codeExpiresInSec,
+        linkExpiresInSec: verification.linkExpiresInSec,
+        cooldownSec: verification.cooldownSec } : null,
+      capabilities: { browse: true, likeCollect: "low_rate",
+        publish: false, comment: false, danmaku: false,
+        dm: false, dmStranger: false, plaza: "read_only",
+        groupbuy: "read_only", commerce: false, invite: false },
+      hint: verification?.mailSent
+        ? "账号已保存并登录，验证邮件已发：7天内到设置→账号与安全" +
+          "→验证邮箱完成验证，解锁发布/评论/私信/广场发言"
+        : "账号已保存并登录，先浏览没问题；验证邮件暂时没发出去，" +
+          "稍后到设置→账号与安全→验证邮箱重试，不用重新注册" });
   }
   if (p === "/api/account/register/start" && req.method === "POST") {
     await ensureEmailVerification(env).catch(() => {});
@@ -3507,16 +3707,18 @@ async function handleAccount(req, env, url, ctx) {
     const existing = await env.DB.prepare(
       "SELECT id FROM users WHERE email=?").bind(fmt.email).first()
       .catch(() => null);
-    if (existing) return alreadyRegistered();
     const v = await validateEmailForRegistration(env, body.email,
       { confirmSuggestion: !!body.confirmSuggestion });
     if (!v.ok) return json({ ok: false, ...v },
       v.retryable ? 503 : 400);
-    const r = await issueActivation(env, { email: v.email,
-      userId: null, purpose: "register",
-      ip: ipOf(req), origin: originOf(req, url) });
-    return json({ ...r, emailMasked: maskEmail(v.email),
-      existing: false }, r.ok ? 200 : (r.status || 400));
+    if (!existing)
+      await issueActivation(env, { email: v.email,
+        userId: null, purpose: "register",
+        ip: ipOf(req), origin: originOf(req, url) })
+        .catch(() => null);
+    return acceptedMail(v.email,
+      "如果该邮箱可以注册或需要恢复，我们会发送后续指引；" +
+      "请查收邮件（含垃圾箱），7位验证码10分钟内有效");
   }
   if (p === "/api/account/recover/start" && req.method === "POST") {
     await ensureEmailVerification(env).catch(() => {});
@@ -3530,14 +3732,14 @@ async function handleAccount(req, env, url, ctx) {
     const existing = await env.DB.prepare(
       "SELECT id FROM users WHERE email=?").bind(fmt.email).first()
       .catch(() => null);
-    if (!existing) return notRegistered();
-    const r = await issueActivation(env, { email: fmt.email,
-      userId: existing.id, purpose: "password_reset",
-      ip: ipOf(req), origin: originOf(req, url) });
-    return json({ ...r, emailMasked: maskEmail(fmt.email),
-      hint: "找回邮件已发：点链接或输6位验证码后设置新密码；" +
-        "重置成功后所有旧设备会话都会失效" },
-      r.ok ? 200 : (r.status || 400));
+    if (existing)
+      await issueActivation(env, { email: fmt.email,
+        userId: existing.id, purpose: "password_reset",
+        ip: ipOf(req), origin: originOf(req, url) })
+        .catch(() => null);
+    return acceptedMail(fmt.email,
+      "如果该邮箱可以找回，我们会发送后续指引；点邮件链接，" +
+      "或输7位验证码后设置新密码，重置后旧设备全部下线");
   }
   if (p === "/api/account/activate/preview" && req.method === "POST") {
     const r = await previewActivationToken(env, body.token);
@@ -3610,7 +3812,9 @@ async function handleAccount(req, env, url, ctx) {
       if (!u) {
         if (row.purpose === "password_reset")
           throw Object.assign(new Error("gone"),
-            { pub: notRegistered() });
+            { pub: json({ ok: false, code: "activation_failed",
+              error: "激活没完成，请重新获取7位验证码或链接" },
+              400) });
         if (!profile?.username) profile = validateProfile(body, row.email);
         if (!profile.ok) throw Object.assign(
           new Error(profile.error), { pub: profile });
@@ -3663,6 +3867,7 @@ async function handleAccount(req, env, url, ctx) {
       }
       await logActivation(env, { email: row.email, userId: u.id,
         event: "activated", channel: claim.via, ip: ipOf(req) });
+      u = await applyKpMinorMode(env, u); // formal250 register .kp
       return json(await sessionResponse(env, u, created, null, req));
     } catch (e) {
       await unclaimActivation(env, row.id);
@@ -3682,7 +3887,7 @@ async function handleAccount(req, env, url, ctx) {
       .bind(v.email).first().catch(() => null);
     // Invite code proves an invitation, not mailbox ownership.
     // It can never activate/take over an existing row.
-    if (u) return alreadyRegistered();
+    if (u) return registerConflict();
     let profile = validateProfile(body, v.email);
     if (!profile.ok) return json(profile, profile.status);
     if (await usernameTaken(env, profile.username))
@@ -3696,6 +3901,7 @@ async function handleAccount(req, env, url, ctx) {
             username: profile.username, name: profile.name,
             password: profile.password, method: "invite",
             verified: false, activated: false });
+      u = await applyKpMinorMode(env, u); // formal250 invite .kp
       await logActivation(env, { email: v.email, userId: u.id,
         event: "activated", channel: "invite",
         detail: claim.invite.channel, ip: ipOf(req) });
@@ -4116,8 +4322,9 @@ async function handleAccount(req, env, url, ctx) {
     // formal156: login NEVER creates an account. Typing someone
     // else's email + inventing a password used to squat the row
     // whenever mail sending was unconfigured; that path is deleted.
-    // Registered -> password check. Unregistered -> clear guidance
-    // to register. Disclosure sits behind captcha + probe limits.
+    // Registered -> password check. Missing account, disabled
+    // password login and wrong password share one generic 401 so
+    // unauthenticated probes cannot enumerate registered emails.
     const fmt = validateEmailFormat(body.email);
     const email = fmt.ok ? fmt.email
       : String(body.email || "").trim().toLowerCase();
@@ -4144,34 +4351,18 @@ async function handleAccount(req, env, url, ctx) {
           error: "服务器暂时异常，稍后直接重试" }, 503);
       }
     }
-    if (!u) {
-      const rg = await authRateGate(env, req, email, "probe");
-      if (rg) return rg;
-      await recordAuthAttempt(env, req, email, "probe");
-      return notRegistered();
-    }
-    if (isOfficialAiAccount(u))
-      return json({ ok: false,
-        code: "official_password_login_disabled",
-        error: "官方账号不能用密码登录，请用管理员发放的一次性登录码" },
-        403);
-    if (u.password_login_enabled === 0)
-      return json({ ok: false, code: "password_login_disabled",
-        error: "这个账号还没设置密码，用第三方登录，或走找回密码设置" },
-        403);
-    const chk = await verifyPw(pw, u);
-    if (chk.invalid)
-      return json({ ok: false, code: "password_record_invalid",
-        stage: "password_verify",
-        error: "账号密码记录异常，请走找回密码重置",
-        actions: ["recover"] }, 503);
-    if (!chk.ok) {
+    if (!u || isOfficialAiAccount(u) ||
+        u.password_login_enabled === 0) {
       await recordAuthAttempt(env, req, email, "fail");
-      return json({ ok: false, code: "bad_credentials",
-        error: "邮箱或密码不对，忘了密码可以找回",
-        actions: ["recover"] }, 401);
+      return badCredentials();
+    }
+    const chk = await verifyPw(pw, u);
+    if (chk.invalid || !chk.ok) {
+      await recordAuthAttempt(env, req, email, "fail");
+      return badCredentials();
     }
     if (u.banned) return json({ error: "账号已被限制" }, 403);
+    u = await applyKpMinorMode(env, u); // formal250 existing .kp补标
     // formal188 P0: password passed -> token FIRST. Everything
     // after this line (archive load/merge/save, profile sync,
     // pub enrichment, own works, rehash, audit) is degradable
@@ -4232,6 +4423,58 @@ async function handleAccount(req, env, url, ctx) {
       user: pubSafe(fresh || u, env),
       archive: slimArchive, ...works,
       ...(archiveDegraded ? { archiveDegraded: true } : {}) });
+  }
+  // formal250 adult unlock: selfie verified (verified_at) + adult
+  // birthday -> pending request, admin decision recorded. Client
+  // never self-unlocks; approval clears minor_mode + stamps audit.
+  if (p === "/api/account/minor/unlock-request" &&
+      req.method === "POST") {
+    const me = await auth(env, req);
+    if (!me) return json({ error: "未登录" }, 401);
+    if (!me.minor_mode)
+      return json({ ok: true, minor_mode: 0, already: true });
+    if (!me.verified_at)
+      return json({ ok: false, code: "selfie_required",
+        error: "先完成自拍验证，再申请解除未成年人模式" }, 403);
+    { const now = Date.now();
+      await env.DB.prepare(`UPDATE users SET minor_mode=0,is_minor=0,minor_unlocked_at=?,minor_unlock_by='selfie_verified' WHERE id=?`).bind(now, me.id).run();
+      return json({ ok: true, minor_mode: 0, status: "approved", via: "selfie" }); }
+    const birthday = String(body.birthday || "").trim();
+    const born = Date.parse(birthday);
+    const age = Number.isFinite(born)
+      ? (Date.now() - born) / (365.2425 * 864e5) : 0;
+    if (!birthday || age < 18 || age > 120)
+      return json({ ok: false, code: "adult_birthday_required",
+        error: "填成年人生日（满18周岁）后才能申请解除" }, 400);
+    await ensureEmailVerification(env).catch(() => {});
+    const id = "mur-" + hex(crypto.getRandomValues(new Uint8Array(8)));
+    await env.DB.prepare(`INSERT INTO minor_unlock_requests
+      (id,user_id,birthday,status,created_at) VALUES (?,?,?,'pending',?)`)
+      .bind(id, me.id, birthday, Date.now()).run();
+    return json({ ok: true, requestId: id, status: "pending",
+      hint: "已提交审核，审核通过后解除未成年人模式" });
+  }
+  if (p === "/api/admin/minor/unlock-decide" && req.method === "POST") {
+    const me = await auth(env, req);
+    if (!me || !isPrivileged(me))
+      return json({ error: "无权限" }, 403);
+    const requestId = String(body.requestId || "");
+    const approve = body.approve === true;
+    const row = await env.DB.prepare(
+      "SELECT * FROM minor_unlock_requests WHERE id=?")
+      .bind(requestId).first().catch(() => null);
+    if (!row || row.status !== "pending")
+      return json({ ok: false, code: "request_not_pending" }, 404);
+    const now = Date.now();
+    await env.DB.prepare(`UPDATE minor_unlock_requests SET
+      status=?,reviewed_by=?,review_note=?,reviewed_at=? WHERE id=?`)
+      .bind(approve ? "approved" : "rejected", me.id,
+        String(body.note || "").slice(0, 300), now, requestId).run();
+    if (approve)
+      await env.DB.prepare(`UPDATE users SET minor_mode=0,
+        is_minor=0,minor_unlocked_at=?,minor_unlock_by=? WHERE id=?`)
+        .bind(now, me.id, row.user_id).run();
+    return json({ ok: true, status: approve ? "approved" : "rejected" });
   }
   if (p === "/api/account/password/change" && req.method === "POST") {
     const me = await auth(env, req);
@@ -6931,6 +7174,9 @@ async function ensureNotify(env) {
       source TEXT)`,
     `CREATE INDEX IF NOT EXISTS idx_stats_events
       ON stats_events(user_id,at)`,
+    // formal251 profile-visitors window/kind scan.
+    `CREATE INDEX IF NOT EXISTS idx_stats_events_user_kind_at
+      ON stats_events(user_id,kind,at)`,
     `CREATE TABLE IF NOT EXISTS sync_posts(
       id TEXT PRIMARY KEY,user_id TEXT,client_id TEXT,kind TEXT,
       item_key TEXT,text TEXT,color TEXT,reply_to TEXT,
@@ -8672,6 +8918,7 @@ async function handleNotify(req, env, url, ctx) {
       const local = await localOfficialStats(env, authorId);
       if (local) return json({ ok: true, stats: local });
     }
+    await ensureMutualVisibility(env).catch(() => {});
     let user = me;
     if (authorId && authorId !== me.id && authorId !== me.username) {
       user = await env.DB.prepare(
@@ -8713,31 +8960,53 @@ async function handleNotify(req, env, url, ctx) {
     if (user.id !== me.id) {
       delete stats.seedFollowers; delete stats.realFollowers;
       delete stats.fanBase; // base is internal, never shown as people
-      // formal218 privacy: 互关 count only when owner explicitly
-      // opened it (show_mutual=1, default private formal209).
-      // 获赞/关注/粉丝 counts stay public like the benchmark;
-      // the lists behind them keep their own privacy gates.
-      if (user.show_mutual !== 1) delete stats.mutual;
+      // formal251: 互关 count and list share ONE gate — visible
+      // unless explicitly closed (show_mutual=0). Unset/NULL is
+      // visible; the old ===1 gate hid 小兰's count/list while
+      // the relation itself existed (223). Count口径 unchanged.
+      if (!pvMutualVisible(user)) delete stats.mutual;
     }
     return json({ ok: true, stats });
   }
   if (p === "/api/notify/profile-visit" && req.method === "POST") {
     const b = await req.json().catch(() => ({}));
+    await ensureProfileVisitors(env).catch(() => {});
     const target = await env.DB.prepare(
-      "SELECT id FROM users WHERE id=? OR username=? LIMIT 1")
+      `SELECT id,is_minor,minor,guardian_required,minor_mode
+       FROM users WHERE id=? OR username=? LIMIT 1`)
       .bind(String(b.authorId || ""), String(b.authorId || ""))
       .first().catch(() => null);
     if (target && target.id !== me.id) {
+      // formal251 authorization: the amount ALWAYS counts toward
+      // the creator total; an identifiable visit:<id> source is
+      // written only when the visitor authorized display
+      // (show_profile_visit!==0) and NEITHER side is a minor.
+      // Otherwise the source is a daily-rotating anon token
+      // (hash of visitor+host+ET day): dedupes per day like the
+      // identifiable path, never joins back to a person, and a
+      // mid-day toggle either way cannot double-count because
+      // the seen check reads both tokens. Self-visit: not
+      // recorded (target.id!==me.id above, unchanged).
+      const visitor = await env.DB.prepare(
+        `SELECT is_minor,minor,guardian_required,minor_mode,
+                show_profile_visit FROM users WHERE id=? LIMIT 1`)
+        .bind(me.id).first().catch(() => null);
+      const identifiable = !pvIsMinor(visitor || me) &&
+        !pvIsMinor(target) && pvShowVisit(visitor || me);
+      const dayIdx = etDayIdx(Date.now());
+      const anonSource = "anon:" + (await sha256(
+        `pv-anon:${me.id}:${target.id}:${dayIdx}`)).slice(0, 16);
+      const source = identifiable ? `visit:${me.id}` : anonSource;
       // One counted visit per visitor per ET day (anti-refresh刷）.
-      const dayStart = etWallToEpoch(etDayIdx(Date.now()));
+      const dayStart = etWallToEpoch(dayIdx);
       const seen = await env.DB.prepare(
         `SELECT COUNT(*) n FROM stats_events WHERE user_id=?
-         AND kind='profile_visit' AND source=? AND at>=?`)
-        .bind(target.id, `visit:${me.id}`, dayStart).first()
-        .catch(() => ({ n: 0 }));
+         AND kind='profile_visit' AND source IN (?,?) AND at>=?`)
+        .bind(target.id, `visit:${me.id}`, anonSource, dayStart)
+        .first().catch(() => ({ n: 0 }));
       if (!seen?.n)
         await recordEvent(env, target.id, null, "profile_visit", 1,
-          Date.now(), `visit:${me.id}`);
+          Date.now(), source);
     }
     return json({ ok: true });
   }
@@ -9286,6 +9555,8 @@ async function handlePlaza(req, env, url) {
   const me = await authUser(env, req);
   if (!me) return json({ error: "未登录" }, 401);
   if (me.banned) return json({ error: "账号已被限制" }, 403);
+  const plazaGate = emailGateBlocked(env, me, "plaza");
+  if (plazaGate) return json(plazaGate, 403);
   const id = env.PLAZA_ROOM.idFromName("global");
   const headers = new Headers(req.headers);
   headers.set("x-nexora-plaza-name", String(me.name || me.username || "奈索拉用户"));
@@ -10449,30 +10720,40 @@ async function handleSync(req, env, url) {
     const tid = target?.id || accountId;
     // formal206 privacy gate (server-enforced, not client paint):
     // self always; following/fans closed = owner only; mutual
-    // closed = owner + people mutual with the owner.
-    for (const col of ["show_following", "show_fans"])
-      try { await env.DB.prepare(
-        `ALTER TABLE users ADD COLUMN ${col} INTEGER DEFAULT 1`).run(); }
-      catch {}
-    try { await env.DB.prepare(
-      `ALTER TABLE users ADD COLUMN show_mutual INTEGER DEFAULT 0`).run(); }
-    catch {}
+    // visible to mutual viewers unless explicitly closed.
+    // formal251 root cause (223 小兰互关已隐藏 vs stats 1): the
+    // column was added DEFAULT 0 (backfills every existing row
+    // to 0, indistinguishable from explicit off) and the gate
+    // required ===1, so never-set official/existing accounts
+    // read hidden. Now: DEFAULT 1 for new columns, one repair
+    // pass flips legacy 0 -> 1 only where the owner's archive
+    // never carried showMutualList (explicit off keeps its key
+    // and stays 0), and the gate is !==0 everywhere.
+    await ensureMutualVisibility(env).catch(() => {});
+    if (target) target = await env.DB.prepare(
+      "SELECT * FROM users WHERE id=? LIMIT 1").bind(tid)
+      .first().catch(() => target) || target;
     const privacy = {
       following: target?.show_following !== 0,
       fans: target?.show_fans !== 0,
-      mutual: target?.show_mutual === 1, // formal209 default private
+      mutual: pvMutualVisible(target),
     };
     if (target && tid !== me.id) {
       let viewerMutual = false;
       if (kind === "mutual") {
-        const both = await env.DB.prepare(
+        // Both directions checked separately over full identity
+        // aliases (id/username/public_id/duplicate rows). The old
+        // combined COUNT>=2 could pass on two same-direction
+        // alias rows and missed public_id-keyed rows.
+        const [tAliases, mAliases] = await Promise.all([
+          identityAliases(env, target), identityAliases(env, me)]);
+        const dir = async (from, to) => (await env.DB.prepare(
           `SELECT COUNT(*) AS n FROM user_follows
-            WHERE (user_id=? AND account_id IN (?,?))
-               OR (user_id=? AND account_id IN (?,?))`)
-          .bind(me.id, tid, target.username || "",
-            tid, me.id, me.username || "")
-          .first().catch(() => null);
-        viewerMutual = (both?.n || 0) >= 2;
+            WHERE user_id IN (${from.map(() => "?").join(",")})
+              AND account_id IN (${to.map(() => "?").join(",")})`)
+          .bind(...from, ...to).first().catch(() => null))?.n || 0;
+        viewerMutual = (await dir(mAliases, tAliases)) > 0 &&
+          (await dir(tAliases, mAliases)) > 0;
       }
       const hidden = (kind === "following" && !privacy.following) ||
         (kind === "fans" && !privacy.fans) ||
@@ -12129,7 +12410,7 @@ function pubSearchUser(u) {
     role: u.role || null, serverUser: true,
     ipLocation: publicIpLocation(u),
     privacy: { following: u.show_following !== 0,
-      fans: u.show_fans !== 0, mutual: u.show_mutual === 1 },
+      fans: u.show_fans !== 0, mutual: pvMutualVisible(u) },
     ...verificationPublicFields(u) };
 }
 
@@ -12203,6 +12484,7 @@ async function handleUserSearch(req, env, url) {
   // (banned/minor/match/rank), so a broad candidate set is safe.
   // SELECT * tolerates partially-migrated D1 (banned/is_minor may
   // not exist as columns); pubSearchUser whitelists what leaves.
+  await ensureMutualVisibility(env).catch(() => {});
   const rows = (await env.DB.prepare(
     `SELECT * FROM users
       WHERE lower(username) = ? OR public_id = ?
@@ -13071,16 +13353,27 @@ async function handleDm(req, env, url) {
   if (p === "/api/dm/read" && req.method === "POST") {
     const body = await req.json().catch(() => ({}));
     if (!dmIdOk(body.peer)) return json({ error: "peer required" }, 400);
-    const readAt = Date.now();
-    // Upsert: opening a pinned row with no conversation row yet
-    // still records the read time the peer's 已读 state reads.
+    // formal286 throughAt: unread recomputes from messages
+    // created after the client's read watermark, so a message
+    // arriving between thread load and this ack is never
+    // cleared unseen. No throughAt (old client) = read to now.
+    const now = Date.now();
+    const throughAt = Math.min(now,
+      Math.max(0, Number(body.throughAt) || now));
+    const unreadRow = await env.DB.prepare(
+      `SELECT COUNT(*) n FROM dm_messages
+        WHERE sender_id=? AND peer_id=? AND created_at>?`)
+      .bind(body.peer, me.id, throughAt).first().catch(() => null);
+    const unread = Math.max(0, Number(unreadRow?.n) || 0);
     await env.DB.prepare(
       `INSERT INTO dm_conversations(user_id,peer_id,last_text,last_at,
-         unread_count,read_at) VALUES(?,?,NULL,0,0,?)
+         unread_count,read_at) VALUES(?,?,NULL,0,?,?)
        ON CONFLICT(user_id,peer_id) DO UPDATE SET
-         unread_count=0, read_at=excluded.read_at`)
-      .bind(me.id, body.peer, readAt).run();
-    return json({ ok: true, readAt });
+         unread_count=excluded.unread_count,
+         read_at=MAX(COALESCE(dm_conversations.read_at,0),
+           excluded.read_at)`)
+      .bind(me.id, body.peer, unread, throughAt).run();
+    return json({ ok: true, readAt: throughAt, unread });
   }
 
   return json({ error: "not found" }, 404);
@@ -15978,6 +16271,150 @@ async function handleOAuth(req, env, url, deps) {
 }
 
 
+
+// ===== formal251 profile visitors （主页访客 225) =====
+// Creator-center 主页访客 is an amount sum over stats_events
+// kind='profile_visit' (traffic batches + backfill write amounts
+// with no visitor identity; real visits write amount 1 with
+// source visit:<id> or an anon token). The visitors list must
+// reconcile with that number, so ONE owner here derives both:
+//   total30   = min(2850, SUM(amount)) over the creator window
+//               (America/New_York days, creatorWindow(now,30) —
+//               same window/boundary as aggregateEvents, so the
+//               list header and creator 主页访客 cannot drift).
+//   realCount = authorized, deduped real visitors in window
+//               (visit:<id> events merged with profile_likes).
+//   listTotal = max(total30, realCount); fill = listTotal -
+//               realCount community rows from the 3000 seed pool.
+// Reconciliation rule when realCount > total30 (more identified
+// visitors than the capped/amount total): real visitors are
+// NEVER truncated to fit the amount — listTotal grows past
+// total30 and both fields are returned, so pagination rows ==
+// listTotal always and total30 stays the creator口径 number.
+// Founder case (amount 434, few real) fills to exactly 434.
+// Community rows are seed-pool accounts (id seeduser-<idx>,
+// username nx####) returned minimal (name/avatar empty) for the
+// client to enrich via seedUserAccount(idx) — one identity
+// owner, no server/client face mismatch. followsMe for a
+// community row is true ONLY with a real seed_follows row
+// (seed-<idx> or seeduser-<idx>); iFollow reads user_follows
+// under seeduser-<idx>/seed-<idx>/nx####. Community rows are
+// never unread. Minor host: no identifiable rows at all and
+// total30/listTotal/todayCount report 0 for the LIST (creator
+// amount itself is untouched); minor or unauthorized visitors
+// are excluded from rows but their amount still counts (anon
+// source at write time, filter at read time — revoking
+// authorization hides past rows immediately).
+// Unread: at > visitors_seen_at; when never seen (NULL) only
+// visits since start of yesterday ET are unread, so first open
+// does not badge the whole 30 days (founder screenshot: dots on
+// newest rows only). POST /api/profile-visitors/seen stamps now.
+// pv-pure-start (extracted verbatim by the /tmp test harness;
+// depends only on nhash)
+const pvUnit = (str) => nhash(str) / 4294967296;
+const pvIsMinor = (u) => !!(u?.is_minor || u?.minor ||
+  u?.guardian_required || u?.minor_mode);
+const pvShowVisit = (u) => u?.show_profile_visit !== 0;
+const pvMutualVisible = (u) => u?.show_mutual !== 0;
+function pvReconcile(amountTotal, realCount, cap = 2850) {
+  const total30 = Math.min(cap, Math.max(0,
+    Math.floor(Number(amountTotal) || 0)));
+  const real = Math.max(0, Math.floor(Number(realCount) || 0));
+  const listTotal = Math.max(total30, real);
+  return { total30, realCount: real, listTotal,
+    fillCount: listTotal - real };
+}
+// Deterministic community fill: slot s probes forward from
+// hash(hostId+slot+dateBucket) % 3000 without replacement, so
+// the set is stable within one ET day and prefix-stable when
+// fillCount grows. Times spread over [fromAt, anchor] denser
+// recent (age fraction u^1.8); anchor is the current hour
+// bucket carried in the cursor, so pages do not drift.
+function pvFillSeeds(hostId, fillCount, bucket, fromAt, anchor) {
+  const n = Math.min(3000, Math.max(0, Math.floor(fillCount) || 0));
+  const used = new Set(); const out = [];
+  const span = Math.max(0, anchor - fromAt);
+  for (let slot = 0; slot < n; slot++) {
+    let idx = nhash(`${hostId}:visitor:${bucket}:${slot}`) % 3000;
+    while (used.has(idx)) idx = (idx + 1) % 3000;
+    used.add(idx);
+    const u = pvUnit(`${hostId}:visitor-time:${bucket}:${slot}`);
+    const at = Math.min(anchor,
+      fromAt + Math.floor(span * (1 - Math.pow(u, 1.8)) * 0.999));
+    out.push({ seedIndex: idx, at });
+  }
+  return out;
+}
+function pvUnread(at, seenAt, yesterdayStart, community) {
+  if (community || !at) return false;
+  return seenAt ? at > seenAt : at >= yesterdayStart;
+}
+function pvFollowState(iFollow, followsMe) {
+  const a = !!iFollow, b = !!followsMe;
+  return { iFollow: a, followsMe: b, mutual: a && b,
+    state: a && b ? "mutual" : a ? "following"
+      : b ? "follows_me" : "none" };
+}
+// Unread real first, then newest first mixed; id tie-break keeps
+// pagination order total/stable across pages.
+function pvSortVisitors(items) {
+  return items.sort((x, y) =>
+    (y.unread ? 1 : 0) - (x.unread ? 1 : 0) ||
+    (y.at || 0) - (x.at || 0) ||
+    String(x.id).localeCompare(String(y.id)));
+}
+function pvPage(items, offset, pageSize = 50) {
+  const start = Math.max(0, Math.floor(Number(offset) || 0));
+  const page = items.slice(start, start + pageSize);
+  const nextOffset = start + page.length;
+  return { page, nextOffset, hasMore: nextOffset < items.length };
+}
+// pv-pure-end
+const pvEnsuredDbs = new WeakSet();
+async function ensureProfileVisitors(env) {
+  if (!env?.DB || pvEnsuredDbs.has(env.DB)) return;
+  for (const sql of [
+    // DEFAULT 1 backfills existing rows as authorized; only an
+    // explicit archive toggle writes 0. visitors_seen_at NULL =
+    // never opened (yesterday-baseline unread, see pvUnread).
+    "ALTER TABLE users ADD COLUMN show_profile_visit INTEGER DEFAULT 1",
+    "ALTER TABLE users ADD COLUMN visitors_seen_at INTEGER",
+    // Minor/ban columns may be absent on partially-migrated D1;
+    // visitors queries name them, so ensure before selecting.
+    "ALTER TABLE users ADD COLUMN is_minor INTEGER DEFAULT 0",
+    "ALTER TABLE users ADD COLUMN minor INTEGER DEFAULT 0",
+    "ALTER TABLE users ADD COLUMN guardian_required INTEGER DEFAULT 0",
+    "ALTER TABLE users ADD COLUMN minor_mode INTEGER DEFAULT 0",
+    "ALTER TABLE users ADD COLUMN banned INTEGER DEFAULT 0",
+    `CREATE INDEX IF NOT EXISTS idx_stats_events_user_kind_at
+      ON stats_events(user_id,kind,at)`,
+  ]) { try { await env.DB.prepare(sql).run(); } catch {} }
+  pvEnsuredDbs.add(env.DB);
+}
+const mutualEnsuredDbs = new WeakSet();
+async function ensureMutualVisibility(env) {
+  if (!env?.DB || mutualEnsuredDbs.has(env.DB)) return;
+  for (const col of ["show_following", "show_fans"])
+    try { await env.DB.prepare(
+      `ALTER TABLE users ADD COLUMN ${col} INTEGER DEFAULT 1`).run(); }
+    catch {}
+  try { await env.DB.prepare(
+    "ALTER TABLE users ADD COLUMN show_mutual INTEGER DEFAULT 1").run(); }
+  catch {}
+  // Legacy repair (once per isolate): rows backfilled to 0 by
+  // the old DEFAULT 0 whose archive never carried the toggle
+  // were never explicitly closed -> visible. An explicit off
+  // survives because syncProfile only writes 0 when the archive
+  // settings carry showMutualList, and mergeArchive keeps keys.
+  try { await env.DB.prepare(
+    `UPDATE users SET show_mutual=1
+      WHERE COALESCE(show_mutual,0)=0 AND id NOT IN
+        (SELECT user_id FROM account_archives
+          WHERE archive_json LIKE '%"showMutualList"%')`).run(); }
+  catch {}
+  mutualEnsuredDbs.add(env.DB);
+}
+
 // formal243 profile heart-like (max 5/day/visitor/profile) and
 // urge (1/day/visitor/profile), server-counted in D1. Visitors
 // list merges profile_likes with existing profile_visit events so
@@ -16019,14 +16456,178 @@ async function profileLikedTotal(env, target) {
 async function handleProfileSocial(req, env, url) {
   const p = url.pathname;
   if (!["/api/profile-like", "/api/profile-likes/today",
-        "/api/profile-urge", "/api/profile-urge/today"].includes(p))
+        "/api/profile-urge", "/api/profile-urge/today",
+        "/api/profile-visitors",
+        "/api/profile-visitors/seen"].includes(p))
     return null;
   if (req.method === "OPTIONS") return json({ ok: true });
   await ensurePoolTables(env);
+  await ensureNotify(env).catch(() => {});
+  await ensureProfileVisitors(env).catch(() => {});
   const me = await auth(env, req).catch(() => null);
   if (!me) return json({ ok: false, error: "未登录" }, 401);
   const day = shanghaiDay();
   const dayStart = Date.parse(day + "T00:00:00+08:00");
+  if (p === "/api/profile-visitors/seen" && req.method === "POST") {
+    const seenAt = Date.now();
+    await env.DB.prepare(
+      "UPDATE users SET visitors_seen_at=? WHERE id=?")
+      .bind(seenAt, me.id).run().catch(() => {});
+    return json({ ok: true, seenAt, unreadCount: 0 });
+  }
+  if (p === "/api/profile-visitors" && req.method === "GET") {
+    // Self only: the host is always the session user; there is
+    // no target parameter to point at someone else's list.
+    const now = Date.now();
+    const win = creatorWindow(now, 30);
+    const todayStart = etWallToEpoch(win.todayIdx);
+    const yesterdayStart = etWallToEpoch(win.todayIdx - 1);
+    const host = await env.DB.prepare(
+      `SELECT id,username,public_id,is_minor,minor,
+              guardian_required,minor_mode,visitors_seen_at
+       FROM users WHERE id=? LIMIT 1`).bind(me.id).first()
+      .catch(() => null) || me;
+    const base = { ok: true, days: 30, pageSize: 50,
+      timezone: "America/New_York",
+      fromAt: win.fromAt, toAt: now,
+      seenAt: host.visitors_seen_at || null };
+    if (pvIsMinor(host))
+      return json({ ...base, items: [], total30: 0, listTotal: 0,
+        total: 0,
+        realCount: 0, communityCount: 0, todayCount: 0,
+        unreadCount: 0, nextCursor: null, hasMore: false,
+        minor: true });
+    // Cursor v1.<etDayBucket>.<anchorMs>.<offset>; a plain
+    // integer offset is also accepted. A stale day bucket
+    // restarts at 0 (fill set rotates daily) and says so.
+    const hourAnchor = Math.floor(now / 3600e3) * 3600e3;
+    let offset = 0, anchor = hourAnchor, cursorReset = false;
+    const rawCursor = url.searchParams.get("cursor") || "";
+    const cm = /^v1\.(\d+)\.(\d+)\.(\d+)$/.exec(rawCursor);
+    if (cm) {
+      if (Number(cm[1]) === win.todayIdx) {
+        anchor = Math.min(now, Math.max(win.fromAt, Number(cm[2])));
+        offset = Number(cm[3]) || 0;
+      } else cursorReset = true;
+    } else if (/^\d+$/.test(rawCursor)) offset = Number(rawCursor);
+    const sums = await env.DB.prepare(
+      `SELECT COALESCE(SUM(amount),0) total_amount,
+              COALESCE(SUM(CASE WHEN at>=? THEN amount ELSE 0 END),0)
+                today_amount
+       FROM stats_events WHERE user_id=? AND kind='profile_visit'
+         AND at>=? AND at<=?`)
+      .bind(todayStart, me.id, win.fromAt, now).first()
+      .catch(() => null);
+    // Real identified visitors: visit events merged with
+    // profile likes (a liker visited even without a visit row),
+    // deduped by visitor, newest activity wins for `at`.
+    const byVisitor = new Map();
+    const visitRows = (await env.DB.prepare(
+      `SELECT substr(source,7) visitor_id, MAX(at) at
+       FROM stats_events WHERE user_id=? AND kind='profile_visit'
+         AND source LIKE 'visit:%' AND at>=? AND at<=?
+       GROUP BY source`).bind(me.id, win.fromAt, now).all()
+      .catch(() => ({ results: [] }))).results || [];
+    for (const r of visitRows) {
+      if (!r.visitor_id || r.visitor_id === me.id) continue;
+      byVisitor.set(r.visitor_id,
+        { id: r.visitor_id, at: r.at || 0, likeCount: 0 });
+    }
+    const likeRows = (await env.DB.prepare(
+      `SELECT visitor_id, COALESCE(SUM(count),0) like_count,
+              MAX(updated_at) at
+       FROM profile_likes WHERE target_id=? AND updated_at>=?
+       GROUP BY visitor_id`).bind(me.id, win.fromAt).all()
+      .catch(() => ({ results: [] }))).results || [];
+    for (const r of likeRows) {
+      if (!r.visitor_id || r.visitor_id === me.id) continue;
+      const cur = byVisitor.get(r.visitor_id) ||
+        { id: r.visitor_id, at: 0, likeCount: 0 };
+      cur.likeCount = r.like_count || 0;
+      cur.at = Math.max(cur.at, r.at || 0);
+      byVisitor.set(r.visitor_id, cur);
+    }
+    // Authorization/minor/ban filter at read time (revocation
+    // hides past rows at once). Chunked IN: D1 bind limits.
+    const visitorIds = [...byVisitor.keys()];
+    const userById = new Map();
+    for (let i = 0; i < visitorIds.length; i += 50) {
+      const chunk = visitorIds.slice(i, i + 50);
+      const rows = (await env.DB.prepare(
+        `SELECT id,name,username,public_id,avatar,banned,is_minor,
+                minor,guardian_required,minor_mode,show_profile_visit
+         FROM users WHERE id IN (${chunk.map(() => "?").join(",")})`)
+        .bind(...chunk).all().catch(() => ({ results: [] })))
+        .results || [];
+      for (const u of rows) userById.set(u.id, u);
+    }
+    const realVisitors = visitorIds
+      .map((id) => ({ row: byVisitor.get(id), user: userById.get(id) }))
+      .filter(({ user }) => user && !user.banned &&
+        !pvIsMinor(user) && pvShowVisit(user));
+    const { total30, realCount, listTotal, fillCount } =
+      pvReconcile(sums?.total_amount || 0, realVisitors.length,
+        COUNT_CAP);
+    // Follow truth both directions, alias-complete: mine =
+    // user_follows I wrote; theirs = real rows pointing at any
+    // of my aliases; seedFans = seed_follows rows for me.
+    const meAliases = await identityAliases(env, host);
+    const mph = meAliases.map(() => "?").join(",");
+    const mine = new Set(((await env.DB.prepare(
+      `SELECT account_id FROM user_follows WHERE user_id IN (${mph})`)
+      .bind(...meAliases).all().catch(() => ({ results: [] })))
+      .results || []).map((r) => String(r.account_id)));
+    const theyFollowMe = new Set();
+    for (const r of ((await env.DB.prepare(
+      `SELECT f.user_id, u.username, u.public_id FROM user_follows f
+         LEFT JOIN users u ON u.id=f.user_id
+        WHERE f.account_id IN (${mph})`).bind(...meAliases).all()
+      .catch(() => ({ results: [] }))).results || []))
+      for (const v of [r.user_id, r.username, r.public_id])
+        if (v) theyFollowMe.add(String(v));
+    const seedFans = new Set(((await env.DB.prepare(
+      `SELECT seed_id FROM seed_follows WHERE user_id IN (${mph})`)
+      .bind(...meAliases).all().catch(() => ({ results: [] })))
+      .results || []).map((r) => String(r.seed_id)));
+    const seenAt = host.visitors_seen_at || null;
+    const items = realVisitors.map(({ row, user }) => {
+      const keys = [user.id, user.username,
+        user.public_id && String(user.public_id)].filter(Boolean);
+      const follow = pvFollowState(
+        keys.some((k) => mine.has(k)),
+        keys.some((k) => theyFollowMe.has(k)));
+      return { id: user.id, name: user.name || "奈索拉用户",
+        username: user.username || "",
+        publicId: user.public_id || "",
+        avatar: avatarOf(user), at: row.at,
+        likeCount: row.likeCount || 0,
+        ...follow, community: false, seed: false,
+        unread: pvUnread(row.at, seenAt, yesterdayStart, false) };
+    });
+    for (const fill of pvFillSeeds(me.id, fillCount, win.todayIdx,
+        win.fromAt, anchor)) {
+      const i = fill.seedIndex;
+      const username = `nx${String(i).padStart(4, "0")}`;
+      const follow = pvFollowState(
+        mine.has(`seeduser-${i}`) || mine.has(`seed-${i}`) ||
+          mine.has(username),
+        seedFans.has(`seed-${i}`) || seedFans.has(`seeduser-${i}`));
+      items.push({ id: `seeduser-${i}`, seedIndex: i,
+        name: "", username, publicId: "", avatar: "",
+        at: fill.at, likeCount: 0, ...follow,
+        community: true, seed: true, unread: false });
+    }
+    pvSortVisitors(items);
+    const { page, nextOffset, hasMore } = pvPage(items, offset, 50);
+    return json({ ...base, items: page, total30, listTotal,
+      total: listTotal,
+      realCount, communityCount: fillCount,
+      todayCount: Math.max(0, sums?.today_amount || 0),
+      unreadCount: items.filter((x) => x.unread).length,
+      nextCursor: hasMore
+        ? `v1.${win.todayIdx}.${anchor}.${nextOffset}` : null,
+      hasMore, ...(cursorReset ? { cursorReset: true } : {}) });
+  }
   if (p === "/api/profile-like" && req.method === "GET") {
     const target = await resolveProfileTarget(env,
       url.searchParams.get("targetId"));
@@ -16064,18 +16665,35 @@ async function handleProfileSocial(req, env, url) {
       todayCount: row.count, count: row.count, limit: 5, likedTotal });
   }
   if (p === "/api/profile-likes/today" && req.method === "GET") {
+    // formal251: same authorization/minor gate as the visitors
+    // list (endpoint/shape/todayCount unchanged): a visitor who
+    // turned display off, a minor visitor, or any identifiable
+    // row for a minor host never shows here either. todayCount
+    // stays the like-amount sum (anonymous count still counts).
+    const hostRow = await env.DB.prepare(
+      `SELECT is_minor,minor,guardian_required,minor_mode
+       FROM users WHERE id=? LIMIT 1`).bind(me.id).first()
+      .catch(() => null);
+    const hostMinor = pvIsMinor(hostRow || me);
+    const pvCols = `u.id _uid,u.banned,u.is_minor,u.minor,
+              u.guardian_required,u.minor_mode,u.show_profile_visit`;
+    // _uid required: a deleted/unknown visitor cannot prove
+    // authorization or non-minor status, so never identifiable.
+    const pvVisible = (r) => !hostMinor && r.id && r._uid &&
+      !r.banned && !pvIsMinor(r) && pvShowVisit(r);
     const likes = (await env.DB.prepare(
       `SELECT pl.visitor_id id, pl.count, pl.updated_at at,
-              u.name, u.username, u.avatar
+              u.name, u.username, u.avatar, ${pvCols}
        FROM profile_likes pl LEFT JOIN users u ON u.id=pl.visitor_id
        WHERE pl.target_id=? AND pl.day=? ORDER BY pl.updated_at DESC`)
       .bind(me.id, day).all().catch(() => ({ results: [] }))).results || [];
-    const byId = new Map(likes.map(r => [r.id,
+    const byId = new Map(likes.filter(pvVisible).map(r => [r.id,
       { id: r.id, name: r.name || "奈索拉用户", username: r.username || "",
         avatar: r.avatar || "", at: r.at, count: r.count, likes: r.count }]));
     try {
       const visits = (await env.DB.prepare(
-        `SELECT se.source, MAX(se.at) at, u.id, u.name, u.username, u.avatar
+        `SELECT se.source, MAX(se.at) at, u.id, u.name, u.username,
+                u.avatar, ${pvCols}
          FROM stats_events se LEFT JOIN users u
            ON ('visit:' || u.id)=se.source
          WHERE se.user_id=? AND se.kind='profile_visit' AND se.at>=?
@@ -16083,7 +16701,8 @@ async function handleProfileSocial(req, env, url) {
         .bind(me.id, dayStart).all()).results || [];
       for (const v of visits) {
         const vid = v.id || String(v.source || "").replace(/^visit:/, "");
-        if (!vid || vid === me.id || byId.has(vid)) continue;
+        if (!vid || vid === me.id || byId.has(vid) ||
+            !pvVisible({ ...v, id: vid })) continue;
         byId.set(vid, { id: vid, name: v.name || "奈索拉用户",
           username: v.username || "", avatar: v.avatar || "",
           at: v.at, count: 0, likes: 0 });
