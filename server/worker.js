@@ -9195,6 +9195,7 @@ function aiSegmentAt(rec, atSec) {
 // Backfill priority: featured > food-gold > high plays > rest;
 // publish-approve and first-ask enqueue ahead of the long tail.
 function queuePriority({ featured, foodGold, plays, trigger }) {
+  if (trigger === "realtime") return 100;
   if (trigger === "ask") return 90;
   if (trigger === "publish") return 80;
   if (featured) return 70;
@@ -9251,6 +9252,144 @@ async function analysisVisible(env, id, user) {
     return w.status === "approved" && w.visibility === "公开";
   } catch { return true; }
 }
+
+// 271 realtime generation: the work the user just opened jumps the
+// backfill queue entirely. Client captures real frames from the
+// work itself; Workers AI vision describes each frame in-request;
+// the assembled record is cached in D1 like a pipeline record, so
+// the next open reads ready instantly. No frames + no fetchable
+// cover => no invention: enqueue at top priority (100) and answer
+// pending. Speech is NOT transcribed here (no ASR in-request), so
+// spoken stays empty and sources.asr=false says so honestly; the
+// offline pipeline record can later overwrite with full transcript.
+const aiRealtimeLocks = new Map();
+const b64ToBytes = (b64) => {
+  const bin = atob(b64); const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+};
+async function visionDescribe(env, bytes, atSec) {
+  const prompt = `这是视频在${Math.round(atSec)}秒的一帧。` +
+    "只描述画面里真实可见的内容，不要猜测画面外剧情。" +
+    "严格按两行输出：\n画面：主体、动作、场景，中文80字内\n" +
+    "文字：画面中逐字抄下的文字，没有就写无";
+  const run = (model, input) => env.AI.run(model, input);
+  try {
+    let r;
+    try {
+      r = await run("@cf/meta/llama-3.2-11b-vision-instruct",
+        { image: [...bytes], prompt, max_tokens: 256 });
+    } catch (e) {
+      // Meta license gate: one "agree" per account, then retry.
+      if (!/agree|license/i.test(String(e?.message || e))) throw e;
+      await run("@cf/meta/llama-3.2-11b-vision-instruct",
+        { prompt: "agree" });
+      r = await run("@cf/meta/llama-3.2-11b-vision-instruct",
+        { image: [...bytes], prompt, max_tokens: 256 });
+    }
+    return String(r?.response || "").trim();
+  } catch {
+    const r = await run("@cf/llava-hf/llava-1.5-7b-hf",
+      { image: [...bytes], prompt, max_tokens: 256 });
+    return String(r?.description || r?.response || "").trim();
+  }
+}
+const parseVision = (text) => {
+  const visual = (text.match(/画面[:：]\s*(.+)/)?.[1] || text)
+    .replace(/\s+/g, " ").trim().slice(0, 300);
+  let onscreen = (text.match(/文字[:：]\s*(.+)/)?.[1] || "")
+    .replace(/\s+/g, " ").trim().slice(0, 200);
+  if (/^(无|没有|none)$/i.test(onscreen)) onscreen = "";
+  return { visual, onscreen };
+};
+async function realtimeAnalysis(env, b) {
+  const kind = ANALYSIS_KINDS.includes(b.kind) ? b.kind : "video";
+  const dur = Math.max(0, Number(b.duration) || 0);
+  let frames = (Array.isArray(b.frames) ? b.frames : [])
+    .slice(0, 3)
+    .map((f) => ({ t: Math.max(0, Number(f?.t) || 0),
+      dataUrl: String(f?.dataUrl || "") }))
+    .filter((f) => /^data:image\/(jpeg|png);base64,/.test(f.dataUrl) &&
+      f.dataUrl.length < 600000);
+  if (!frames.length && b.coverUrl) {
+    // Server-side cover fetch, own media doors only (no SSRF).
+    try {
+      const u = new URL(String(b.coverUrl));
+      if (/(^|\.)wanglingyouwelcomeyou\.xyz$/.test(u.hostname) &&
+          u.protocol === "https:") {
+        const res = await fetch(u, { signal:
+          AbortSignal.timeout(8000) });
+        if (res.ok) {
+          const buf = new Uint8Array(await res.arrayBuffer());
+          if (buf.length > 1000 && buf.length < 2000000)
+            frames = [{ t: 0, bytes: buf }];
+        }
+      }
+    } catch {}
+  }
+  const title = String(b.title || "").slice(0, 120);
+  const caption = String(b.caption || "").slice(0, 500);
+  if (!frames.length && kind !== "text") return null;
+  let timeline;
+  if (kind === "text") {
+    const text = (caption || title).trim();
+    if (!text) return null;
+    timeline = [{ t0: 0, t1: 0, visual: text.slice(0, 300),
+      spoken: "", onscreen: "" }];
+  } else {
+    if (!env?.AI) return null;
+    const described = await Promise.all(frames.map(async (f) => {
+      const bytes = f.bytes ||
+        b64ToBytes(f.dataUrl.split(",")[1] || "");
+      const text = await visionDescribe(env, bytes, f.t);
+      return { t: f.t, ...parseVision(text) };
+    }));
+    const good = described.filter((d) => d.visual);
+    if (!good.length) return null;
+    timeline = good.map((d, i) => ({
+      t0: Math.floor(d.t),
+      t1: Math.floor(good[i + 1]?.t ?? (dur || d.t + 1)),
+      visual: d.visual, spoken: "", onscreen: d.onscreen }));
+    for (const seg of timeline)
+      if (seg.t1 <= seg.t0) seg.t1 = seg.t0 + 1;
+  }
+  const first = timeline[0].visual;
+  const rec = {
+    workId: b.id, kind, version: ANALYSIS_VERSION, title,
+    durationSec: dur, speech: kind === "video",
+    summary: {
+      oneLine: first.slice(0, 80),
+      full: timeline.map((s) => s.visual).join(" ") +
+        (kind === "video"
+          ? "（实时按画面生成，口播完整转写后台补齐后更新。）" : ""),
+    },
+    timeline,
+    themes: b.topic ? [String(b.topic).slice(0, 30)] : [],
+    highlights: timeline.map((s) => ({ t: s.t0,
+      label: s.visual.slice(0, 24) })),
+    discussion: { clusters: [],
+      note: "评论区还在热身，暂时没有成规模的讨论。" },
+    rewatch: "值得回看的时间点在下面，点一下跳过去。",
+    sources: { frames: timeline.length, asr: false,
+      ocr: "vision", vision: "workers-ai-realtime" },
+    analyzedAt: Date.now(),
+  };
+  if (validateAnalysis(rec)) return null;
+  const now = Date.now();
+  await env.DB.prepare(
+    `INSERT INTO ai_analysis(work_id,version,kind,status,record_json,
+       updated_at) VALUES(?,?,?,'ready',?,?)
+     ON CONFLICT(work_id) DO UPDATE SET version=excluded.version,
+       kind=excluded.kind,status='ready',
+       record_json=excluded.record_json,updated_at=excluded.updated_at`)
+    .bind(rec.workId, rec.version, rec.kind,
+      JSON.stringify(rec), now).run();
+  await env.DB.prepare(
+    "UPDATE ai_analysis_queue SET status='done',updated_at=? WHERE work_id=?")
+    .bind(now, rec.workId).run();
+  return rec;
+}
+
 async function handleAiAnalysis(req, env, url) {
   if (!url.pathname.startsWith("/api/ai/")) return null;
   if (!env?.DB) return json({ error: "db unavailable" }, 503);
@@ -9303,6 +9442,39 @@ async function handleAiAnalysis(req, env, url) {
     await enqueueAnalysis(env, b.id,
       { ...b, trigger: b.trigger === "publish" ? "publish" : "ask" });
     return json({ ok: true, status: "pending" });
+  }
+  // POST /api/ai/analysis/realtime {id,kind,title,caption,topic,
+  // duration,coverUrl,frames:[{t,dataUrl}]} — 271: generate the
+  // opened work NOW (vision in-request), bypassing the queue.
+  if (req.method === "POST" &&
+      url.pathname === "/api/ai/analysis/realtime") {
+    const me = await authUser(env, req);
+    if (!me) return json({ error: "未登录" }, 401);
+    const b = await req.json().catch(() => ({}));
+    if (!aiWorkIdOk(b.id)) return json({ error: "id invalid" }, 400);
+    if (!(await analysisVisible(env, b.id, me)))
+      return json({ error: "作品不存在" }, 404);
+    const row = await env.DB.prepare(
+      "SELECT version,record_json FROM ai_analysis WHERE work_id=? AND status='ready'")
+      .bind(b.id).first();
+    if (row?.record_json) {
+      try { return json({ ok: true, status: "ready",
+        version: row.version, record: JSON.parse(row.record_json) }); }
+      catch {}
+    }
+    if (aiRealtimeLocks.has(b.id))
+      return json({ ok: true, status: "pending",
+        queueStatus: "generating" });
+    aiRealtimeLocks.set(b.id, true);
+    try {
+      const rec = await realtimeAnalysis(env, b).catch(() => null);
+      if (rec) return json({ ok: true, status: "ready",
+        version: rec.version, record: rec });
+    } finally { aiRealtimeLocks.delete(b.id); }
+    await enqueueAnalysis(env, b.id,
+      { ...b, trigger: "realtime" }).catch(() => {});
+    return json({ ok: true, status: "pending",
+      queueStatus: "queued", realtimeFailed: true });
   }
   // Admin: pipeline pulls the queue, uploads finished records.
   if (req.method === "GET" && url.pathname === "/api/ai/admin/queue") {
