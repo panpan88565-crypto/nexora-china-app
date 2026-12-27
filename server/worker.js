@@ -3457,19 +3457,56 @@ async function usernameTaken(env, username, exceptId = null) {
     .catch(() => null);
   return !!r && r.id !== exceptId;
 }
+// 370: public_id was String(now).slice(-8) — a timestamp tail
+// that repeats every ~27.7h and collides with any existing
+// public_id in that window; invite_code=username collides with
+// a prior row whose invite_code kept an old username. Either
+// unique hit killed registration with a bare 500 (founder
+// 2026-12-28 00:53, A001). Random 8-digit public_id + retry
+// with fresh generated fields on generated-field collisions.
+// email/username collisions rethrow untouched: callers own the
+// anti-enumeration conflict responses for those.
+function randomPublicId() {
+  const limit = Math.floor(0x100000000 / 90000000) * 90000000;
+  const buf = new Uint32Array(1);
+  do { crypto.getRandomValues(buf); } while (buf[0] >= limit);
+  return String(10000000 + (buf[0] % 90000000));
+}
 async function createActivatedUser(env, { email, username, name,
     password, method, verified, activated = true, now = Date.now() }) {
   const salt = hex(crypto.getRandomValues(new Uint8Array(16)));
-  const id = "u-" + hex(crypto.getRandomValues(new Uint8Array(6)));
   const pw = password ||
     hex(crypto.getRandomValues(new Uint8Array(24)));
-  await env.DB.prepare(`INSERT INTO users(id,email,name,username,
-    public_id,pw_salt,pw_hash,created_at,invite_code,
-    email_verification_required,email_verified_at,activated_at,
-    activation_method) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-    .bind(id, email, name, username, String(now).slice(-8), salt,
-      await hashPw(pw, salt), now, username, verified ? 0 : 1,
-      verified ? now : null, activated ? now : null, method).run();
+  const pwHash = await hashPw(pw, salt);
+  let id = "u-" + hex(crypto.getRandomValues(new Uint8Array(6)));
+  let publicId = randomPublicId();
+  let inviteCode = username;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await env.DB.prepare(`INSERT INTO users(id,email,name,username,
+        public_id,pw_salt,pw_hash,created_at,invite_code,
+        email_verification_required,email_verified_at,activated_at,
+        activation_method) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+        .bind(id, email, name, username, publicId, salt, pwHash, now,
+          inviteCode, verified ? 0 : 1, verified ? now : null,
+          activated ? now : null, method).run();
+      break;
+    } catch (e) {
+      const msg = String(e?.message || e);
+      const col = /UNIQUE constraint failed:\s*users\.(\w+)/i
+        .exec(msg)?.[1]?.toLowerCase();
+      const generated = col === "id" || col === "public_id" ||
+        col === "invite_code" ||
+        (!col && /UNIQUE constraint failed/i.test(msg));
+      if (!generated || attempt >= 5) throw e;
+      if (!col || col === "id")
+        id = "u-" + hex(crypto.getRandomValues(new Uint8Array(6)));
+      if (!col || col === "public_id") publicId = randomPublicId();
+      if (!col || col === "invite_code")
+        inviteCode = `${username}-${hex(
+          crypto.getRandomValues(new Uint8Array(2)))}`;
+    }
+  }
   return env.DB.prepare("SELECT * FROM users WHERE id=?").bind(id).first();
 }
 async function sessionResponse(env, u, created, archive = null,
@@ -3980,7 +4017,14 @@ async function handleAccount(req, env, url, ctx) {
         username: profile.username, name: profile.name,
         password: profile.password, method: "register_unverified",
         verified: false, activated: false });
-    } catch {
+    } catch (e) {
+      // 370: log the real failure (domain only, never password
+      // or full email) — the generic client error below stays
+      // anti-enumeration, but Cloudflare logs must be able to
+      // tell a unique collision from a D1 outage.
+      console.error("register/direct create failed",
+        String(e?.message || e).slice(0, 300),
+        "domain=" + (v.email.split("@")[1] || ""));
       // Unique race (same email/username concurrently): re-check
       // and answer the honest conflict, never a bare 500.
       const again = await env.DB.prepare(
