@@ -1954,27 +1954,45 @@ const emailDomainOf = (email) =>
   String(email || "").split("@")[1]?.toLowerCase() || "";
 const isMainlandEmail = (email) =>
   MAINLAND_EMAIL_DOMAINS.has(emailDomainOf(email));
-// 332 (founder 1+3, point 2): mainland mailbox domains go ONLY
-// through the cn webhook (rate-limited, anti-封控 routing) —
-// never Resend/generic webhook as a silent fallback. cn webhook
-// unconfigured = honest mailSent:false for mainland addresses.
-// Non-mainland: Resend first, then the generic webhook.
+// 368 (founder 2026-12-27: 随机验证码引导注册 + 服务器衔接):
+// Resend domain wanglingyouwelcomeyou.xyz is Verified and a test
+// mail was Delivered to a QQ mailbox (21:37 CST, founder-confirmed
+// receipt), so the old cn-webhook-only mainland block is deleted.
+// Routing single owner: mainland prefers the cn webhook when one
+// is configured (anti-封控), otherwise Resend; non-mainland Resend
+// first, then the generic webhook. Existing guards stay the only
+// throttle layer: per-email 5/h + 60s cooldown, per-mainland-
+// domain 200/h, Resend 90/day cap with register pause at 80%.
+// Emergency brake without a code deploy: set var
+// EMAIL_MAINLAND_RESEND_DISABLED=1 to stop mainland-via-Resend
+// (cn webhook, if configured, still serves mainland).
+// EMAIL_FROM defaults to the verified domain sender below; only
+// RESEND_API_KEY (secret) must be injected to go live.
+const EMAIL_FROM_DEFAULT =
+  "Nexora <noreply@wanglingyouwelcomeyou.xyz>";
+const emailFrom = (env) => env?.EMAIL_FROM || EMAIL_FROM_DEFAULT;
+const resendConfigured = (env) => !!env?.RESEND_API_KEY;
 function selectEmailProvider(env, email) {
   const mainland = isMainlandEmail(email);
   if (env?.EMAIL_SEND_IMPL) return { name: "test", mainland };
-  if (mainland)
-    return { name: env?.EMAIL_CN_SEND_WEBHOOK_URL
-      ? "cn-webhook" : null, mainland };
-  if (env?.RESEND_API_KEY && env?.EMAIL_FROM)
+  if (mainland && env?.EMAIL_CN_SEND_WEBHOOK_URL)
+    return { name: "cn-webhook", mainland };
+  if (resendConfigured(env) && !(mainland &&
+      String(env?.EMAIL_MAINLAND_RESEND_DISABLED || "") === "1"))
     return { name: "resend", mainland };
-  if (env?.EMAIL_SEND_WEBHOOK_URL) return { name: "webhook", mainland };
+  if (!mainland && env?.EMAIL_SEND_WEBHOOK_URL)
+    return { name: "webhook", mainland };
   return { name: null, mainland };
 }
 function emailSenderConfigured(env) {
-  return !!(env?.EMAIL_SEND_IMPL ||
-    (env?.RESEND_API_KEY && env?.EMAIL_FROM) ||
+  return !!(env?.EMAIL_SEND_IMPL || resendConfigured(env) ||
     env?.EMAIL_SEND_WEBHOOK_URL || env?.EMAIL_CN_SEND_WEBHOOK_URL);
 }
+// Channel availability for activation-config, derived from the
+// same selectEmailProvider owner (no second routing table).
+const mailChannelAvailable = (env, mainland) =>
+  !!selectEmailProvider(env,
+    mainland ? "probe@qq.com" : "probe@gmail.com").name;
 // 332 Resend daily-quota guard: free tier is ~100/day; default
 // cap 90 (RESEND_DAILY_CAP overrides) counted in D1
 // email_send_quota by UTC day, incremented only on a successful
@@ -2082,10 +2100,14 @@ async function deliverMail(env, email, subject, lines, extra = {}) {
     const r = await fetch("https://api.resend.com/emails", {
       method: "POST",
       headers: { authorization: `Bearer ${env.RESEND_API_KEY}`,
-        "content-type": "application/json" },
-      body: JSON.stringify({ from: env.EMAIL_FROM, to: [email],
+        "content-type": "application/json",
+        // One activation request = one Resend send, even if the
+        // caller retries inside Resend's idempotency window.
+        ...(extra.idempotencyKey
+          ? { "idempotency-key": extra.idempotencyKey } : {}) },
+      body: JSON.stringify({ from: emailFrom(env), to: [email],
         subject, text, html }) });
-    if (!r.ok) throw new Error("resend_send_failed");
+    if (!r.ok) throw new Error(`resend_send_failed_${r.status}`);
     await recordResendSend(env);
     return true;
   }
@@ -2098,12 +2120,12 @@ async function deliverMail(env, email, subject, lines, extra = {}) {
     headers: { "content-type": "application/json",
       ...(secret ? { authorization: `Bearer ${secret}` } : {}) },
     body: JSON.stringify({ from: (cn && env.EMAIL_CN_FROM) ||
-      env.EMAIL_FROM || null, to: email, subject, text, html }) });
+      emailFrom(env), to: email, subject, text, html }) });
   if (!r.ok) throw new Error("webhook_send_failed");
   return true;
 }
 async function sendActivationMail(env, email, { code, links,
-    reverseCode, purpose = "" }) {
+    reverseCode, purpose = "", idempotencyKey = "" }) {
   const lines = [
     "你好，这是奈索拉的账号激活邮件。",
     "",
@@ -2120,7 +2142,7 @@ async function sendActivationMail(env, email, { code, links,
     "不是你本人操作请忽略。不要把验证码和链接告诉任何人。",
   ];
   return deliverMail(env, email, "奈索拉账号激活", lines,
-    { code, links, reverseCode, purpose });
+    { code, links, reverseCode, purpose, idempotencyKey });
 }
 // formal156 security notices (new device / email changed / password
 // reset done). Best-effort: caller logs failure, never blocks login.
@@ -2220,7 +2242,7 @@ async function issueActivation(env, { email, userId = null,
   let mailSent = false, mailError = null;
   try {
     await sendActivationMail(env, email,
-      { code, links, reverseCode, purpose });
+      { code, links, reverseCode, purpose, idempotencyKey: id });
     mailSent = true;
   } catch (e) { mailError = String(e?.message || e); }
   await logActivation(env, { email, userId, event: "issued",
@@ -3798,17 +3820,11 @@ async function handleAccount(req, env, url, ctx) {
     return json({ ok: true, version: EMAIL_VALIDATION_VERSION,
       channels: {
         emailLink: { available: emailSenderConfigured(env),
-          mainlandAvailable: !!(env?.EMAIL_SEND_IMPL ||
-            env?.EMAIL_CN_SEND_WEBHOOK_URL),
-          internationalAvailable: !!(env?.EMAIL_SEND_IMPL ||
-            (env?.RESEND_API_KEY && env?.EMAIL_FROM) ||
-            env?.EMAIL_SEND_WEBHOOK_URL) },
+          mainlandAvailable: mailChannelAvailable(env, true),
+          internationalAvailable: mailChannelAvailable(env, false) },
         emailCode: { available: emailSenderConfigured(env),
-          mainlandAvailable: !!(env?.EMAIL_SEND_IMPL ||
-            env?.EMAIL_CN_SEND_WEBHOOK_URL),
-          internationalAvailable: !!(env?.EMAIL_SEND_IMPL ||
-            (env?.RESEND_API_KEY && env?.EMAIL_FROM) ||
-            env?.EMAIL_SEND_WEBHOOK_URL),
+          mainlandAvailable: mailChannelAvailable(env, true),
+          internationalAvailable: mailChannelAvailable(env, false),
           length: EMAIL_CODE_LENGTH },
         directRegister: { available: true,
           status: "pending_verification_first" },
@@ -7778,7 +7794,8 @@ async function notify(env, { userId, type, actor, work,
 // that exist. Follower setting notifyFriendWork=false in their
 // archived settings skips; blocks either way skip. Cap 500.
 async function notifyFriendWork(env, work) {
-  if (!work?.id || !work.user_id || work.visibility === "仅自己")
+  if (!work?.id || !work.user_id || work.visibility === "仅自己" ||
+      work.visibility === "主页搜索") // 367 no push fan-out
     return 0;
   const author = await env.DB.prepare(
     "SELECT id,name,username,region FROM users WHERE id=?")
@@ -7889,6 +7906,8 @@ function poolStateLabel({ status = "approved",
   if (status === "review") return "审核中 · 还没进推流";
   if (status === "rejected") return "未通过 · 不推流";
   if (status === "uploading") return "上传未完成 · 不推流";
+  if (visibility === "主页搜索")
+    return "主页和搜索可见 · 不进推荐";
   if (visibility && visibility !== "公开" || state === "private")
     return "已私密 · 推流暂停";
   if (state === "stopped") return "已停推 · 数据没过这一池";
@@ -7917,14 +7936,41 @@ async function setWorkVisibility(env, work, visibility,
     "SELECT level,state FROM work_stats WHERE work_id=?")
     .bind(work.id).first().catch(() => null);
   let state = s?.state || "", resumed = false;
-  if (visibility !== "公开") {
+  if (visibility === "主页搜索") {
+    // 367 founder: profile+search only, never recommend, but random
+    // like/collect/share/heat counts. Seed once deterministically
+    // (same skewed ranges as client seed counts); real counts are
+    // never overwritten, state never 'pushing' so settleDue (which
+    // also filters visibility='公开') cannot push it.
+    const h = nhash(work.id);
+    const like = 8 + (h % 713);
+    const collect = Math.max(1, Math.round(like * (0.08 + (h % 31) / 100)));
+    const share = Math.max(1, Math.round(like * (0.04 + (h % 27) / 100)));
+    const comment = Math.max(1, Math.round(like * (0.03 + (h % 14) / 100)));
+    const heat = heatFromCounts({ like, collect, share, comment,
+      danmaku: 0 }, !!work.featured);
+    await env.DB.prepare(
+      `INSERT INTO work_stats(work_id,user_id,level,state,likes,
+       comments,collects,shares,heat,created_at,updated_at)
+       VALUES(?,?,0,'profile_search',?,?,?,?,?,?,?)
+       ON CONFLICT(work_id) DO UPDATE SET state='profile_search',
+       likes=CASE WHEN work_stats.likes>0 THEN work_stats.likes ELSE excluded.likes END,
+       comments=CASE WHEN work_stats.comments>0 THEN work_stats.comments ELSE excluded.comments END,
+       collects=CASE WHEN work_stats.collects>0 THEN work_stats.collects ELSE excluded.collects END,
+       shares=CASE WHEN work_stats.shares>0 THEN work_stats.shares ELSE excluded.shares END,
+       heat=CASE WHEN work_stats.heat>0 THEN work_stats.heat ELSE excluded.heat END,
+       updated_at=excluded.updated_at`)
+      .bind(work.id, work.user_id, like, comment, collect, share,
+        heat, now, now).run();
+    state = "profile_search";
+  } else if (visibility !== "公开") {
     if (state === "pushing") {
       await env.DB.prepare(
         "UPDATE work_stats SET state='private',updated_at=? WHERE work_id=?")
         .bind(now, work.id).run();
       state = "private";
     }
-  } else if (state === "private") {
+  } else if (state === "private" || state === "profile_search") {
     await env.DB.prepare(
       `UPDATE work_stats SET state='pushing',next_batch_at=?,
        updated_at=? WHERE work_id=?`)
@@ -12989,6 +13035,39 @@ async function handleUserSearch(req, env, url) {
     return searchJson({ ok: true, query: q, items,
       total: items.length });
   }
+  // 367 GET /api/search/works?q=松鼠 — approved 公开 + 主页搜索
+  // works only; recommend/following/featured/music/traffic keep
+  // visibility='公开' so 主页搜索 never enters any push surface.
+  if (url.pathname === "/api/search/works") {
+    if (req.method === "OPTIONS") return searchJson({ ok: true });
+    if (req.method !== "GET")
+      return searchJson({ ok: false, error: "method" }, 405);
+    const q = String(url.searchParams.get("q") || "").trim().slice(0, 40);
+    if (!q || !env?.DB) return searchJson({ ok: true, query: q, works: [] });
+    const verdict = checkText({ surface: "search", text: q });
+    if (verdict.verdict === "block" || verdict.verdict === "suspect")
+      return searchJson({ ok: true, query: q, works: [],
+        code: "query_blocked" });
+    const limit = Math.max(1, Math.min(50,
+      Number(url.searchParams.get("limit")) || 30));
+    const like = `%${likeEscape(q.toLowerCase())}%`;
+    const rows = (await env.DB.prepare(
+      `SELECT ${WORK_COLS} ${WORK_JOIN}
+       WHERE w.status='approved'
+         AND w.visibility IN ('公开','主页搜索')
+         AND (w.expires_at IS NULL OR w.expires_at>?)
+         AND (lower(w.title) LIKE ? ESCAPE '\\'
+           OR lower(COALESCE(w.topic,'')) LIKE ? ESCAPE '\\'
+           OR lower(COALESCE(w.tags,'')) LIKE ? ESCAPE '\\'
+           OR lower(COALESCE(w.desc,'')) LIKE ? ESCAPE '\\'
+           OR lower(u.name) LIKE ? ESCAPE '\\'
+           OR lower(u.username) LIKE ? ESCAPE '\\')
+       ORDER BY w.created_at DESC LIMIT ?`)
+      .bind(Date.now(), like, like, like, like, like, like, limit)
+      .all().catch(() => ({ results: [] }))).results || [];
+    return searchJson({ ok: true, query: q,
+      works: rows.map(workRow), total: rows.length });
+  }
   if (url.pathname !== "/api/search/users") return null;
   if (req.method === "OPTIONS") return searchJson({ ok: true });
   if (req.method !== "GET") return searchJson({ ok: false, error: "method" }, 405);
@@ -14308,6 +14387,7 @@ const workRow = (r) => {
       official_badge_label: r.author_official_label }),
     featured: !!r.featured, status: r.status || "approved",
     visibility: r.visibility || "公开",
+    profileSearchOnly: r.visibility === "主页搜索", // 367
     kind, mediaType: r.media_type || "",
     videoUrl: kind === "video" ? mediaUrls[0] || "" : "",
     mediaUrl: mediaUrls[0] || "", mediaUrls,
@@ -14473,7 +14553,8 @@ async function handlePublish(req, env, url, fetchImpl, ctx) {
     scheduleTrafficMaintenance(env, ctx);
     const rows = await env.DB.prepare(
       `SELECT ${WORK_COLS} ${WORK_JOIN}
-       WHERE w.status='approved' AND w.visibility='公开'
+       WHERE w.status='approved'
+         AND w.visibility IN ('公开','主页搜索')
          AND (w.expires_at IS NULL OR w.expires_at>?)
          AND (u.username=? OR u.id=?)
        ORDER BY w.pinned DESC,w.created_at DESC LIMIT 200`)
@@ -14744,10 +14825,10 @@ async function handlePublish(req, env, url, fetchImpl, ctx) {
   const visM = p.match(/^\/api\/publish\/([\w-]+)\/visibility$/);
   if (visM && req.method === "POST") {
     const b = await req.json().catch(() => ({}));
-    const visibility = b.visibility === "仅自己" ? "仅自己"
-      : b.visibility === "公开" ? "公开" : null;
+    const visibility = ["仅自己", "公开", "主页搜索"]
+      .includes(b.visibility) ? b.visibility : null;
     if (!visibility)
-      return json({ error: "visibility 只能是公开或仅自己" }, 400);
+      return json({ error: "visibility 只能是公开、主页搜索或仅自己" }, 400);
     const work = await env.DB.prepare(
       "SELECT * FROM user_works WHERE id=? AND user_id=?")
       .bind(visM[1], me.id).first();
