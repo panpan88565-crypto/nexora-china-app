@@ -2926,7 +2926,13 @@ function createOfficialVerificationHandler({ authUser } = {}) {
 const enc = new TextEncoder();
 const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, "0")).join("");
 const sha256 = async s => hex(await crypto.subtle.digest("SHA-256", enc.encode(s)));
-const PW_ITERATIONS = 600000; // OWASP PBKDF2-HMAC-SHA256 floor
+// 372: Workers WebCrypto caps PBKDF2 at 100,000 iterations;
+// deriveBits above that throws NotSupportedError in production
+// (Node/local tests do not enforce it). 600,000 here made every
+// hashPw throw before the users INSERT, so self-service
+// registration always 500'd and no row was written. 100,000 is
+// the platform maximum; stored format carries the count.
+const PW_ITERATIONS = 100000;
 async function pbkdf2(pw, salt, iterations) {
   const key = await crypto.subtle.importKey("raw", enc.encode(pw), "PBKDF2", false, ["deriveBits"]);
   return hex(await crypto.subtle.deriveBits(
@@ -2965,7 +2971,7 @@ async function verifyPw(pw, u) {
     return { ...PW_RECORD_INVALID };
   } else want = stored.toLowerCase();
   if (!Number.isSafeInteger(iterations) ||
-      iterations < 10000 || iterations > 1200000)
+      iterations < 10000 || iterations > PW_ITERATIONS)
     return { ...PW_RECORD_INVALID };
   try {
     return { ok: timingSafeEqStr(
@@ -3489,7 +3495,7 @@ async function createActivatedUser(env, { email, username, name,
         activation_method) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`)
         .bind(id, email, name, username, publicId, salt, pwHash, now,
           inviteCode, verified ? 0 : 1, verified ? now : null,
-          activated ? now : null, method).run();
+          activated ? now : null, method ?? null).run();
       break;
     } catch (e) {
       const msg = String(e?.message || e);
@@ -4823,7 +4829,7 @@ async function handleAccount(req, env, url, ctx) {
         stage: "session_issue",
         error: "登录会话创建失败，稍后直接重试" }, 503);
     }
-    if (chk.legacy) { // transparent PBKDF2 100k -> 600k upgrade
+    if (chk.legacy) { // transparent PBKDF2 upgrade to current count
       const rehashP = (async () => {
         const salt = hex(crypto.getRandomValues(new Uint8Array(16)));
         await env.DB.prepare(
