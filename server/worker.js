@@ -3810,39 +3810,58 @@ async function captchaGate(env, body) {
     `${captchaPepper(env)}:captcha:${answer}:${exp}:${nonce}`);
   return timingSafeEqStr(want, mac) ? null : fail();
 }
-// Probe = existence disclosure (check/register/recover/login-unknown).
-// Fail = wrong password/code. Both DB-backed (isolate memory resets
-// must not reset the lockout), keyed by hashed IP + hashed email.
+// Probe = a response that actually discloses existence
+// (register_conflict / username_taken). 371: generic responses
+// (email/check, register/start, recover/start acceptedMail),
+// successful registration, server 500s and format/captcha
+// errors are NOT probes and must never be recorded — recording
+// every register attempt meant our own 500s locked the founder
+// out. Fail = wrong password/code. Both DB-backed (isolate
+// memory resets must not reset the lockout), keyed by hashed
+// IP + hashed email.
 async function authRateGate(env, req, email, kind) {
   await ensureAuthSecurity(env).catch(() => {});
   const now = Date.now();
   const ipHash = await sha256("ip:" + ipOf(req));
   const emailHash = email
     ? await sha256("email:" + email.toLowerCase()) : null;
-  const count = async (col, val, kinds, since) => {
+  // Seconds until this key drops below its limit (0 = not
+  // locked): the (n-limit+1)-th oldest record in the window
+  // must age out, so retryAfter is real, not the full window.
+  const retryFor = async (col, val, kinds, windowMs, limit) => {
     if (!val) return 0;
+    const since = now - windowMs;
     const r = await env.DB.prepare(
       `SELECT COUNT(*) n FROM auth_attempts WHERE ${col}=?
        AND kind IN (${kinds.map(() => "?").join(",")})
        AND created_at>?`).bind(val, ...kinds, since)
       .first().catch(() => ({ n: 0 }));
-    return r?.n || 0;
+    const n = r?.n || 0;
+    if (n < limit) return 0;
+    const row = await env.DB.prepare(
+      `SELECT created_at FROM auth_attempts WHERE ${col}=?
+       AND kind IN (${kinds.map(() => "?").join(",")})
+       AND created_at>? ORDER BY created_at ASC
+       LIMIT 1 OFFSET ?`).bind(val, ...kinds, since, n - limit)
+      .first().catch(() => null);
+    const unlockAt = (Number(row?.created_at) || now) + windowMs;
+    return Math.max(1, Math.ceil((unlockAt - now) / 1000));
   };
   const locked = (retryAfterSec) => json({ ok: false,
     code: "auth_rate_limited", retryAfterSec,
-    error: "尝试太多次了，先等一会儿再试" }, 429);
-  if (kind === "probe") {
-    if (await count("ip_hash", ipHash, ["probe"], now - 3600e3) >= 30)
-      return locked(3600);
-    if (await count("email_hash", emailHash, ["probe"],
-        now - 3600e3) >= 10) return locked(3600);
-  } else {
-    if (await count("ip_hash", ipHash, ["fail"], now - 900e3) >= 20)
-      return locked(900);
-    if (await count("email_hash", emailHash, ["fail"],
-        now - 900e3) >= 8) return locked(900);
-  }
-  return null;
+    error: "尝试太多次了，约 " +
+      Math.max(1, Math.ceil(retryAfterSec / 60)) +
+      " 分钟后再试" }, 429);
+  const retry = kind === "probe"
+    ? Math.max(
+        await retryFor("ip_hash", ipHash, ["probe"], 3600e3, 30),
+        await retryFor("email_hash", emailHash, ["probe"],
+          3600e3, 10))
+    : Math.max(
+        await retryFor("ip_hash", ipHash, ["fail"], 900e3, 20),
+        await retryFor("email_hash", emailHash, ["fail"],
+          900e3, 8));
+  return retry > 0 ? locked(retry) : null;
 }
 async function recordAuthAttempt(env, req, email, kind) {
   try {
@@ -3920,13 +3939,14 @@ async function handleAccount(req, env, url, ctx) {
   if (p === "/api/account/email/check" && req.method === "POST") {
     const fmt = validateEmailFormat(body.email);
     if (!fmt.ok) return json({ ok: false, ...fmt }, 400);
-    // Existence disclosure only after captcha + probe limits, and
-    // the answer carries no nickname/avatar/handle whatsoever.
+    // The answer is generic (acceptedMail) whether or not the
+    // account exists and carries no nickname/avatar/handle, so
+    // it discloses nothing: 371 records no probe here (the gate
+    // still applies to records fed by real conflict probes).
     const cg = await captchaGate(env, body);
     if (cg) return cg;
     const rg = await authRateGate(env, req, fmt.email, "probe");
     if (rg) return rg;
-    await recordAuthAttempt(env, req, fmt.email, "probe");
     const v = await validateEmailForRegistration(env, body.email,
       { confirmSuggestion: !!body.confirmSuggestion });
     if (!v.ok) return json({ ok: false, ...v },
@@ -3997,20 +4017,28 @@ async function handleAccount(req, env, url, ctx) {
     if (cg) return cg;
     const rg = await authRateGate(env, req, fmt.email, "probe");
     if (rg) return rg;
-    await recordAuthAttempt(env, req, fmt.email, "probe");
+    // 371: only existence-disclosing answers below record a
+    // probe. Success, our own 500, format/captcha/validation
+    // errors record nothing, so a server bug can no longer
+    // rate-lock the person retrying registration.
     const existing = await env.DB.prepare(
       "SELECT id FROM users WHERE email=?").bind(fmt.email).first()
       .catch(() => null);
-    if (existing) return registerConflict();
+    if (existing) {
+      await recordAuthAttempt(env, req, fmt.email, "probe");
+      return registerConflict();
+    }
     const v = await validateEmailForRegistration(env, body.email,
       { confirmSuggestion: !!body.confirmSuggestion });
     if (!v.ok) return json({ ok: false, ...v },
       v.retryable ? 503 : 400);
     const profile = validateProfile(body, v.email);
     if (!profile.ok) return json(profile, profile.status);
-    if (await usernameTaken(env, profile.username))
+    if (await usernameTaken(env, profile.username)) {
+      await recordAuthAttempt(env, req, fmt.email, "probe");
       return json({ ok: false, code: "username_taken",
         error: "这个奈索拉号被占用了，换一个" }, 409);
+    }
     let u;
     try {
       u = await createActivatedUser(env, { email: v.email,
@@ -4030,10 +4058,15 @@ async function handleAccount(req, env, url, ctx) {
       const again = await env.DB.prepare(
         "SELECT id FROM users WHERE email=?").bind(v.email).first()
         .catch(() => null);
-      if (again) return registerConflict();
-      if (await usernameTaken(env, profile.username))
+      if (again) {
+        await recordAuthAttempt(env, req, fmt.email, "probe");
+        return registerConflict();
+      }
+      if (await usernameTaken(env, profile.username)) {
+        await recordAuthAttempt(env, req, fmt.email, "probe");
         return json({ ok: false, code: "username_taken",
           error: "这个奈索拉号被占用了，换一个" }, 409);
+      }
       return json({ ok: false, code: "register_failed",
         error: "注册没保存成功，稍后再试；不会重复建号" }, 500);
     }
@@ -4095,7 +4128,10 @@ async function handleAccount(req, env, url, ctx) {
     if (cg) return cg;
     const rg = await authRateGate(env, req, fmt.email, "probe");
     if (rg) return rg;
-    await recordAuthAttempt(env, req, fmt.email, "probe");
+    // 371: generic acceptedMail below discloses nothing, so no
+    // probe is recorded (mail abuse stays bounded by the 60s
+    // per-email cooldown + provider daily caps in
+    // issueActivation).
     // Registered (verified or not): stop here. No registration
     // code is issued and no password may be set — login, or
     // recover (mailbox proof + password rotation) if it is yours
@@ -4132,7 +4168,9 @@ async function handleAccount(req, env, url, ctx) {
     if (cg) return cg;
     const rg = await authRateGate(env, req, fmt.email, "probe");
     if (rg) return rg;
-    await recordAuthAttempt(env, req, fmt.email, "probe");
+    // 371: generic acceptedMail below discloses nothing, so no
+    // probe is recorded (same mail-abuse bounds as
+    // register/start).
     const existing = await env.DB.prepare(
       "SELECT id FROM users WHERE email=?").bind(fmt.email).first()
       .catch(() => null);
