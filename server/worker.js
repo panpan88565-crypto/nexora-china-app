@@ -1958,48 +1958,78 @@ const isMainlandEmail = (email) =>
 // Resend domain wanglingyouwelcomeyou.xyz is Verified and a test
 // mail was Delivered to a QQ mailbox (21:37 CST, founder-confirmed
 // receipt), so the old cn-webhook-only mainland block is deleted.
-// Routing single owner: mainland prefers the cn webhook when one
-// is configured (anti-封控), otherwise Resend; non-mainland Resend
-// first, then the generic webhook. Existing guards stay the only
-// throttle layer: per-email 5/h + 60s cooldown, per-mainland-
-// domain 200/h, Resend 90/day cap with register pause at 80%.
-// Emergency brake without a code deploy: set var
-// EMAIL_MAINLAND_RESEND_DISABLED=1 to stop mainland-via-Resend
-// (cn webhook, if configured, still serves mainland).
-// EMAIL_FROM defaults to the verified domain sender below; only
-// RESEND_API_KEY (secret) must be injected to go live.
+// 369 (founder 2026-12-28: Brevo 9000 尽快连接好): Brevo domain
+// authenticated the same day (Brevo code + DKIM1/2 + DMARC all
+// matched, test mail to QQ Delivered + opened), so Brevo joins
+// as a real second provider in this same routing owner — no
+// second sender stack. Order: mainland cn webhook first when
+// configured (anti-封控, unchanged), then Brevo (300/day free),
+// then Resend (100/day free); non-mainland Resend, then Brevo,
+// then the generic webhook. A provider failure (HTTP error or
+// quota cap) falls through to the next provider in the list;
+// mailSent is true only when a provider accepted. Without
+// BREVO_API_KEY the list is exactly the 368 list, so deploying
+// before secret injection changes nothing.
+// Existing guards stay the only throttle layer: per-email 5/h +
+// 60s cooldown, per-mainland-domain 200/h, per-provider daily
+// caps below (register pause at 80% of cap, honest refusal at
+// cap, never a fake success, free tier never silently exceeded
+// because the caps sit under the free daily quotas).
+// Emergency brakes without a code deploy: var
+// EMAIL_MAINLAND_RESEND_DISABLED=1 stops mainland-via-Resend
+// (cn webhook / Brevo still serve mainland), var
+// EMAIL_BREVO_DISABLED=1 removes Brevo everywhere.
+// EMAIL_FROM defaults to the verified domain sender below;
+// RESEND_API_KEY / BREVO_API_KEY are secrets, never in code.
 const EMAIL_FROM_DEFAULT =
   "Nexora <noreply@wanglingyouwelcomeyou.xyz>";
 const emailFrom = (env) => env?.EMAIL_FROM || EMAIL_FROM_DEFAULT;
 const resendConfigured = (env) => !!env?.RESEND_API_KEY;
-function selectEmailProvider(env, email) {
+const brevoConfigured = (env) => !!env?.BREVO_API_KEY &&
+  String(env?.EMAIL_BREVO_DISABLED || "") !== "1";
+// Ordered provider list, sole routing owner. Each entry:
+// { name, mainland }. Empty list = no sender configured.
+function selectEmailProviders(env, email) {
   const mainland = isMainlandEmail(email);
-  if (env?.EMAIL_SEND_IMPL) return { name: "test", mainland };
-  if (mainland && env?.EMAIL_CN_SEND_WEBHOOK_URL)
-    return { name: "cn-webhook", mainland };
-  if (resendConfigured(env) && !(mainland &&
-      String(env?.EMAIL_MAINLAND_RESEND_DISABLED || "") === "1"))
-    return { name: "resend", mainland };
-  if (!mainland && env?.EMAIL_SEND_WEBHOOK_URL)
-    return { name: "webhook", mainland };
-  return { name: null, mainland };
+  if (env?.EMAIL_SEND_IMPL) return [{ name: "test", mainland }];
+  const resend = resendConfigured(env) && !(mainland &&
+    String(env?.EMAIL_MAINLAND_RESEND_DISABLED || "") === "1")
+    ? { name: "resend", mainland } : null;
+  const brevo = brevoConfigured(env)
+    ? { name: "brevo", mainland } : null;
+  const list = mainland
+    ? [env?.EMAIL_CN_SEND_WEBHOOK_URL
+        ? { name: "cn-webhook", mainland } : null, brevo, resend]
+    : [resend, brevo, env?.EMAIL_SEND_WEBHOOK_URL
+        ? { name: "webhook", mainland } : null];
+  return list.filter(Boolean);
 }
 function emailSenderConfigured(env) {
   return !!(env?.EMAIL_SEND_IMPL || resendConfigured(env) ||
-    env?.EMAIL_SEND_WEBHOOK_URL || env?.EMAIL_CN_SEND_WEBHOOK_URL);
+    brevoConfigured(env) || env?.EMAIL_SEND_WEBHOOK_URL ||
+    env?.EMAIL_CN_SEND_WEBHOOK_URL);
 }
 // Channel availability for activation-config, derived from the
-// same selectEmailProvider owner (no second routing table).
+// same selectEmailProviders owner (no second routing table).
 const mailChannelAvailable = (env, mainland) =>
-  !!selectEmailProvider(env,
-    mainland ? "probe@qq.com" : "probe@gmail.com").name;
-// 332 Resend daily-quota guard: free tier is ~100/day; default
-// cap 90 (RESEND_DAILY_CAP overrides) counted in D1
-// email_send_quota by UTC day, incremented only on a successful
-// Resend send. At >=80% of cap, fresh "register" sends pause so
-// password-reset / verify-existing mail keeps headroom; at cap
-// every Resend send refuses honestly (mailSent:false upstream),
-// never a fake success.
+  selectEmailProviders(env,
+    mainland ? "probe@qq.com" : "probe@gmail.com").length > 0;
+// 332/369 per-provider daily-quota guard, one ledger owner:
+// free tiers are Resend ~100/day (3,000/month) and Brevo
+// 300/day (9,000/month); default caps sit under them — Resend
+// 90 (RESEND_DAILY_CAP overrides), Brevo 270 (BREVO_DAILY_CAP
+// overrides) — counted in D1 email_send_quota by UTC day and
+// provider, incremented only on a successful send through that
+// provider. At >=80% of cap, fresh "register" sends skip that
+// provider (fallback keeps working) so password-reset /
+// verify-existing mail keeps headroom; at cap the provider
+// refuses and the next provider is tried. Monthly free tiers
+// are never silently exceeded: 90x31=2,790 < 3,000 and
+// 270x31=8,370 < 9,000.
+const EMAIL_PROVIDER_DAILY_CAPS = {
+  resend: { env: "RESEND_DAILY_CAP", cap: 90 },
+  brevo: { env: "BREVO_DAILY_CAP", cap: 270 },
+};
 const sendQuotaEnsured = new WeakSet();
 async function ensureEmailSendQuota(env) {
   if (!env?.DB) return false;
@@ -2014,41 +2044,46 @@ async function ensureEmailSendQuota(env) {
   } catch { return false; }
 }
 const quotaDayOf = (now) => new Date(now).toISOString().slice(0, 10);
-async function resendQuotaState(env, now = Date.now()) {
-  const raw = Number(env?.RESEND_DAILY_CAP);
+async function providerQuotaState(env, provider, now = Date.now()) {
+  const spec = EMAIL_PROVIDER_DAILY_CAPS[provider];
+  const raw = Number(env?.[spec.env]);
   const cap = Number.isFinite(raw) && raw > 0
-    ? Math.min(100000, Math.floor(raw)) : 90;
+    ? Math.min(100000, Math.floor(raw)) : spec.cap;
   let n = 0;
   if (await ensureEmailSendQuota(env)) {
     const r = await env.DB.prepare(
       `SELECT n FROM email_send_quota
-       WHERE day=? AND provider='resend'`)
-      .bind(quotaDayOf(now)).first().catch(() => null);
+       WHERE day=? AND provider=?`)
+      .bind(quotaDayOf(now), provider).first().catch(() => null);
     n = Number(r?.n) || 0;
   }
   return { n, cap, day: quotaDayOf(now) };
 }
-function resendQuotaAllows(state, purpose = "") {
+function providerQuotaAllows(state, purpose = "") {
   if (state.n >= state.cap) return false;
   if (purpose === "register" &&
       state.n >= Math.floor(state.cap * 0.8)) return false;
   return true;
 }
-// Channel health for anti-enumeration mailSent mirroring: would a
-// send to this address plausibly go out right now?
+// Channel health for anti-enumeration mailSent mirroring: would
+// a send to this address plausibly go out right now through at
+// least one provider in the routing list?
 async function mailChannelHealthy(env, email, purpose = "") {
-  const provider = selectEmailProvider(env, email);
-  if (!provider.name) return false;
-  if (provider.name !== "resend") return true;
-  return resendQuotaAllows(await resendQuotaState(env), purpose);
+  for (const provider of selectEmailProviders(env, email)) {
+    if (!EMAIL_PROVIDER_DAILY_CAPS[provider.name]) return true;
+    if (providerQuotaAllows(
+        await providerQuotaState(env, provider.name), purpose))
+      return true;
+  }
+  return false;
 }
-async function recordResendSend(env, now = Date.now()) {
+async function recordProviderSend(env, provider, now = Date.now()) {
   if (!await ensureEmailSendQuota(env)) return;
   await env.DB.prepare(
     `INSERT INTO email_send_quota(day,provider,n)
-     VALUES(?,'resend',1)
+     VALUES(?,?,1)
      ON CONFLICT(day,provider) DO UPDATE SET n=n+1`)
-    .bind(quotaDayOf(now)).run().catch(() => {});
+    .bind(quotaDayOf(now), provider).run().catch(() => {});
 }
 const OWN_DOMAIN = "wanglingyouwelcomeyou.xyz";
 function allowedBase(env, raw) {
@@ -2079,24 +2114,27 @@ function activationBases(env, origin = "") {
 }
 const activationInboundAddress = (env) =>
   env?.ACTIVATION_INBOUND_ADDRESS || `activate@${OWN_DOMAIN}`;
-async function deliverMail(env, email, subject, lines, extra = {}) {
-  const provider = selectEmailProvider(env, email);
-  if (!provider.name) throw new Error(provider.mainland
-    ? "cn_email_sender_not_configured"
-    : "email_sender_not_configured");
-  const text = lines.join("\n");
-  const html = "<div style=\"font-family:sans-serif;line-height:1.7\">" +
-    lines.map(l => l.startsWith("http")
-      ? `<p><a href="${l}">${l}</a></p>`
-      : `<p>${l.replace(/&/g,"&amp;").replace(/</g,"&lt;")}</p>`)
-      .join("") + "</div>";
-  const msg = { to: email, subject, text, html, ...extra,
-    provider: provider.name, mainlandDomain: provider.mainland };
-  if (env?.EMAIL_SEND_IMPL) return env.EMAIL_SEND_IMPL(msg);
-  if (provider.name === "resend") {
-    if (!resendQuotaAllows(await resendQuotaState(env),
+// Brevo sender is a {name,email} pair; EMAIL_FROM is the single
+// sender owner ("Nexora <noreply@...>" or a bare address).
+function brevoSender(env) {
+  const raw = String(emailFrom(env) || "").trim();
+  const m = raw.match(/^(.*?)\s*<([^<>]+)>$/);
+  return m ? { name: m[1].replace(/^"|"$/g, "") || "Nexora",
+      email: m[2].trim() }
+    : { name: "Nexora", email: raw };
+}
+// One provider attempt. Throws an error naming provider+status
+// only (never key or response body) so deliverMail can fall
+// through to the next provider and upstream mailError stays
+// diagnosable without leaking anything.
+async function sendViaProvider(env, provider, email, subject,
+    text, html, extra) {
+  if (EMAIL_PROVIDER_DAILY_CAPS[provider.name] &&
+      !providerQuotaAllows(
+        await providerQuotaState(env, provider.name),
         extra.purpose || ""))
-      throw new Error("resend_daily_quota_exceeded");
+    throw new Error(`${provider.name}_daily_quota_exceeded`);
+  if (provider.name === "resend") {
     const r = await fetch("https://api.resend.com/emails", {
       method: "POST",
       headers: { authorization: `Bearer ${env.RESEND_API_KEY}`,
@@ -2108,8 +2146,30 @@ async function deliverMail(env, email, subject, lines, extra = {}) {
       body: JSON.stringify({ from: emailFrom(env), to: [email],
         subject, text, html }) });
     if (!r.ok) throw new Error(`resend_send_failed_${r.status}`);
-    await recordResendSend(env);
-    return true;
+    await recordProviderSend(env, "resend");
+    return "resend";
+  }
+  if (provider.name === "brevo") {
+    const r = await fetch("https://api.brevo.com/v3/smtp/email", {
+      method: "POST",
+      headers: { "api-key": env.BREVO_API_KEY,
+        "content-type": "application/json",
+        accept: "application/json" },
+      body: JSON.stringify({ sender: brevoSender(env),
+        to: [{ email }], subject,
+        textContent: text, htmlContent: html,
+        // Brevo has no documented idempotency-key contract;
+        // the activation request id rides as a custom header +
+        // tag for log correlation. A fallback resend after an
+        // ambiguous Brevo failure re-sends the SAME code/link,
+        // so a duplicate mail never invalidates the first.
+        ...(extra.idempotencyKey ? { headers: {
+          "X-Idempotency-Key": extra.idempotencyKey } } : {}),
+        tags: ["nexora",
+          ...(extra.purpose ? [String(extra.purpose)] : [])] }) });
+    if (!r.ok) throw new Error(`brevo_send_failed_${r.status}`);
+    await recordProviderSend(env, "brevo");
+    return "brevo";
   }
   const cn = provider.name === "cn-webhook";
   const url = cn ? env.EMAIL_CN_SEND_WEBHOOK_URL
@@ -2122,7 +2182,36 @@ async function deliverMail(env, email, subject, lines, extra = {}) {
     body: JSON.stringify({ from: (cn && env.EMAIL_CN_FROM) ||
       emailFrom(env), to: email, subject, text, html }) });
   if (!r.ok) throw new Error("webhook_send_failed");
-  return true;
+  return provider.name;
+}
+// Returns the name of the provider that accepted the mail.
+// Throws the last provider error when every provider in the
+// routing list failed; upstream turns that into mailSent:false.
+async function deliverMail(env, email, subject, lines, extra = {}) {
+  const providers = selectEmailProviders(env, email);
+  if (!providers.length) throw new Error(isMainlandEmail(email)
+    ? "cn_email_sender_not_configured"
+    : "email_sender_not_configured");
+  const text = lines.join("\n");
+  const html = "<div style=\"font-family:sans-serif;line-height:1.7\">" +
+    lines.map(l => l.startsWith("http")
+      ? `<p><a href="${l}">${l}</a></p>`
+      : `<p>${l.replace(/&/g,"&amp;").replace(/</g,"&lt;")}</p>`)
+      .join("") + "</div>";
+  if (env?.EMAIL_SEND_IMPL) {
+    const r = await env.EMAIL_SEND_IMPL({ to: email, subject,
+      text, html, ...extra, provider: "test",
+      mainlandDomain: providers[0].mainland });
+    return typeof r === "string" ? r : "test";
+  }
+  let lastError = null;
+  for (const provider of providers) {
+    try {
+      return await sendViaProvider(env, provider, email, subject,
+        text, html, extra);
+    } catch (e) { lastError = e; }
+  }
+  throw lastError || new Error("email_sender_not_configured");
 }
 async function sendActivationMail(env, email, { code, links,
     reverseCode, purpose = "", idempotencyKey = "" }) {
@@ -2239,9 +2328,9 @@ async function issueActivation(env, { email, userId = null,
   const bases = activationBases(env, origin);
   const links = [bases.primary, ...bases.backups]
     .map(b => `${b}/activate?token=${token}`);
-  let mailSent = false, mailError = null;
+  let mailSent = false, mailError = null, mailProvider = null;
   try {
-    await sendActivationMail(env, email,
+    mailProvider = await sendActivationMail(env, email,
       { code, links, reverseCode, purpose, idempotencyKey: id });
     mailSent = true;
   } catch (e) { mailError = String(e?.message || e); }
@@ -2249,7 +2338,7 @@ async function issueActivation(env, { email, userId = null,
     channel: mailSent ? "email" : "email_failed",
     detail: purpose, ip, now });
   return { ok: true, id, mailSent, mailError,
-    provider: selectEmailProvider(env, email).name,
+    provider: mailProvider,
     mainlandDomain: isMainlandEmail(email),
     codeExpiresInSec: 600, linkExpiresInSec: 1800, cooldownSec: 60,
     reverseAvailable: !!env?.EMAIL_INBOUND_WEBHOOK_SECRET,
