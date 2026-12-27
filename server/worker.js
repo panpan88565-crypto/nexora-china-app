@@ -2976,31 +2976,42 @@ async function syncProfile(env, user, archive) {
   const priv = [];
   if ("privateAccount" in st) priv.push(["is_private", st.privateAccount ? 1 : 0]);
   if ("dmMutualOnly" in st) priv.push(["dm_mutual_only", st.dmMutualOnly === false ? 0 : 1]);
-  if ("showLikes" in st) priv.push(["show_likes", st.showLikes === false ? 0 : 1]);
+  // 320 profile columns: default hidden, explicit true only
+  // (showLikes legacy !==false default-open retired).
+  if ("showLikes" in st) priv.push(["show_likes", st.showLikes === true ? 1 : 0]);
+  if ("showWorksColumn" in st) priv.push(["show_works", st.showWorksColumn === false ? 0 : 1]);
+  if ("showDailyColumn" in st) priv.push(["show_daily", st.showDailyColumn === true ? 1 : 0]);
+  if ("showMusicColumn" in st) priv.push(["show_music", st.showMusicColumn === true ? 1 : 0]);
+  if ("showFavoritesColumn" in st) priv.push(["show_favorites", st.showFavoritesColumn === true ? 1 : 0]);
   // formal206/209 relations privacy: following/fans default
   // public. formal251 supersedes formal209 mutual default:
   // unset (NULL/absent archive key) = VISIBLE to mutual viewers,
   // only an explicit showMutualList===false hides it (cloud-phone
   // 223: 小兰 never set it, stats showed 1 mutual, list said
   // 已隐藏）. Self always sees all (enforced in relations route).
-  if ("showFollowingList" in st) priv.push(["show_following", st.showFollowingList === false ? 0 : 1]);
-  if ("showFansList" in st) priv.push(["show_fans", st.showFansList === false ? 0 : 1]);
-  if ("showMutualList" in st) priv.push(["show_mutual", st.showMutualList === false ? 0 : 1]);
+  // 319: fans/following default closed; only explicit true
+  // opens. Mutual list is self-only, column kept at 0.
+  if ("showFollowingList" in st) priv.push(["show_following", st.showFollowingList === true ? 1 : 0]);
+  if ("showFansList" in st) priv.push(["show_fans", st.showFansList === true ? 1 : 0]);
+  if ("showMutualList" in st) priv.push(["show_mutual", 0]);
   // formal251: visitor-list authorization, mirrored only when the
   // archive actually carries the key (old archive never flips it).
   if ("showProfileVisit" in st) priv.push(["show_profile_visit", st.showProfileVisit === false ? 0 : 1]);
   if (priv.length) {
-    for (const col of ["is_private", "dm_mutual_only", "show_likes"])
+    for (const col of ["is_private", "dm_mutual_only", "show_likes",
+      "show_daily", "show_music", "show_favorites", "show_works"])
       try { await env.DB.prepare(
         `ALTER TABLE users ADD COLUMN ${col} INTEGER DEFAULT 0`).run(); }
       catch {}
-    for (const col of ["show_following", "show_fans",
-        "show_profile_visit"])
+    for (const col of ["show_following", "show_fans"])
       try { await env.DB.prepare(
-        `ALTER TABLE users ADD COLUMN ${col} INTEGER DEFAULT 1`).run(); }
+        `ALTER TABLE users ADD COLUMN ${col} INTEGER DEFAULT 0`).run(); }
       catch {}
     try { await env.DB.prepare(
-      `ALTER TABLE users ADD COLUMN show_mutual INTEGER DEFAULT 1`).run(); }
+      `ALTER TABLE users ADD COLUMN show_profile_visit INTEGER DEFAULT 1`).run(); }
+    catch {}
+    try { await env.DB.prepare(
+      `ALTER TABLE users ADD COLUMN show_mutual INTEGER DEFAULT 0`).run(); }
     catch {}
     await env.DB.prepare(
       `UPDATE users SET ${priv.map(([c]) => `${c}=?`).join(",")} WHERE id=?`)
@@ -8754,6 +8765,92 @@ async function handleNotify(req, env, url, ctx) {
     if (!stats) return json({ error: "用户不存在" }, 404);
     return json({ ok: true, authorId, stats });
   }
+  // 320 profile-column data gate (server-enforced): hidden
+  // columns return status only, never item ids/detail.
+  // daily = own non-video works; likes/favorites = archive
+  // liked/collected ids; music has no server list yet (open
+  // returns empty, never invented). Seed targets: stable hash
+  // col-public:<id>:<column> %100<20 open, same as client.
+  if (p === "/api/profile/columns" && req.method === "GET") {
+    const authorId = nclean(url.searchParams.get("authorId"), 64);
+    const column = url.searchParams.get("column") || "";
+    if (!authorId || !["works","daily","music","favorites","likes"]
+        .includes(column))
+      return json({ error: "参数不完整" }, 400);
+    const me0 = await authUser(env, req).catch(() => null);
+    const target = await env.DB.prepare(
+      "SELECT * FROM users WHERE id=? OR username=? LIMIT 1")
+      .bind(authorId, authorId).first().catch(() => null);
+    const tid = target?.id || authorId;
+    const self = !!me0 && (me0.id === tid ||
+      me0.username === authorId);
+    let open = false;
+    // 321: PSA profile works never open (feed + 公益 search
+    // only); hidden returns no detail, likes counted in stats.
+    if (authorId === "nexora-psa" ||
+        authorId === "nexoraGongyi") open = false;
+    else if (self) open = true;
+    else if (column === "works")
+      open = !(target && (isMinorRow(target) ||
+        target.is_private));
+    else if (!target && isSeedAccountId(authorId)) {
+      // Seed persona配比 same as client: <70 none, 70-89
+      // one, >=90 two-to-four, fixed per account.
+      const COLS = ["daily","music","favorites","likes"];
+      const bucket = nhash(`col-persona:${authorId}`) % 100;
+      if (bucket >= 70 && bucket < 90)
+        open = COLS[nhash(`col-persona-one:${authorId}`) % 4]
+          === column;
+      else if (bucket >= 90) {
+        const n = 2 + nhash(`col-persona-n:${authorId}`) % 3;
+        open = [...COLS].sort((a, c) =>
+          nhash(`col-public:${authorId}:${a}`) -
+          nhash(`col-public:${authorId}:${c}`))
+          .slice(0, n).includes(column);
+      }
+    }
+    else if (target && !isMinorRow(target) && !target.is_private) {
+      try {
+        const arch = await env.DB.prepare(
+          "SELECT archive_json FROM account_archives WHERE user_id=? LIMIT 1")
+          .bind(tid).first().catch(() => null);
+        const st = JSON.parse(arch?.archive_json || "{}")
+          ?.settings || {};
+        const key = { daily: "showDailyColumn",
+          music: "showMusicColumn",
+          favorites: "showFavoritesColumn",
+          likes: "showLikes" }[column];
+        open = st[key] === true;
+      } catch {}
+    }
+    if (!open) return json({ ok: true, authorId: tid, column,
+      hidden: true, columnPrivacyV: 2, items: [], total: 0 });
+    let items = [];
+    try {
+      if (column === "daily" && target) {
+        const rows = (await env.DB.prepare(
+          `SELECT id FROM user_works WHERE user_id=?
+           AND status='approved' AND visibility='公开'
+           AND COALESCE(daily,0)=1
+           ORDER BY created_at DESC LIMIT 200`)
+          .bind(tid).all().catch(() => ({ results: [] }))).results || [];
+        items = rows.map((r) => r.id);
+      } else if ((column === "likes" ||
+          column === "favorites") && target) {
+        const arch = await env.DB.prepare(
+          "SELECT archive_json FROM account_archives WHERE user_id=? LIMIT 1")
+          .bind(tid).first().catch(() => null);
+        const a = JSON.parse(arch?.archive_json || "{}");
+        items = (Array.isArray(a[column === "likes"
+          ? "liked" : "collected"])
+          ? a[column === "likes" ? "liked" : "collected"] : [])
+          .slice(0, 200).map(String);
+      }
+    } catch {}
+    return json({ ok: true, authorId: tid, column,
+      hidden: false, columnPrivacyV: 2, items,
+      total: items.length });
+  }
   if (!p.startsWith("/api/notify/")) return null;
   await ensureNotify(env);
   // One-time stock alignment (secret-guarded, idempotent). Also
@@ -8968,7 +9065,7 @@ async function handleNotify(req, env, url, ctx) {
       // unless explicitly closed (show_mutual=0). Unset/NULL is
       // visible; the old ===1 gate hid 小兰's count/list while
       // the relation itself existed (223). Count口径 unchanged.
-      if (!pvMutualVisible(user)) delete stats.mutual;
+      // 319: mutual count always shows; list is self-only.
     }
     return json({ ok: true, stats });
   }
@@ -9199,7 +9296,6 @@ function aiSegmentAt(rec, atSec) {
 // Backfill priority: featured > food-gold > high plays > rest;
 // publish-approve and first-ask enqueue ahead of the long tail.
 function queuePriority({ featured, foodGold, plays, trigger }) {
-  if (trigger === "realtime") return 100;
   if (trigger === "ask") return 90;
   if (trigger === "publish") return 80;
   if (featured) return 70;
@@ -9256,144 +9352,6 @@ async function analysisVisible(env, id, user) {
     return w.status === "approved" && w.visibility === "公开";
   } catch { return true; }
 }
-
-// 271 realtime generation: the work the user just opened jumps the
-// backfill queue entirely. Client captures real frames from the
-// work itself; Workers AI vision describes each frame in-request;
-// the assembled record is cached in D1 like a pipeline record, so
-// the next open reads ready instantly. No frames + no fetchable
-// cover => no invention: enqueue at top priority (100) and answer
-// pending. Speech is NOT transcribed here (no ASR in-request), so
-// spoken stays empty and sources.asr=false says so honestly; the
-// offline pipeline record can later overwrite with full transcript.
-const aiRealtimeLocks = new Map();
-const b64ToBytes = (b64) => {
-  const bin = atob(b64); const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
-};
-async function visionDescribe(env, bytes, atSec) {
-  const prompt = `这是视频在${Math.round(atSec)}秒的一帧。` +
-    "只描述画面里真实可见的内容，不要猜测画面外剧情。" +
-    "严格按两行输出：\n画面：主体、动作、场景，中文80字内\n" +
-    "文字：画面中逐字抄下的文字，没有就写无";
-  const run = (model, input) => env.AI.run(model, input);
-  try {
-    let r;
-    try {
-      r = await run("@cf/meta/llama-3.2-11b-vision-instruct",
-        { image: [...bytes], prompt, max_tokens: 256 });
-    } catch (e) {
-      // Meta license gate: one "agree" per account, then retry.
-      if (!/agree|license/i.test(String(e?.message || e))) throw e;
-      await run("@cf/meta/llama-3.2-11b-vision-instruct",
-        { prompt: "agree" });
-      r = await run("@cf/meta/llama-3.2-11b-vision-instruct",
-        { image: [...bytes], prompt, max_tokens: 256 });
-    }
-    return String(r?.response || "").trim();
-  } catch {
-    const r = await run("@cf/llava-hf/llava-1.5-7b-hf",
-      { image: [...bytes], prompt, max_tokens: 256 });
-    return String(r?.description || r?.response || "").trim();
-  }
-}
-const parseVision = (text) => {
-  const visual = (text.match(/画面[:：]\s*(.+)/)?.[1] || text)
-    .replace(/\s+/g, " ").trim().slice(0, 300);
-  let onscreen = (text.match(/文字[:：]\s*(.+)/)?.[1] || "")
-    .replace(/\s+/g, " ").trim().slice(0, 200);
-  if (/^(无|没有|none)$/i.test(onscreen)) onscreen = "";
-  return { visual, onscreen };
-};
-async function realtimeAnalysis(env, b) {
-  const kind = ANALYSIS_KINDS.includes(b.kind) ? b.kind : "video";
-  const dur = Math.max(0, Number(b.duration) || 0);
-  let frames = (Array.isArray(b.frames) ? b.frames : [])
-    .slice(0, 3)
-    .map((f) => ({ t: Math.max(0, Number(f?.t) || 0),
-      dataUrl: String(f?.dataUrl || "") }))
-    .filter((f) => /^data:image\/(jpeg|png);base64,/.test(f.dataUrl) &&
-      f.dataUrl.length < 600000);
-  if (!frames.length && b.coverUrl) {
-    // Server-side cover fetch, own media doors only (no SSRF).
-    try {
-      const u = new URL(String(b.coverUrl));
-      if (/(^|\.)wanglingyouwelcomeyou\.xyz$/.test(u.hostname) &&
-          u.protocol === "https:") {
-        const res = await fetch(u, { signal:
-          AbortSignal.timeout(8000) });
-        if (res.ok) {
-          const buf = new Uint8Array(await res.arrayBuffer());
-          if (buf.length > 1000 && buf.length < 2000000)
-            frames = [{ t: 0, bytes: buf }];
-        }
-      }
-    } catch {}
-  }
-  const title = String(b.title || "").slice(0, 120);
-  const caption = String(b.caption || "").slice(0, 500);
-  if (!frames.length && kind !== "text") return null;
-  let timeline;
-  if (kind === "text") {
-    const text = (caption || title).trim();
-    if (!text) return null;
-    timeline = [{ t0: 0, t1: 0, visual: text.slice(0, 300),
-      spoken: "", onscreen: "" }];
-  } else {
-    if (!env?.AI) return null;
-    const described = await Promise.all(frames.map(async (f) => {
-      const bytes = f.bytes ||
-        b64ToBytes(f.dataUrl.split(",")[1] || "");
-      const text = await visionDescribe(env, bytes, f.t);
-      return { t: f.t, ...parseVision(text) };
-    }));
-    const good = described.filter((d) => d.visual);
-    if (!good.length) return null;
-    timeline = good.map((d, i) => ({
-      t0: Math.floor(d.t),
-      t1: Math.floor(good[i + 1]?.t ?? (dur || d.t + 1)),
-      visual: d.visual, spoken: "", onscreen: d.onscreen }));
-    for (const seg of timeline)
-      if (seg.t1 <= seg.t0) seg.t1 = seg.t0 + 1;
-  }
-  const first = timeline[0].visual;
-  const rec = {
-    workId: b.id, kind, version: ANALYSIS_VERSION, title,
-    durationSec: dur, speech: kind === "video",
-    summary: {
-      oneLine: first.slice(0, 80),
-      full: timeline.map((s) => s.visual).join(" ") +
-        (kind === "video"
-          ? "（实时按画面生成，口播完整转写后台补齐后更新。）" : ""),
-    },
-    timeline,
-    themes: b.topic ? [String(b.topic).slice(0, 30)] : [],
-    highlights: timeline.map((s) => ({ t: s.t0,
-      label: s.visual.slice(0, 24) })),
-    discussion: { clusters: [],
-      note: "评论区还在热身，暂时没有成规模的讨论。" },
-    rewatch: "值得回看的时间点在下面，点一下跳过去。",
-    sources: { frames: timeline.length, asr: false,
-      ocr: "vision", vision: "workers-ai-realtime" },
-    analyzedAt: Date.now(),
-  };
-  if (validateAnalysis(rec)) return null;
-  const now = Date.now();
-  await env.DB.prepare(
-    `INSERT INTO ai_analysis(work_id,version,kind,status,record_json,
-       updated_at) VALUES(?,?,?,'ready',?,?)
-     ON CONFLICT(work_id) DO UPDATE SET version=excluded.version,
-       kind=excluded.kind,status='ready',
-       record_json=excluded.record_json,updated_at=excluded.updated_at`)
-    .bind(rec.workId, rec.version, rec.kind,
-      JSON.stringify(rec), now).run();
-  await env.DB.prepare(
-    "UPDATE ai_analysis_queue SET status='done',updated_at=? WHERE work_id=?")
-    .bind(now, rec.workId).run();
-  return rec;
-}
-
 async function handleAiAnalysis(req, env, url) {
   if (!url.pathname.startsWith("/api/ai/")) return null;
   if (!env?.DB) return json({ error: "db unavailable" }, 503);
@@ -9446,39 +9404,6 @@ async function handleAiAnalysis(req, env, url) {
     await enqueueAnalysis(env, b.id,
       { ...b, trigger: b.trigger === "publish" ? "publish" : "ask" });
     return json({ ok: true, status: "pending" });
-  }
-  // POST /api/ai/analysis/realtime {id,kind,title,caption,topic,
-  // duration,coverUrl,frames:[{t,dataUrl}]} — 271: generate the
-  // opened work NOW (vision in-request), bypassing the queue.
-  if (req.method === "POST" &&
-      url.pathname === "/api/ai/analysis/realtime") {
-    const me = await authUser(env, req);
-    if (!me) return json({ error: "未登录" }, 401);
-    const b = await req.json().catch(() => ({}));
-    if (!aiWorkIdOk(b.id)) return json({ error: "id invalid" }, 400);
-    if (!(await analysisVisible(env, b.id, me)))
-      return json({ error: "作品不存在" }, 404);
-    const row = await env.DB.prepare(
-      "SELECT version,record_json FROM ai_analysis WHERE work_id=? AND status='ready'")
-      .bind(b.id).first();
-    if (row?.record_json) {
-      try { return json({ ok: true, status: "ready",
-        version: row.version, record: JSON.parse(row.record_json) }); }
-      catch {}
-    }
-    if (aiRealtimeLocks.has(b.id))
-      return json({ ok: true, status: "pending",
-        queueStatus: "generating" });
-    aiRealtimeLocks.set(b.id, true);
-    try {
-      const rec = await realtimeAnalysis(env, b).catch(() => null);
-      if (rec) return json({ ok: true, status: "ready",
-        version: rec.version, record: rec });
-    } finally { aiRealtimeLocks.delete(b.id); }
-    await enqueueAnalysis(env, b.id,
-      { ...b, trigger: "realtime" }).catch(() => {});
-    return json({ ok: true, status: "pending",
-      queueStatus: "queued", realtimeFailed: true });
   }
   // Admin: pipeline pulls the queue, uploads finished records.
   if (req.method === "GET" && url.pathname === "/api/ai/admin/queue") {
@@ -10879,13 +10804,7 @@ async function handleSync(req, env, url) {
       ? kindParam : "fans";
     if (!syncIdOk(accountId)) return json({ error: "accountId invalid" }, 400);
     await ensureNotify(env).catch(() => {});
-    // 274: read path no longer awaits normalizeFollowAliases
-    // (4 full-table write scans per kind x3 kinds; client door
-    // slice aborted at ~7.5s and re-asked the next door,
-    // restarting the writes — list never landed, stuck 加载中).
-    // Queries below are alias-aware (IN aliases / JOIN OR
-    // username/public_id); normalization still runs on follow
-    // write + sync/state paths.
+    await normalizeFollowAliases(env).catch(() => {});
     // formal219 exact resolution: id first, then username, then
     // public_id. The old id-OR-username first-row could pick a
     // legacy duplicate row, so every list queried a dead id and
@@ -10915,33 +10834,86 @@ async function handleSync(req, env, url) {
     if (target) target = await env.DB.prepare(
       "SELECT * FROM users WHERE id=? LIMIT 1").bind(tid)
       .first().catch(() => target) || target;
-    const privacy = {
-      following: target?.show_following !== 0,
-      fans: target?.show_fans !== 0,
-      mutual: pvMutualVisible(target),
-    };
-    if (target && tid !== me.id) {
-      let viewerMutual = false;
-      if (kind === "mutual") {
-        // Both directions checked separately over full identity
-        // aliases (id/username/public_id/duplicate rows). The old
-        // combined COUNT>=2 could pass on two same-direction
-        // alias rows and missed public_id-keyed rows.
-        const [tAliases, mAliases] = await Promise.all([
-          identityAliases(env, target), identityAliases(env, me)]);
-        const dir = async (from, to) => (await env.DB.prepare(
-          `SELECT COUNT(*) AS n FROM user_follows
-            WHERE user_id IN (${from.map(() => "?").join(",")})
-              AND account_id IN (${to.map(() => "?").join(",")})`)
-          .bind(...from, ...to).first().catch(() => null))?.n || 0;
-        viewerMutual = (await dir(mAliases, tAliases)) > 0 &&
-          (await dir(tAliases, mAliases)) > 0;
+    // 319 relations privacy (server-enforced): real users
+    // default closed, fans/following open only on explicit
+    // archive opt-in (showFollowingList/showFansList === true;
+    // legacy column DEFAULT 1 no longer counts). Seed/community
+    // targets (no DB user, seed id): stable FNV hash
+    // rel-public:<id> %100<15 open (~85% closed, constant per
+    // account, same algorithm as client boards.js). Others'
+    // mutual list NEVER opens. Hidden returns count only.
+    let optIn = { following: false, fans: false };
+    if (target) {
+      try {
+        const arch = await env.DB.prepare(
+          "SELECT archive_json FROM account_archives WHERE user_id=? LIMIT 1")
+          .bind(tid).first().catch(() => null);
+        const st = JSON.parse(arch?.archive_json || "{}")
+          ?.settings || {};
+        optIn = { following: st.showFollowingList === true,
+          fans: st.showFansList === true };
+      } catch {}
+    }
+    const seedTarget = !target && isSeedAccountId(accountId);
+    // Seed distribution: bucket<80 both closed (~80%),
+    // 80-94 partial (~15%), >=95 both open (~5%), stable.
+    const seedBucket = seedTarget
+      ? nhash(`rel-public:${accountId}`) % 100 : 0;
+    const seedPartialFans = seedTarget &&
+      nhash(`rel-public-part:${accountId}`) % 2 === 0;
+    const seedPrivacy = {
+      fans: seedBucket >= 95 ||
+        (seedBucket >= 80 && seedPartialFans),
+      following: seedBucket >= 95 ||
+        (seedBucket >= 80 && !seedPartialFans) };
+    // Minor / private: force-hidden, opt-in cannot override.
+    const forceHidden = !!target && !!(
+      target.is_minor || target.minor ||
+      target.guardian_required || target.minor_mode ||
+      target.is_private);
+    const privacy = tid === me.id
+      ? { following: true, fans: true, mutual: true }
+      : seedTarget ? { ...seedPrivacy, mutual: false }
+      : forceHidden
+        ? { following: false, fans: false, mutual: false }
+        : { following: optIn.following, fans: optIn.fans,
+            mutual: false };
+    if (tid !== me.id) {
+      const hidden = kind === "mutual" ||
+        (kind === "following" && !privacy.following) ||
+        (kind === "fans" && !privacy.fans);
+      if (hidden) {
+        const aliases0 = [...new Set([tid, target?.username,
+          target?.public_id, accountId].filter(Boolean))];
+        const ph0 = aliases0.map(() => "?").join(",");
+        let total = 0;
+        try {
+          if (kind === "fans") {
+            const a = await env.DB.prepare(
+              `SELECT COUNT(DISTINCT user_id) n FROM user_follows WHERE account_id IN (${ph0})`)
+              .bind(...aliases0).first();
+            const b2 = await env.DB.prepare(
+              `SELECT COUNT(*) n FROM seed_follows WHERE user_id IN (${ph0})`)
+              .bind(...aliases0).first().catch(() => ({ n: 0 }));
+            total = (a?.n || 0) + (b2?.n || 0);
+          } else if (kind === "following") {
+            const a = await env.DB.prepare(
+              `SELECT COUNT(DISTINCT account_id) n FROM user_follows WHERE user_id IN (${ph0})`)
+              .bind(...aliases0).first();
+            total = a?.n || 0;
+          } else {
+            const a = await env.DB.prepare(
+              `SELECT COUNT(DISTINCT f.account_id) n FROM user_follows f
+               JOIN user_follows g ON g.user_id=f.account_id
+               WHERE f.user_id IN (${ph0}) AND g.account_id IN (${ph0})`)
+              .bind(...aliases0, ...aliases0).first();
+            total = a?.n || 0;
+          }
+        } catch {}
+        return json({ ok: true, kind, accountId: tid,
+          name: target?.name || "", hidden: true, privacy,
+          relPrivacyV: 2, users: [], total });
       }
-      const hidden = (kind === "following" && !privacy.following) ||
-        (kind === "fans" && !privacy.fans) ||
-        (kind === "mutual" && !(privacy.mutual && viewerMutual));
-      if (hidden) return json({ ok: true, kind, accountId: tid,
-        name: target.name || "", hidden: true, privacy, users: [] });
     }
     const aliases = [...new Set([tid, target?.username,
       target?.public_id, accountId].filter(Boolean))];
@@ -11080,7 +11052,7 @@ async function handleSync(req, env, url) {
       }
     } catch {}
     return json({ ok: true, kind, accountId: tid,
-      name: target?.name || "", privacy, users,
+      name: target?.name || "", privacy, relPrivacyV: 2, users,
       total: users.length });
   }
 
@@ -12591,8 +12563,27 @@ function pubSearchUser(u) {
     bio: bioOf(u), ...(u._oldHandle ? { matchedOldHandle: u._oldHandle } : {}),
     role: u.role || null, serverUser: true,
     ipLocation: publicIpLocation(u),
-    privacy: { following: u.show_following !== 0,
-      fans: u.show_fans !== 0, mutual: pvMutualVisible(u) },
+    // 320: column visibility explicit-opt-in columns only;
+    // minor/private force-hidden. columnPrivacyV:2 marks the
+    // explicit口径 client trusts (legacy default-open retired;
+    // mirror writes 0 unless settings explicit true).
+    columnPrivacyV: 2,
+    // 321 HOLD FAIL fix: privacy marks read archive explicit
+    // settings ONLY (u._ps attached by search handler). Stock
+    // mirror columns show_*=1 (legacy DEFAULT 1 rows) no longer
+    // report public — same口径 as relations/columns gates.
+    // No _ps attached = default closed (works default public
+    // unless explicit showWorksColumn===false).
+    privacy: { following: u._ps?.showFollowingList === true,
+      fans: u._ps?.showFansList === true, mutual: false,
+      columns: (isMinorRow(u) || u.is_private)
+        ? { works: false, daily: false, music: false,
+            favorites: false, likes: false }
+        : { works: u._ps?.showWorksColumn !== false,
+            daily: u._ps?.showDailyColumn === true,
+            music: u._ps?.showMusicColumn === true,
+            favorites: u._ps?.showFavoritesColumn === true,
+            likes: u._ps?.showLikes === true } },
     ...verificationPublicFields(u) };
 }
 
@@ -12636,7 +12627,34 @@ function rankUserMatches(rows, rawQuery, limit = USER_SEARCH_LIMIT, offset = 0) 
 const likeEscape = (s) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
 
 // GET /api/search/users?q=小兰|nexora_xiaolan&limit=20
+const PSA_TITLES321 = ["学习雷锋好榜样","和为贵·共圆中国梦",
+  "留一盏灯温暖他人","感谢不平凡的自己","幸福中国味",
+  "FAMILY·爸爸妈妈我爱你们","公德比赛今天起正式开赛",
+  "诚于心，信于行","别让你的父母感到孤独","两个国家，四个朋友",
+  "三羊开泰迎新年","找回热爱的那件事","抱着玩偶睡觉",
+  "一起跨进2027","1937·敌不退，我不退"];
 async function handleUserSearch(req, env, url) {
+  // 321 PSA search gate: works surface only on 公益 keywords
+  // (公益/休息提醒/gongyi/exact title), never ordinary search.
+  if (url.pathname === "/api/search/psa") {
+    if (req.method !== "GET")
+      return searchJson({ ok: false, error: "method" }, 405);
+    const q = String(url.searchParams.get("q") || "").trim()
+      .toLowerCase().replace(/\s+/g, "");
+    const hit = q.includes("公益") || q.includes("休息提醒") ||
+      q.includes("gongyi") ||
+      PSA_TITLES321.some((x) =>
+        x.toLowerCase().replace(/\s+/g, "") === q);
+    const items = hit ? PSA_TITLES321
+      .map((title, i) => ({ id:
+        `psa-${String(i + 1).padStart(2, "0")}`, title,
+        authorId: "nexora-psa", topic: "公益" }))
+      .filter((x) => !PSA_TITLES321.some((y) =>
+        y.toLowerCase().replace(/\s+/g, "") === q) ||
+        x.title.toLowerCase().replace(/\s+/g, "") === q) : [];
+    return searchJson({ ok: true, query: q, items,
+      total: items.length });
+  }
   if (url.pathname !== "/api/search/users") return null;
   if (req.method === "OPTIONS") return searchJson({ ok: true });
   if (req.method !== "GET") return searchJson({ ok: false, error: "method" }, 405);
@@ -12686,6 +12704,24 @@ async function handleUserSearch(req, env, url) {
     const hit = rows.find((r) => r.id === oldRow.id);
     if (hit) hit._oldHandle = q;
   }
+  // 321: attach archive explicit settings for privacy marks;
+  // mirror columns are not consulted (stock =1 retired).
+  try {
+    const ids = rows.map((r) => r.id).filter(Boolean);
+    if (ids.length) {
+      const archs = (await env.DB.prepare(
+        `SELECT user_id, archive_json FROM account_archives
+         WHERE user_id IN (${ids.map(() => "?").join(",")})`)
+        .bind(...ids).all().catch(() => ({ results: [] })))
+        .results || [];
+      const byId = new Map(archs.map((a) => [a.user_id, a]));
+      for (const r of rows) {
+        try { r._ps = JSON.parse(
+          byId.get(r.id)?.archive_json || "{}")?.settings || {}; }
+        catch { r._ps = {}; }
+      }
+    }
+  } catch {}
   const users = rankUserMatches(rows, q, limit, offset);
   // Attach profile counts (followers/following/likedTotal only —
   // fanBase/seed/real breakdown stays internal). Failure leaves the
@@ -14037,6 +14073,11 @@ async function handlePublish(req, env, url, fetchImpl, ctx) {
   if (p === "/api/publish/user-works" && req.method === "GET") {
     const authorId = clean(url.searchParams.get("authorId"), 64);
     if (!authorId) return json({ error: "authorId 必填" }, 400);
+    // 321: PSA profile works endpoint returns no detail.
+    if (authorId === "nexora-psa" ||
+        authorId === "nexoraGongyi")
+      return json({ ok: true, works: [], hidden: true,
+        featuredCount: 0 });
     scheduleTrafficMaintenance(env, ctx);
     const rows = await env.DB.prepare(
       `SELECT ${WORK_COLS} ${WORK_JOIN}
@@ -16578,22 +16619,17 @@ async function ensureMutualVisibility(env) {
   if (!env?.DB || mutualEnsuredDbs.has(env.DB)) return;
   for (const col of ["show_following", "show_fans"])
     try { await env.DB.prepare(
-      `ALTER TABLE users ADD COLUMN ${col} INTEGER DEFAULT 1`).run(); }
+      `ALTER TABLE users ADD COLUMN ${col} INTEGER DEFAULT 0`).run(); }
     catch {}
   try { await env.DB.prepare(
-    "ALTER TABLE users ADD COLUMN show_mutual INTEGER DEFAULT 1").run(); }
+    "ALTER TABLE users ADD COLUMN show_mutual INTEGER DEFAULT 0").run(); }
   catch {}
   // Legacy repair (once per isolate): rows backfilled to 0 by
   // the old DEFAULT 0 whose archive never carried the toggle
   // were never explicitly closed -> visible. An explicit off
   // survives because syncProfile only writes 0 when the archive
   // settings carry showMutualList, and mergeArchive keeps keys.
-  try { await env.DB.prepare(
-    `UPDATE users SET show_mutual=1
-      WHERE COALESCE(show_mutual,0)=0 AND id NOT IN
-        (SELECT user_id FROM account_archives
-          WHERE archive_json LIKE '%"showMutualList"%')`).run(); }
-  catch {}
+  // 319: no legacy flip to public; mutual list self-only.
   mutualEnsuredDbs.add(env.DB);
 }
 
