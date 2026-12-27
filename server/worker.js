@@ -1742,6 +1742,17 @@ async function ensureEmailVerification(env) {
     `CREATE TABLE IF NOT EXISTS email_activation_audit(
       id TEXT PRIMARY KEY,email_hash TEXT,user_id TEXT,event TEXT,
       channel TEXT,detail TEXT,ip_hash TEXT,created_at INTEGER NOT NULL)`,
+    // 332: durable unverified-grace rate-limit hits (D1, never
+    // isolate memory — restart/multi-isolate must not reset quota)
+    // + Resend daily-send counter for the quota guard.
+    `CREATE TABLE IF NOT EXISTS email_gate_hits(
+      id TEXT PRIMARY KEY,user_id TEXT NOT NULL,surface TEXT NOT NULL,
+      created_at INTEGER NOT NULL)`,
+    `CREATE INDEX IF NOT EXISTS idx_email_gate_hits
+      ON email_gate_hits(user_id,surface,created_at)`,
+    `CREATE TABLE IF NOT EXISTS email_send_quota(
+      day TEXT NOT NULL,provider TEXT NOT NULL,
+      n INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(day,provider))`,
   ]) await env.DB.prepare(sql).run().catch(() => {});
   emailSchemaReady = true;
 }
@@ -1775,76 +1786,185 @@ function gateStartAt(env) {
   const t = Number.isFinite(n) && n > 0 ? n : Date.parse(raw);
   return Number.isFinite(t) ? t : null;
 }
-// Gate prerequisite (mainland reachability): enforcement needs BOTH
-// a gate start time AND EMAIL_MAINLAND_DELIVERY_VERIFIED=1, set only
-// after QQ/163/126/Gmail/Outlook + carrier-network delivery and
-// link-open rates are actually measured. Until then grace extends
-// automatically — nobody is locked out by an unproven mail path.
+// Gate prerequisite (mainland reachability): enforcement for
+// grandfathered accounts needs BOTH a gate start time AND
+// EMAIL_MAINLAND_DELIVERY_VERIFIED=1, set only after QQ/163/126/
+// Gmail/Outlook + carrier-network delivery and link-open rates
+// are actually measured. Until then nobody grandfathered is
+// locked out by an unproven mail path.
+function gateConfig(env) {
+  const start = gateStartAt(env);
+  const mainlandVerified = ["1","true","yes"].includes(
+    String(env?.EMAIL_MAINLAND_DELIVERY_VERIFIED || "").toLowerCase());
+  return { start, mainlandVerified,
+    configured: !!start && mainlandVerified };
+}
+const EMAIL_GATE_GRACE_MS = 7 * 86400e3;
+const EMAIL_GATE_LIMIT_PER_HOUR = 10;
+// 332 single state machine for required AND grandfathered
+// unverified accounts: limited during grace, blocked after.
+// Required account with missing/invalid created_at is already
+// expired (deadline 0) — never "just registered" on every call.
+// Grandfathered deadline anchors at max(gate start, created_at)
+// so configuring the gate cannot instantly lock old accounts;
+// unconfigured gate = no deadline (unrestricted) for them.
+function gateDeadlineAt(env, user) {
+  const st = emailGateState(user);
+  if (st.verified) return null;
+  const created = Number(user?.created_at);
+  const createdOk = Number.isFinite(created) && created > 0;
+  if (st.required)
+    return createdOk ? created + EMAIL_GATE_GRACE_MS : 0;
+  const cfg = gateConfig(env);
+  if (!cfg.configured) return null;
+  return Math.max(cfg.start, createdOk ? created : cfg.start) +
+    EMAIL_GATE_GRACE_MS;
+}
 function emailGateDecision(env, user, opts = {}) {
   const now = opts.now ?? Date.now();
   const st = emailGateState(user);
   const privileged = !!opts.privileged ||
     PRIVILEGED.has(String(user?.role || "").toLowerCase());
-  const start = gateStartAt(env);
-  const mainlandVerified = ["1","true","yes"].includes(
-    String(env?.EMAIL_MAINLAND_DELIVERY_VERIFIED || "").toLowerCase());
+  const cfg = gateConfig(env);
+  const deadlineAt = user ? gateDeadlineAt(env, user) : null;
   const base = { ...st, privileged,
     accountStatus: accountStatusOf(env, user, now),
-    graceDeadlineAt: st.required && user
-      ? (Number(user.created_at) || now) + 7 * 86400e3 : null,
-    gateConfigured: !!start,
-    mainlandDeliveryVerified: mainlandVerified, deadlineAt: null,
-    blocked: false, supplementRequired: !st.verified };
+    graceDeadlineAt: deadlineAt || null,
+    gateConfigured: !!cfg.start,
+    mainlandDeliveryVerified: cfg.mainlandVerified, deadlineAt,
+    limited: false, blocked: false,
+    limitPerHour: EMAIL_GATE_LIMIT_PER_HOUR,
+    supplementRequired: !st.verified };
   if (!user || st.verified || privileged) return base;
-  // formal156: mailbox ownership is the activation line. An
-  // invite/manual/OAuth-unverified account (activated_at may be set
-  // by legacy flows) stays restricted until the email is proven;
-  // grandfathered accounts (required=0) never reach here blocked.
-  if (st.required) return { ...base, blocked: true,
-    deadlineAt: null };
-  if (!start || !mainlandVerified) return base;
-  const deadlineAt = Math.max(start, Number(user.created_at) || start)
-    + 7 * 86400e3;
-  return { ...base, deadlineAt, blocked: now > deadlineAt };
+  // 329/332 (founder 1+3): unverified accounts are rate-limited,
+  // not fully blocked, during the 7-day grace; verify later via
+  // mail. After grace without verification: blocked.
+  if (deadlineAt == null) return base;
+  return { ...base, limited: now <= deadlineAt,
+    blocked: now > deadlineAt };
 }
 const EMAIL_GATE_SURFACES = new Set(
   ["publish", "comment", "danmaku", "dm", "profile", "plaza",
    "groupbuy"]);
-// register-P0 state machine (derived, no new column): verified or
-// grandfathered = active; required+unverified within 7d =
-// pending_verification, past 7d = expired (never deleted, verify
-// restores); banned = restricted; suspended reserved for admin.
+// register-P0 state machine (derived, no new column): verified =
+// active; unverified within grace = pending_verification, past
+// deadline (or required with no created_at) = expired (never
+// deleted, verify restores); grandfathered before the gate is
+// configured = active; banned = restricted.
 function accountStatusOf(env, user, now = Date.now()) {
   if (!user) return "guest";
   if (user.banned) return "restricted";
   const st = emailGateState(user);
-  if (st.verified || st.grandfathered) return "active";
-  const start = Number(user.created_at) || now;
-  return now > start + 7 * 86400e3
-    ? "expired" : "pending_verification";
+  if (st.verified) return "active";
+  const deadlineAt = gateDeadlineAt(env, user);
+  if (deadlineAt == null) return "active";
+  return now > deadlineAt ? "expired" : "pending_verification";
 }
-function emailGateBlocked(env, user, surface, opts = {}) {
-  if (!EMAIL_GATE_SURFACES.has(surface)) return null;
-  const d = emailGateDecision(env, user, opts);
-  if (!d.blocked) return null;
-  return { ok: false, code: "email_verification_required", status: 403,
-    error: "账号已保存，但邮箱还没验证（待验证状态）：先浏览没问题；" +
-      "发布/评论/弹幕/私信/广场发言/团购操作要验证邮箱后解锁。" +
-      "到 设置→账号与安全→验证邮箱 获取验证码（含垃圾箱），" +
-      "邮件服务恢复前可稍后重试，不用重新注册",
-    deadlineAt: d.deadlineAt };
+// 332: grace quota lives in D1 email_gate_hits (same durability
+// rule as auth_attempts: isolate memory resets must not reset
+// the limit). Check and count are separate: emailGateCheck has
+// NO side effect; emailGateReserve atomically counts one
+// validated action (conditional insert, so concurrent requests
+// cannot both take the last slot) and is called only after the
+// route's own validation/moderation passed — a rejected attempt
+// never burns quota.
+const gateHitsEnsured = new WeakSet();
+async function ensureEmailGateHits(env) {
+  if (!env?.DB) return false;
+  if (gateHitsEnsured.has(env.DB)) return true;
+  try {
+    await env.DB.prepare(`CREATE TABLE IF NOT EXISTS
+      email_gate_hits(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,
+      surface TEXT NOT NULL,created_at INTEGER NOT NULL)`).run();
+    await env.DB.prepare(`CREATE INDEX IF NOT EXISTS
+      idx_email_gate_hits
+      ON email_gate_hits(user_id,surface,created_at)`).run();
+    gateHitsEnsured.add(env.DB);
+    return true;
+  } catch { return false; }
+}
+const gateBlockedBody = (d) => ({ ok: false,
+  code: "email_verification_required", status: 403,
+  error: "账号已保存，但邮箱还没验证，7天宽限已到期：先浏览没问题；" +
+    "发布/评论/弹幕/私信/广场发言/团购/主页修改要验证邮箱后解锁" +
+    "（验证后不限量）。到 设置→账号与安全→验证邮箱 获取验证码" +
+    "（含垃圾箱），邮件服务恢复前可稍后重试，不用重新注册",
+  deadlineAt: d.deadlineAt });
+const gateLimitedBody = (d) => ({ ok: false,
+  code: "unverified_rate_limited", status: 429,
+  error: "邮箱未验证期间每类操作每小时限" +
+    `${EMAIL_GATE_LIMIT_PER_HOUR}次，请稍后再试或先验证邮箱（验证后不限量）`,
+  deadlineAt: d.deadlineAt,
+  limitPerHour: EMAIL_GATE_LIMIT_PER_HOUR });
+const gateUnavailableBody = (d) => ({ ok: false,
+  code: "email_gate_unavailable", status: 503,
+  error: "限流状态没查到，稍后再试", deadlineAt: d.deadlineAt });
+async function emailGateCheckDecision(env, userId, surface, d, now) {
+  if (d.blocked) return gateBlockedBody(d);
+  if (!d.limited) return null;
+  if (!userId || !await ensureEmailGateHits(env))
+    return gateUnavailableBody(d);
+  try {
+    const r = await env.DB.prepare(
+      `SELECT COUNT(*) n FROM email_gate_hits
+       WHERE user_id=? AND surface=? AND created_at>?`)
+      .bind(userId, surface, now - 3600e3).first();
+    return (Number(r?.n) || 0) >= EMAIL_GATE_LIMIT_PER_HOUR
+      ? gateLimitedBody(d) : null;
+  } catch { return gateUnavailableBody(d); }
+}
+async function emailGateReserveDecision(env, userId, surface, d, now) {
+  if (d.blocked) return gateBlockedBody(d);
+  if (!d.limited) return null;
+  if (!userId || !await ensureEmailGateHits(env))
+    return gateUnavailableBody(d);
+  try {
+    const id = "egh-" +
+      emailHex(crypto.getRandomValues(new Uint8Array(8)));
+    const r = await env.DB.prepare(
+      `INSERT INTO email_gate_hits(id,user_id,surface,created_at)
+       SELECT ?,?,?,? WHERE (SELECT COUNT(*) FROM email_gate_hits
+         WHERE user_id=? AND surface=? AND created_at>?) < ?`)
+      .bind(id, userId, surface, now, userId, surface,
+        now - 3600e3, EMAIL_GATE_LIMIT_PER_HOUR).run();
+    if (!dbChanged(r)) return gateLimitedBody(d);
+    await env.DB.prepare(
+      `DELETE FROM email_gate_hits
+       WHERE user_id=? AND surface=? AND created_at<=?`)
+      .bind(userId, surface, now - 3600e3).run().catch(() => {});
+    return null;
+  } catch { return gateUnavailableBody(d); }
+}
+async function emailGateCheck(env, user, surface, opts = {}) {
+  if (!EMAIL_GATE_SURFACES.has(surface) || !user) return null;
+  return emailGateCheckDecision(env, user.id, surface,
+    emailGateDecision(env, user, opts), opts.now ?? Date.now());
+}
+async function emailGateReserve(env, user, surface, opts = {}) {
+  if (!EMAIL_GATE_SURFACES.has(surface) || !user) return null;
+  return emailGateReserveDecision(env, user.id, surface,
+    emailGateDecision(env, user, opts), opts.now ?? Date.now());
 }
 // ---- Sender provider single owner (mainland routing) -----------
 const MAINLAND_EMAIL_DOMAINS = new Set([
   "qq.com","foxmail.com","163.com","126.com","yeah.net","139.com",
   "189.cn","sina.com","sina.cn","sohu.com","aliyun.com","21cn.com",
 ]);
+const emailDomainOf = (email) =>
+  String(email || "").split("@")[1]?.toLowerCase() || "";
+const isMainlandEmail = (email) =>
+  MAINLAND_EMAIL_DOMAINS.has(emailDomainOf(email));
+// 332 (founder 1+3, point 2): mainland mailbox domains go ONLY
+// through the cn webhook (rate-limited, anti-封控 routing) —
+// never Resend/generic webhook as a silent fallback. cn webhook
+// unconfigured = honest mailSent:false for mainland addresses.
+// Non-mainland: Resend first, then the generic webhook.
 function selectEmailProvider(env, email) {
-  const domain = String(email || "").split("@")[1]?.toLowerCase() || "";
-  const mainland = MAINLAND_EMAIL_DOMAINS.has(domain);
+  const mainland = isMainlandEmail(email);
   if (env?.EMAIL_SEND_IMPL) return { name: "test", mainland };
-  if (mainland && env?.EMAIL_CN_SEND_WEBHOOK_URL)
-    return { name: "cn-webhook", mainland };
+  if (mainland)
+    return { name: env?.EMAIL_CN_SEND_WEBHOOK_URL
+      ? "cn-webhook" : null, mainland };
   if (env?.RESEND_API_KEY && env?.EMAIL_FROM)
     return { name: "resend", mainland };
   if (env?.EMAIL_SEND_WEBHOOK_URL) return { name: "webhook", mainland };
@@ -1854,6 +1974,63 @@ function emailSenderConfigured(env) {
   return !!(env?.EMAIL_SEND_IMPL ||
     (env?.RESEND_API_KEY && env?.EMAIL_FROM) ||
     env?.EMAIL_SEND_WEBHOOK_URL || env?.EMAIL_CN_SEND_WEBHOOK_URL);
+}
+// 332 Resend daily-quota guard: free tier is ~100/day; default
+// cap 90 (RESEND_DAILY_CAP overrides) counted in D1
+// email_send_quota by UTC day, incremented only on a successful
+// Resend send. At >=80% of cap, fresh "register" sends pause so
+// password-reset / verify-existing mail keeps headroom; at cap
+// every Resend send refuses honestly (mailSent:false upstream),
+// never a fake success.
+const sendQuotaEnsured = new WeakSet();
+async function ensureEmailSendQuota(env) {
+  if (!env?.DB) return false;
+  if (sendQuotaEnsured.has(env.DB)) return true;
+  try {
+    await env.DB.prepare(`CREATE TABLE IF NOT EXISTS
+      email_send_quota(day TEXT NOT NULL,provider TEXT NOT NULL,
+      n INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY(day,provider))`).run();
+    sendQuotaEnsured.add(env.DB);
+    return true;
+  } catch { return false; }
+}
+const quotaDayOf = (now) => new Date(now).toISOString().slice(0, 10);
+async function resendQuotaState(env, now = Date.now()) {
+  const raw = Number(env?.RESEND_DAILY_CAP);
+  const cap = Number.isFinite(raw) && raw > 0
+    ? Math.min(100000, Math.floor(raw)) : 90;
+  let n = 0;
+  if (await ensureEmailSendQuota(env)) {
+    const r = await env.DB.prepare(
+      `SELECT n FROM email_send_quota
+       WHERE day=? AND provider='resend'`)
+      .bind(quotaDayOf(now)).first().catch(() => null);
+    n = Number(r?.n) || 0;
+  }
+  return { n, cap, day: quotaDayOf(now) };
+}
+function resendQuotaAllows(state, purpose = "") {
+  if (state.n >= state.cap) return false;
+  if (purpose === "register" &&
+      state.n >= Math.floor(state.cap * 0.8)) return false;
+  return true;
+}
+// Channel health for anti-enumeration mailSent mirroring: would a
+// send to this address plausibly go out right now?
+async function mailChannelHealthy(env, email, purpose = "") {
+  const provider = selectEmailProvider(env, email);
+  if (!provider.name) return false;
+  if (provider.name !== "resend") return true;
+  return resendQuotaAllows(await resendQuotaState(env), purpose);
+}
+async function recordResendSend(env, now = Date.now()) {
+  if (!await ensureEmailSendQuota(env)) return;
+  await env.DB.prepare(
+    `INSERT INTO email_send_quota(day,provider,n)
+     VALUES(?,'resend',1)
+     ON CONFLICT(day,provider) DO UPDATE SET n=n+1`)
+    .bind(quotaDayOf(now)).run().catch(() => {});
 }
 const OWN_DOMAIN = "wanglingyouwelcomeyou.xyz";
 function allowedBase(env, raw) {
@@ -1886,7 +2063,9 @@ const activationInboundAddress = (env) =>
   env?.ACTIVATION_INBOUND_ADDRESS || `activate@${OWN_DOMAIN}`;
 async function deliverMail(env, email, subject, lines, extra = {}) {
   const provider = selectEmailProvider(env, email);
-  if (!provider.name) throw new Error("email_sender_not_configured");
+  if (!provider.name) throw new Error(provider.mainland
+    ? "cn_email_sender_not_configured"
+    : "email_sender_not_configured");
   const text = lines.join("\n");
   const html = "<div style=\"font-family:sans-serif;line-height:1.7\">" +
     lines.map(l => l.startsWith("http")
@@ -1897,6 +2076,9 @@ async function deliverMail(env, email, subject, lines, extra = {}) {
     provider: provider.name, mainlandDomain: provider.mainland };
   if (env?.EMAIL_SEND_IMPL) return env.EMAIL_SEND_IMPL(msg);
   if (provider.name === "resend") {
+    if (!resendQuotaAllows(await resendQuotaState(env),
+        extra.purpose || ""))
+      throw new Error("resend_daily_quota_exceeded");
     const r = await fetch("https://api.resend.com/emails", {
       method: "POST",
       headers: { authorization: `Bearer ${env.RESEND_API_KEY}`,
@@ -1904,6 +2086,7 @@ async function deliverMail(env, email, subject, lines, extra = {}) {
       body: JSON.stringify({ from: env.EMAIL_FROM, to: [email],
         subject, text, html }) });
     if (!r.ok) throw new Error("resend_send_failed");
+    await recordResendSend(env);
     return true;
   }
   const cn = provider.name === "cn-webhook";
@@ -1920,7 +2103,7 @@ async function deliverMail(env, email, subject, lines, extra = {}) {
   return true;
 }
 async function sendActivationMail(env, email, { code, links,
-    reverseCode }) {
+    reverseCode, purpose = "" }) {
   const lines = [
     "你好，这是奈索拉的账号激活邮件。",
     "",
@@ -1937,12 +2120,13 @@ async function sendActivationMail(env, email, { code, links,
     "不是你本人操作请忽略。不要把验证码和链接告诉任何人。",
   ];
   return deliverMail(env, email, "奈索拉账号激活", lines,
-    { code, links, reverseCode });
+    { code, links, reverseCode, purpose });
 }
 // formal156 security notices (new device / email changed / password
 // reset done). Best-effort: caller logs failure, never blocks login.
 async function sendSecurityMail(env, email, subject, lines) {
-  return deliverMail(env, email, subject, lines, {});
+  return deliverMail(env, email, subject, lines,
+    { purpose: "security" });
 }
 const pepperOf = (env) => env.EMAIL_CODE_PEPPER ||
   env.MEDIA_UPLOAD_SECRET || "nexora-email-code";
@@ -1975,21 +2159,44 @@ async function issueActivation(env, { email, userId = null,
   await ensureEmailVerification(env);
   const ipHash = ip ? await emailSha256("ip:" + ip) : null;
   const recent = (await env.DB.prepare(
-    `SELECT created_at,ip_hash FROM email_activation_requests
+    `SELECT email,created_at,ip_hash FROM email_activation_requests
      WHERE (email=? OR ip_hash=?) AND created_at>?
      ORDER BY created_at DESC`)
     .bind(email, ipHash, now - 3600e3).all()
     .catch(() => ({ results: [] }))).results || [];
-  const last = recent[0];
+  // 332: email and IP dimensions counted separately. Cooldown
+  // and the 5/hour cap are per-email only; the IP cap is relaxed
+  // to 30/hour (mainland CGNAT/campus exits share one IP across
+  // many real users — IP is an abuse signal, not a user quota).
+  const byEmail = recent.filter(r => r.email === email);
+  const last = byEmail[0];
   if (last && now - last.created_at < 60e3)
     return { ok: false, code: "email_code_cooldown", status: 429,
       retryAfterSec: Math.ceil((60e3 - (now - last.created_at)) / 1000),
       error: "激活邮件刚发过，1分钟后再试；也可以用邀请码或反向发信" };
   const byIp = ipHash
     ? recent.filter(r => r.ip_hash === ipHash).length : 0;
-  if (recent.length >= 5 || byIp >= 10)
+  if (byEmail.length >= 5 || byIp >= 30)
     return { ok: false, code: "email_code_rate_limited", status: 429,
       error: "激活请求太多次了，1小时后再试；也可以用邀请码或申诉人工激活" };
+  // 332 mainland anti-封控: per-domain hourly burst cap on top of
+  // the per-email cap (EMAIL_CN_DOMAIN_HOURLY_CAP overrides,
+  // default 200/hour/domain) so one mainland domain never takes
+  // an unbounded burst through the cn channel.
+  if (isMainlandEmail(email)) {
+    const rawCap = Number(env?.EMAIL_CN_DOMAIN_HOURLY_CAP);
+    const domainCap = Number.isFinite(rawCap) && rawCap > 0
+      ? Math.min(100000, Math.floor(rawCap)) : 200;
+    const dr = await env.DB.prepare(
+      `SELECT COUNT(*) n FROM email_activation_requests
+       WHERE email LIKE ? AND created_at>?`)
+      .bind(`%@${emailDomainOf(email)}`, now - 3600e3).first()
+      .catch(() => null);
+    if (dr && (Number(dr.n) || 0) >= domainCap)
+      return { ok: false, code: "email_code_rate_limited",
+        status: 429,
+        error: "该邮箱域名发送太频繁，1小时后再试；也可以用邀请码或申诉人工激活" };
+  }
   await env.DB.prepare(`UPDATE email_activation_requests
     SET consumed_at=?,consumed_via='superseded'
     WHERE email=? AND consumed_at IS NULL`).bind(now, email).run()
@@ -2012,7 +2219,8 @@ async function issueActivation(env, { email, userId = null,
     .map(b => `${b}/activate?token=${token}`);
   let mailSent = false, mailError = null;
   try {
-    await sendActivationMail(env, email, { code, links, reverseCode });
+    await sendActivationMail(env, email,
+      { code, links, reverseCode, purpose });
     mailSent = true;
   } catch (e) { mailError = String(e?.message || e); }
   await logActivation(env, { email, userId, event: "issued",
@@ -2020,6 +2228,7 @@ async function issueActivation(env, { email, userId = null,
     detail: purpose, ip, now });
   return { ok: true, id, mailSent, mailError,
     provider: selectEmailProvider(env, email).name,
+    mainlandDomain: isMainlandEmail(email),
     codeExpiresInSec: 600, linkExpiresInSec: 1800, cooldownSec: 60,
     reverseAvailable: !!env?.EMAIL_INBOUND_WEBHOOK_SECRET,
     ...(env?.EMAIL_INBOUND_WEBHOOK_SECRET ? { reverse: {
@@ -3511,8 +3720,15 @@ const badCredentials = () => json({ ok: false,
   code: "bad_credentials",
   error: "邮箱或密码不对；没账号请注册，忘了密码可以找回",
   actions: ["register", "recover"] }, 401);
-const acceptedMail = (email, hint) => json({ ok: true,
-  accepted: true, emailMasked: maskEmail(email),
+// 332: mailSent is always present. It reports only whether the
+// send channel actually sent (or, when no send is attempted for
+// anti-enumeration, whether the channel is healthy for that
+// address) — never whether the account exists. Client stops
+// honestly on mailSent:false instead of advancing to a code
+// step that can never complete.
+const acceptedMail = (email, hint, mailSent = false) => json({
+  ok: true, accepted: true, mailSent: !!mailSent,
+  emailMasked: maskEmail(email),
   codeLength: EMAIL_CODE_LENGTH, codeExpiresInSec: 600,
   linkExpiresInSec: 1800, cooldownSec: 60, hint });
 async function revokeAllSessions(env, uid) {
@@ -3567,8 +3783,9 @@ async function handleAccount(req, env, url, ctx) {
       { confirmSuggestion: !!body.confirmSuggestion });
     if (!v.ok) return json({ ok: false, ...v },
       v.retryable ? 503 : 400);
+    // Check route sends no mail itself: mailSent:false is honest.
     return acceptedMail(v.email,
-      "如果该邮箱可以注册或需要恢复，我们会发送后续指引");
+      "如果该邮箱可以注册或需要恢复，我们会发送后续指引", false);
   }
 
   // ---- formal140 activation routes ----
@@ -3580,8 +3797,18 @@ async function handleAccount(req, env, url, ctx) {
     const bases = activationBases(env, originOf(req, url));
     return json({ ok: true, version: EMAIL_VALIDATION_VERSION,
       channels: {
-        emailLink: { available: emailSenderConfigured(env) },
+        emailLink: { available: emailSenderConfigured(env),
+          mainlandAvailable: !!(env?.EMAIL_SEND_IMPL ||
+            env?.EMAIL_CN_SEND_WEBHOOK_URL),
+          internationalAvailable: !!(env?.EMAIL_SEND_IMPL ||
+            (env?.RESEND_API_KEY && env?.EMAIL_FROM) ||
+            env?.EMAIL_SEND_WEBHOOK_URL) },
         emailCode: { available: emailSenderConfigured(env),
+          mainlandAvailable: !!(env?.EMAIL_SEND_IMPL ||
+            env?.EMAIL_CN_SEND_WEBHOOK_URL),
+          internationalAvailable: !!(env?.EMAIL_SEND_IMPL ||
+            (env?.RESEND_API_KEY && env?.EMAIL_FROM) ||
+            env?.EMAIL_SEND_WEBHOOK_URL),
           length: EMAIL_CODE_LENGTH },
         directRegister: { available: true,
           status: "pending_verification_first" },
@@ -3603,10 +3830,12 @@ async function handleAccount(req, env, url, ctx) {
         mainlandDeliveryVerified:
           ["1","true","yes"].includes(String(
             env.EMAIL_MAINLAND_DELIVERY_VERIFIED || "").toLowerCase()),
-        graceDays: 7,
+        graceDays: 7, limitedDuringGrace: true,
+        limitedPerHourPerSurface: EMAIL_GATE_LIMIT_PER_HOUR,
         surfaces: ["publish","comment","danmaku","dm","profile",
           "plaza","groupbuy"] },
-      hint: "没收到邮件先看垃圾箱；链接打不开可用验证码、反向发信、" +
+      hint: "未验证7天内可限量使用，验证后不限量，到期未验证将受限；" +
+        "没收到邮件先看垃圾箱；链接打不开可用验证码、反向发信、" +
         "邀请码或申诉人工激活，不用开魔法" });
   }
   if (p === "/api/account/register/direct" && req.method === "POST") {
@@ -3692,15 +3921,22 @@ async function handleAccount(req, env, url, ctx) {
         codeExpiresInSec: verification.codeExpiresInSec,
         linkExpiresInSec: verification.linkExpiresInSec,
         cooldownSec: verification.cooldownSec } : null,
+      // 332 1+3口径: grace period is limited-use, not fully
+      // blocked; verification removes the limit, expiry restricts.
       capabilities: { browse: true, likeCollect: "low_rate",
-        publish: false, comment: false, danmaku: false,
-        dm: false, dmStranger: false, plaza: "read_only",
-        groupbuy: "read_only", commerce: false, invite: false },
+        publish: "limited", comment: "limited",
+        danmaku: "limited", dm: "limited", dmStranger: false,
+        plaza: "limited", groupbuy: "limited",
+        profile: "limited", commerce: false, invite: false,
+        limitedPerHourPerSurface: EMAIL_GATE_LIMIT_PER_HOUR },
       hint: verification?.mailSent
-        ? "账号已保存并登录，验证邮件已发：7天内到设置→账号与安全" +
-          "→验证邮箱完成验证，解锁发布/评论/私信/广场发言"
-        : "账号已保存并登录，先浏览没问题；验证邮件暂时没发出去，" +
-          "稍后到设置→账号与安全→验证邮箱重试，不用重新注册" });
+        ? "账号已保存并登录，验证邮件已发：7天内可限量使用" +
+          `（每类每小时${EMAIL_GATE_LIMIT_PER_HOUR}次），到设置→账号与安全` +
+          "→验证邮箱完成验证后不限量，到期未验证将受限"
+        : "账号已保存并登录，7天内可限量使用" +
+          `（每类每小时${EMAIL_GATE_LIMIT_PER_HOUR}次）；验证邮件暂时没发出去，` +
+          "稍后到设置→账号与安全→验证邮箱重试，不用重新注册，" +
+          "到期未验证将受限" });
   }
   if (p === "/api/account/register/start" && req.method === "POST") {
     await ensureEmailVerification(env).catch(() => {});
@@ -3722,14 +3958,22 @@ async function handleAccount(req, env, url, ctx) {
       { confirmSuggestion: !!body.confirmSuggestion });
     if (!v.ok) return json({ ok: false, ...v },
       v.retryable ? 503 : 400);
-    if (!existing)
-      await issueActivation(env, { email: v.email,
+    let mailSent;
+    if (!existing) {
+      const issued = await issueActivation(env, { email: v.email,
         userId: null, purpose: "register",
         ip: ipOf(req), origin: originOf(req, url) })
         .catch(() => null);
-    return acceptedMail(v.email,
-      "如果该邮箱可以注册或需要恢复，我们会发送后续指引；" +
-      "请查收邮件（含垃圾箱），7位验证码10分钟内有效");
+      mailSent = !!issued?.mailSent;
+    } else {
+      // No send attempted (anti-enumeration): mirror channel
+      // health so the answer does not leak existence.
+      mailSent = await mailChannelHealthy(env, v.email, "register");
+    }
+    return acceptedMail(v.email, mailSent
+      ? "如果该邮箱可以注册或需要恢复，我们会发送后续指引；" +
+        "请查收邮件（含垃圾箱），7位验证码10分钟内有效"
+      : "邮件暂时没发出去，稍后再试；不用重复注册", mailSent);
   }
   if (p === "/api/account/recover/start" && req.method === "POST") {
     await ensureEmailVerification(env).catch(() => {});
@@ -3743,14 +3987,21 @@ async function handleAccount(req, env, url, ctx) {
     const existing = await env.DB.prepare(
       "SELECT id FROM users WHERE email=?").bind(fmt.email).first()
       .catch(() => null);
-    if (existing)
-      await issueActivation(env, { email: fmt.email,
+    let mailSent;
+    if (existing) {
+      const issued = await issueActivation(env, { email: fmt.email,
         userId: existing.id, purpose: "password_reset",
         ip: ipOf(req), origin: originOf(req, url) })
         .catch(() => null);
-    return acceptedMail(fmt.email,
-      "如果该邮箱可以找回，我们会发送后续指引；点邮件链接，" +
-      "或输7位验证码后设置新密码，重置后旧设备全部下线");
+      mailSent = !!issued?.mailSent;
+    } else {
+      mailSent = await mailChannelHealthy(env, fmt.email,
+        "password_reset");
+    }
+    return acceptedMail(fmt.email, mailSent
+      ? "如果该邮箱可以找回，我们会发送后续指引；点邮件链接，" +
+        "或输7位验证码后设置新密码，重置后旧设备全部下线"
+      : "邮件暂时没发出去，稍后再试；账号不受影响", mailSent);
   }
   if (p === "/api/account/activate/preview" && req.method === "POST") {
     const r = await previewActivationToken(env, body.token);
@@ -9549,10 +9800,17 @@ class PlazaRoom {
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
     this.state.acceptWebSocket(server); // hibernation API
+    // 332: unverified-grace state rides the attachment so every
+    // message is counted and an expired socket is disconnected,
+    // not just checked once at upgrade.
     server.serializeAttachment({ lastAt: 0,
       name: req.headers.get("x-nexora-plaza-name") || "奈索拉用户",
       uid: req.headers.get("x-nexora-plaza-uid") || "",
-      lang: plazaLang(req.headers.get("x-nexora-plaza-lang")) });
+      lang: plazaLang(req.headers.get("x-nexora-plaza-lang")),
+      limited: req.headers.get("x-nexora-plaza-limited") === "1",
+      deadlineAt: Number(
+        req.headers.get("x-nexora-plaza-deadline")) || null,
+      gateHits: [] });
     const history = (await this.state.storage.get("history")) || [];
     server.send(JSON.stringify({ type: "history", messages: history }));
     return new Response(null, { status: 101, webSocket: client });
@@ -9583,6 +9841,33 @@ class PlazaRoom {
     const now = Date.now();
     const att = ws.deserializeAttachment() || { lastAt: 0 };
     if (now - att.lastAt < MIN_GAP_MS) return; // per-socket rate limit
+    // 332: limited (unverified grace) sockets count every
+    // message against the durable D1 plaza quota (attachment
+    // gateHits mirrors this socket's counted sends); past the
+    // grace deadline the socket is told and disconnected.
+    // Moderation/min-gap rejects above never burn quota.
+    if (att.limited) {
+      if (att.deadlineAt && now > att.deadlineAt) {
+        try { ws.send(JSON.stringify({ type: "blocked",
+          code: "email_verification_required",
+          message: "邮箱验证宽限已到期，验证后可继续在广场发言" })); }
+        catch {}
+        try { ws.close(1008, "email verification required"); }
+        catch {}
+        return;
+      }
+      const gate = await emailGateReserveDecision(this.env,
+        att.uid, "plaza",
+        { limited: true, blocked: false,
+          deadlineAt: att.deadlineAt || null }, now);
+      if (gate) {
+        try { ws.send(JSON.stringify({ type: "rate_limited",
+          code: gate.code, message: gate.error })); } catch {}
+        return;
+      }
+      att.gateHits = [...(Array.isArray(att.gateHits)
+        ? att.gateHits : []).filter(t => now - t < 3600e3), now];
+    }
     // formal248: preserve name/uid/lang — overwriting the whole
     // attachment with {lastAt} silently renamed every sender to
     // the default from their second message on.
@@ -9656,12 +9941,19 @@ async function handlePlaza(req, env, url) {
   const me = await authUser(env, req);
   if (!me) return json({ error: "未登录" }, 401);
   if (me.banned) return json({ error: "账号已被限制" }, 403);
-  const plazaGate = emailGateBlocked(env, me, "plaza");
-  if (plazaGate) return json(plazaGate, 403);
+  // Check only at upgrade (connecting burns no quota); each
+  // message reserves against the plaza quota in the room.
+  const plazaGate = await emailGateCheck(env, me, "plaza");
+  if (plazaGate) return json(plazaGate, plazaGate.status || 403);
+  const plazaDecision = emailGateDecision(env, me);
   const id = env.PLAZA_ROOM.idFromName("global");
   const headers = new Headers(req.headers);
   headers.set("x-nexora-plaza-name", String(me.name || me.username || "奈索拉用户"));
   headers.set("x-nexora-plaza-uid", String(me.id || ""));
+  headers.set("x-nexora-plaza-limited",
+    plazaDecision.limited ? "1" : "");
+  headers.set("x-nexora-plaza-deadline",
+    plazaDecision.deadlineAt ? String(plazaDecision.deadlineAt) : "");
   // formal248: recipient language for plaza translation; explicit
   // ?lang= wins, then the account lang field if present.
   headers.set("x-nexora-plaza-lang",
@@ -10209,20 +10501,11 @@ async function handleSync(req, env, url) {
         message: acct.message, state: acct.state, until: acct.until }, 403);
     const body = await req.json().catch(() => ({}));
     const entries = Array.isArray(body.entries) ? body.entries.slice(0, MAX_BATCH) : null;
-    // formal140 unverified gate (only after mainland delivery
-    // proven + 7d grace; privileged exempt). Rejected per-entry so
-    // the client outbox settles instead of retrying forever.
+    // 332 unverified gate is per-entry (below, after each
+    // entry's own validation/moderation): one gated entry never
+    // rejects the whole batch, and rejected attempts burn no
+    // quota. Privileged exempt.
     const gatePriv = await isPrivilegedAccount(env, me.id).catch(() => false);
-    const gateHit = (entries || []).find(e =>
-      emailGateBlocked(env, me, e?.kind, { privileged: gatePriv }));
-    if (gateHit) {
-      const g = emailGateBlocked(env, me, gateHit.kind,
-        { privileged: gatePriv });
-      return json({ ok: false, ...g,
-        rejected: entries.filter(e => POST_KINDS.has(e?.kind))
-          .map(e => ({ id: e.id, error: g.code, message: g.error })),
-        acked: [] }, 403);
-    }
     if (!entries) return json({ error: "entries required" }, 400);
     const now = Date.now();
     const recent = await env.DB.prepare(
@@ -10298,6 +10581,19 @@ async function handleSync(req, env, url) {
         continue;
       }
       if (!gateCache.get(e.itemKey)) { acked.push(e.id); continue; }
+      // Idempotent retry of an already-landed entry acks without
+      // burning grace quota again.
+      const dup = await env.DB.prepare(
+        "SELECT id FROM sync_posts WHERE id=?")
+        .bind(`${me.id}:${e.id}`).first().catch(() => null);
+      if (dup) { acked.push(e.id); continue; }
+      const gate = await emailGateReserve(env, me, e.kind,
+        { privileged: gatePriv });
+      if (gate) {
+        rejected.push({ id: e.id, error: gate.code,
+          message: gate.error });
+        continue;
+      }
       fresh.push(e);
       stmts.push(env.DB.prepare(
         `INSERT INTO sync_posts(id,user_id,client_id,kind,item_key,text,color,reply_to,client_at,created_at,
@@ -11201,6 +11497,20 @@ async function handleSync(req, env, url) {
       }
       return false;
     };
+    // 332: all four groupbuy write routes pass the email gate.
+    // Check at entry (no quota burned); each route reserves one
+    // hit after its own validation/moderation, before writing.
+    const GB_WRITE_ROUTES = new Set(["/api/sync/gb/review",
+      "/api/sync/gb/submit-shop", "/api/sync/gb/correction",
+      "/api/sync/gb/draft"]);
+    if (GB_WRITE_ROUTES.has(p) && req.method === "POST") {
+      const gate = await emailGateCheck(env, me, "groupbuy");
+      if (gate) return json(gate, gate.status || 403);
+    }
+    const gbReserve = async () => {
+      const gate = await emailGateReserve(env, me, "groupbuy");
+      return gate ? json(gate, gate.status || 403) : null;
+    };
 
     if (p === "/api/sync/gb/review" && req.method === "POST") {
       const shopId = String(body.shopId || "").slice(0, 128);
@@ -11215,6 +11525,8 @@ async function handleSync(req, env, url) {
         return json({ ok: false, code: "blocked",
           error: "这条含敏感词，改一下再发吧" }, 422);
       const images = gbImages(body.images);
+      const gbGate = await gbReserve();
+      if (gbGate) return gbGate;
       const id = gbId("gbr-");
       await env.DB.prepare(
         `INSERT INTO gb_reviews VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
@@ -11247,6 +11559,8 @@ async function handleSync(req, env, url) {
         "SELECT id,status,dup_count FROM gb_shop_submissions WHERE norm_key=?")
         .bind(norm).first().catch(() => null);
       if (existing) {
+        const gbGate = await gbReserve();
+        if (gbGate) return gbGate;
         await env.DB.prepare(
           "UPDATE gb_shop_submissions SET dup_count=dup_count+1 WHERE id=?")
           .bind(existing.id).run().catch(() => null);
@@ -11258,6 +11572,8 @@ async function handleSync(req, env, url) {
           note: "这家已有人提交，已合并计数，不重复建条" });
       }
       const images = gbImages(body.images);
+      const gbGate = await gbReserve();
+      if (gbGate) return gbGate;
       const id = gbId("gbs-");
       await env.DB.prepare(
         `INSERT INTO gb_shop_submissions VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
@@ -11288,6 +11604,8 @@ async function handleSync(req, env, url) {
       if (await textBlocked(newValue + " " + String(body.note || "")))
         return json({ ok: false, code: "blocked",
           error: "这条含敏感词，改一下再发吧" }, 422);
+      const gbGate = await gbReserve();
+      if (gbGate) return gbGate;
       const id = gbId("gbc-");
       await env.DB.prepare("INSERT INTO gb_corrections VALUES(?,?,?,?,?,?,?,?)")
         .bind(id, me.id, shopId, field, newValue,
@@ -11301,6 +11619,8 @@ async function handleSync(req, env, url) {
       const payload = JSON.stringify(body.payload || {});
       if (!kind || payload.length > 20000)
         return json({ ok: false, error: "草稿不对" }, 400);
+      const gbGate = await gbReserve();
+      if (gbGate) return gbGate;
       await env.DB.prepare(
         `INSERT INTO gb_drafts VALUES(?,?,?,?)
          ON CONFLICT(user_id,kind) DO UPDATE SET
@@ -11702,11 +12022,19 @@ async function handleProfileMedia(req, env, url, ctx, fetchImpl) {
   const me = await authUser(env, req);
   if (!me) return json({ error: "未登录" }, 401);
   if (me.banned) return json({ error: "账号已被限制" }, 403);
-  // formal156: unverified mailbox = unactivated; no avatar/
-  // background/handle changes until ownership is proven.
-  const gate = emailGateBlocked(env, me, "profile");
-  if (gate && req.method === "POST")
-    return json(gate, gate.status || 403);
+  // 332: every profile write (handle POST, avatar/background
+  // PUT, DELETE) passes the email gate — grace = limited quota,
+  // expired = 403. Check at entry burns no quota; each write
+  // reserves after its own validation. GET handle-check stays
+  // open.
+  if (["POST", "PUT", "DELETE"].includes(req.method)) {
+    const gate = await emailGateCheck(env, me, "profile");
+    if (gate) return json(gate, gate.status || 403);
+  }
+  const profileReserve = async () => {
+    const gate = await emailGateReserve(env, me, "profile");
+    return gate ? json(gate, gate.status || 403) : null;
+  };
   await ensureProfileMediaSchema(env);
   const now = Date.now();
 
@@ -11744,6 +12072,8 @@ async function handleProfileMedia(req, env, url, ctx, fetchImpl) {
     if (await handleTakenBy(env, v.lower, me.id, now))
       return json({ ok: false, code: "handle_taken",
         error: "这个奈索拉号已被占用，换一个试试" }, 409);
+    const handleGate = await profileReserve();
+    if (handleGate) return handleGate;
     // Claim first on the PK: a concurrent 抢注 for the same handle
     // loses here even if both passed the check above.
     const claim = await env.DB.prepare(
@@ -11813,6 +12143,8 @@ async function handleProfileMedia(req, env, url, ctx, fetchImpl) {
       if (ctx?.waitUntil) ctx.waitUntil(del);
     };
     if (req.method === "DELETE") {
+      const deleteGate = await profileReserve();
+      if (deleteGate) return deleteGate;
       await env.DB.prepare(
         `UPDATE users SET ${col}='',${keyCol}='',` +
         `${kind}_updated_at=? WHERE id=?`)
@@ -11842,6 +12174,8 @@ async function handleProfileMedia(req, env, url, ctx, fetchImpl) {
         .split(";")[0].trim().toLowerCase())
       return json({ error: "只支持 JPG / PNG / WebP 图片" }, 415);
     const clean = stripImageMetadata(buf, type);
+    const putGate = await profileReserve();
+    if (putGate) return putGate;
     const key = await userProfileKey(me.id, kind, now, EXT_OF[type]);
     const res = await s3Fetch(env, PROFILE_MEDIA_PROVIDER, "PUT", key, {
       body: clean, headers: { "content-type": type }, fetchImpl })
@@ -13508,9 +13842,11 @@ async function handleDm(req, env, url) {
       .bind(me.id, clientId).first().catch(() => null);
     if (prior) return json({ ok: true, id: clientId,
       at: prior.created_at, duplicate: true });
-    const gate = emailGateBlocked(env, me, "dm",
-      { privileged: await isPrivilegedAccount(env, me.id).catch(() => false) });
-    if (gate) return json(gate, 403);
+    const dmPriv = await isPrivilegedAccount(env, me.id)
+      .catch(() => false);
+    const gate = await emailGateCheck(env, me, "dm",
+      { privileged: dmPriv });
+    if (gate) return json(gate, gate.status || 403);
     if (!(await allowed(env, me, peer)))
       return json({ error: "关注后才能私信", code: "follow-first" }, 403);
     const cdDm = await moderationCooldown(env, me.id);
@@ -13537,6 +13873,11 @@ async function handleDm(req, env, url) {
       "SELECT COUNT(*) n FROM dm_messages WHERE sender_id=? AND created_at>?")
       .bind(me.id, now - 60000).first();
     if (recent.n >= SEND_PER_MIN) return json({ error: "rate limited" }, 429);
+    // Reserve only now: follow/moderation/rate rejects above
+    // never burn grace quota.
+    const dmGate = await emailGateReserve(env, me, "dm",
+      { privileged: dmPriv });
+    if (dmGate) return json(dmGate, dmGate.status || 403);
     const ins = await env.DB.prepare(
       `INSERT INTO dm_messages(id,sender_id,peer_id,client_id,text,kind,meta,created_at)
        VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(sender_id,client_id) DO NOTHING`)
@@ -14280,6 +14621,51 @@ async function handlePublish(req, env, url, fetchImpl, ctx) {
     return json({ ok: true, works, counts,
       featuredCount: counts.featured });
   }
+  // 339 founder: edit own work title/caption (cover keeps the
+  // existing media?kind=cover owner). Owner only, moderated
+  // exactly like publish init; hard block keeps old text intact.
+  const editM = p.match(/^\/api\/publish\/([\w-]+)\/edit$/);
+  if (editM && req.method === "POST") {
+    const b = await req.json().catch(() => ({}));
+    const title = clean(b.title, 80).trim();
+    const desc = clean(b.desc, 5000);
+    if (!title) return json({ error: "标题不能为空" }, 400);
+    const work = await env.DB.prepare(
+      "SELECT id,status FROM user_works WHERE id=? AND user_id=?")
+      .bind(editM[1], me.id).first();
+    if (!work) return json({ error: "作品不存在" }, 404);
+    if (work.status === "uploading")
+      return json({ error: "作品还没发布完，发布后再编辑" }, 409);
+    const editPriv = await isPrivilegedAccount(env, me.id)
+      .catch(() => false);
+    const editGate = await emailGateReserve(env, me, "publish",
+      { privileged: editPriv });
+    if (editGate) return json(editGate, editGate.status || 403);
+    await refreshCustomLexicon(env);
+    const cdEdit = await moderationCooldown(env, me.id);
+    if (cdEdit.cooled) return cooldownJson(cdEdit);
+    let editVerdict;
+    try {
+      editVerdict = checkText({ surface: "publish",
+        text: `${title} ${desc}` });
+    } catch {
+      return json({ error: "content_blocked", category: "sensitive",
+        message: "这条可能含违规表达，换个说法再保存吧" }, 422);
+    }
+    if (publishHardBlock(editVerdict)) {
+      await recordBlock(env, { userId: me.id, result: editVerdict,
+        surface: "publish", text: `${title} ${desc}` })
+        .catch(() => {});
+      return json({ error: "content_blocked",
+        category: editVerdict.category,
+        message: (editVerdict.message || "含硬违规内容") +
+          "；如认为误判可申诉" }, 422);
+    }
+    await env.DB.prepare(
+      "UPDATE user_works SET title=?,desc=?,updated_at=? WHERE id=? AND user_id=?")
+      .bind(title, desc, Date.now(), editM[1], me.id).run();
+    return json({ ok: true, workId: editM[1], title, desc });
+  }
   const pinM = p.match(/^\/api\/publish\/([\w-]+)\/pin$/);
   if (pinM && req.method === "POST") {
     const b = await req.json().catch(() => ({}));
@@ -14357,9 +14743,11 @@ async function handlePublish(req, env, url, fetchImpl, ctx) {
   }
   if (p === "/api/publish/init" && req.method === "POST") {
     const b = await req.json().catch(() => ({}));
-    const gate = emailGateBlocked(env, me, "publish",
-      { privileged: await isPrivilegedAccount(env, me.id).catch(() => false) });
-    if (gate) return json(gate, 403);
+    const pubPriv = await isPrivilegedAccount(env, me.id)
+      .catch(() => false);
+    const gate = await emailGateCheck(env, me, "publish",
+      { privileged: pubPriv });
+    if (gate) return json(gate, gate.status || 403);
     if (!clean(b.title, 80).trim()) return json({ error: "标题不能为空" }, 400);
     // v113: check title/desc/tags BEFORE creating the row or
     // accepting media bytes; block/suspect -> 422, no row.
@@ -14397,6 +14785,11 @@ async function handlePublish(req, env, url, fetchImpl, ctx) {
     // hard 403 at init for every unverified user — a main
     // 审核太紧 root cause). Selfie badge/gates on other surfaces
     // unchanged; works publish + post-review instead.
+    // 332: reserve grace quota only after title/moderation/8K
+    // validation passed, before the row is created.
+    const pubGate = await emailGateReserve(env, me, "publish",
+      { privileged: pubPriv });
+    if (pubGate) return json(pubGate, pubGate.status || 403);
     const id = "w-" + [...crypto.getRandomValues(new Uint8Array(9))]
       .map((x) => x.toString(16).padStart(2, "0")).join("");
     const now = Date.now();
