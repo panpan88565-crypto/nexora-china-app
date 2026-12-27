@@ -13523,13 +13523,54 @@ async function handleDmMedia(req, env, url, fetchImpl) {
 // 小兰 (official AI account) without her password and without
 // burning one-time login codes (5/hour). Gate = media-secret
 // surrogate channel OR privileged founder/admin session;
-// every send audit-logged. Read paths are read-only.
+// every send audit-logged. Inbox listing is read-only; opening
+// a thread or replying marks that peer's messages read (below).
 async function xiaolanAccount(env) {
   return env.DB.prepare(
     `SELECT id,name,username FROM users
      WHERE official_verified_at IS NOT NULL
        AND COALESCE(official_badge_label,'官方AI助手')='官方AI助手'
      ORDER BY created_at ASC LIMIT 1`).first().catch(() => null);
+}
+// formal366 admin DM read sync: thread view / reply through
+// the admin channel must write 小兰's dm_conversations.read_at
+// and recompute unread_count exactly like POST /api/dm/read,
+// or the peer's client (peerReadAt) shows 已送达 forever and
+// her unread badge never clears. Watermark = the peer's last
+// message time (never wall-clock now, so a message landing
+// during the reply is not marked read unseen); unread is
+// recomputed in the same upsert from messages after the
+// effective watermark, and read_at never moves backwards.
+// last_text/last_at are untouched on conflict.
+async function markAdminDmRead(env, xlId, peer) {
+  const row = await env.DB.prepare(
+    `SELECT COALESCE(MAX(created_at),0) through_at
+       FROM dm_messages WHERE sender_id=? AND peer_id=?`)
+    .bind(peer, xlId).first().catch(() => null);
+  const throughAt = Math.max(0, Number(row?.through_at) || 0);
+  await env.DB.prepare(
+    `INSERT INTO dm_conversations(user_id,peer_id,last_text,last_at,
+       unread_count,read_at)
+     VALUES(?,?,NULL,0,
+       (SELECT COUNT(*) FROM dm_messages
+         WHERE sender_id=? AND peer_id=? AND created_at>?),?)
+     ON CONFLICT(user_id,peer_id) DO UPDATE SET
+       unread_count=(SELECT COUNT(*) FROM dm_messages
+         WHERE sender_id=excluded.peer_id
+           AND peer_id=excluded.user_id
+           AND created_at>MAX(
+             COALESCE(dm_conversations.read_at,0),
+             excluded.read_at)),
+       read_at=MAX(COALESCE(dm_conversations.read_at,0),
+         excluded.read_at)`)
+    .bind(xlId, peer, peer, xlId, throughAt, throughAt).run();
+  const after = await env.DB.prepare(
+    `SELECT read_at, unread_count FROM dm_conversations
+      WHERE user_id=? AND peer_id=?`)
+    .bind(xlId, peer).first().catch(() => null);
+  return { readAt: Math.max(throughAt,
+      Number(after?.read_at) || 0),
+    unread: Math.max(0, Number(after?.unread_count) || 0) };
 }
 async function handleAdminDm(req, env, url) {
   const p = url.pathname;
@@ -13576,7 +13617,11 @@ async function handleAdminDm(req, env, url) {
       meta: (() => { try {
         return r.meta ? JSON.parse(r.meta) : null;
       } catch { return null; } })(), at: r.at }));
-    return json({ ok: true, me: xl, peer, messages });
+    // formal366: opening the thread is reading it — sync
+    // read_at/unread so the peer sees 对方已读.
+    const read = await markAdminDmRead(env, xl.id, peer);
+    return json({ ok: true, me: xl, peer, messages,
+      readAt: read.readAt, unread: read.unread });
   }
   if (p === "/api/admin/dm/send" && req.method === "POST") {
     const body = await req.json().catch(() => ({}));
@@ -13619,13 +13664,18 @@ async function handleAdminDm(req, env, url) {
     if (verdict.verdict !== "allow" && verdict.verdict !== "care")
       return json({ ok: false, code: "content_blocked",
         error: verdict.message || "这条没通过审核" }, 422);
+    // formal366: replying is reading — sync read_at/unread
+    // before inserting, watermarked at the peer's last
+    // message so a concurrent new message stays unread.
+    const read = await markAdminDmRead(env, xl.id, peer);
     const clientId = dmIdOk(body.clientId) ? body.clientId
       : `adm-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
     const prior = await env.DB.prepare(
       "SELECT created_at FROM dm_messages WHERE sender_id=? AND client_id=?")
       .bind(xl.id, clientId).first().catch(() => null);
     if (prior) return json({ ok: true, id: clientId,
-      at: prior.created_at, duplicate: true });
+      at: prior.created_at, duplicate: true,
+      readAt: read.readAt, unread: read.unread });
     const now = Date.now();
     const ins = await env.DB.prepare(
       `INSERT INTO dm_messages(id,sender_id,peer_id,client_id,text,kind,meta,created_at)
@@ -13651,7 +13701,8 @@ async function handleAdminDm(req, env, url) {
         `kind=${kind} clientId=${clientId}`).catch(() => {});
     }
     return json({ ok: true, id: clientId, at: now,
-      duplicate: !inserted });
+      duplicate: !inserted,
+      readAt: read.readAt, unread: read.unread });
   }
   return json({ error: "not found" }, 404);
 }
