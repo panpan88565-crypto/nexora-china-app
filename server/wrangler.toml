@@ -24,6 +24,25 @@ INTERNETPORT_ENDPOINT = "https://s3.ipswarm.com"
 INTERNETPORT_BUCKET = "ip-1002322"
 CDNSHARK_REGION = "cdnshark-sto-hdd-01"
 PLAZA_LIVE = "1"
+# VCDN shadow merge 2026-12-28: switch OFF, gray 0.
+# VCDN_API_KEY in Worker secrets only. Default Project has
+# no UUID; API key scopes the project, ID is placeholder only.
+VCDN_ENABLED = "0"
+VCDN_GRAY_PERCENT = "0"
+VCDN_MONTHLY_CAP_GB = "499.99"
+VCDN_API_BASE = "https://cdn.vcdn.me"
+VCDN_EMBED_BASE = "https://embed.vcdn.me"
+VCDN_PROJECT_ID = "default"
+
+# Filebase shadow merge 2026-12-28: gate OFF by default.
+# FILEBASE_KEY_ID / FILEBASE_SECRET_KEY in Worker secrets only
+# (injected 2026-12-28 with the 9-row dashboard deploy).
+# Plain rows below mirror the injected dashboard values;
+# keep_vars=true keeps dashboard secrets on Git deploys.
+FILEBASE_ENABLED = "0"
+FILEBASE_BUCKET = "panpan88565-free-20261228"
+FILEBASE_ENDPOINT = "https://s3.filebase.io"
+FILEBASE_REGION = "auto"
 
 [[durable_objects.bindings]]
 name = "PLAZA_ROOM"
@@ -40,3 +59,4 @@ enabled = true
 head_sampling_rate = 1
 invocation_logs = true
 persist = true
+

@@ -191,20 +191,42 @@ const PROVIDERS = {
              endpoint: "", region: "auto", style: "path",
              endpointVar: "IBEE_ENDPOINT", bucketVar: "IBEE_BUCKET",
              idVar: "IBEE_KEY_ID", secretVar: "IBEE_SECRET_KEY" },
+  // Filebase private bucket, 5GB free / 10GB-mo bandwidth
+  // (console read 2026-12-28). Role video reuses the handleMedia
+  // gateway gate; policy above the gateway: covers first, video
+  // HOT replica only, never sole copy, never primary. Switch new
+  // writes at 4.8GB; bandwidth cap tighter: stop hot-replica
+  // reads near 9.5GB/mo. gateVar: shadow switch, default OFF —
+  // creds() returns null until FILEBASE_ENABLED="1", so no
+  // production read/write routes here in the shadow period.
+  filebase:{ role: "video", bucket: "panpan88565-free-20261228",
+             endpoint: "https://s3.filebase.io",
+             region: "auto", style: "path",
+             endpointVar: "FILEBASE_ENDPOINT", bucketVar: "FILEBASE_BUCKET",
+             regionVar: "FILEBASE_REGION", gateVar: "FILEBASE_ENABLED",
+             idVar: "FILEBASE_KEY_ID", secretVar: "FILEBASE_SECRET_KEY" },
 };
-const resolveProvider=(env,name)=>{const p=PROVIDERS[name];if(!p)return null;const endpoint=(p.endpointVar&&env?.[p.endpointVar])||p.endpoint;const bucket=(p.bucketVar&&env?.[p.bucketVar])||p.bucket;const region=(p.regionVar&&env?.[p.regionVar])||p.region;return endpoint?{...p,endpoint,bucket,region}:null;};
+const resolveProvider=(env,name)=>{const p=PROVIDERS[name];if(!p)return null;const endpoint=cleanCred((p.endpointVar&&env?.[p.endpointVar])||p.endpoint);const bucket=cleanCred((p.bucketVar&&env?.[p.bucketVar])||p.bucket);const region=cleanCred((p.regionVar&&env?.[p.regionVar])||p.region);return endpoint?{...p,endpoint,bucket,region}:null;};
 // Wired = endpoint known AND both secrets present in Worker env.
 // Names/booleans only, never secret values; used by audit/tests.
-const providerStatus=(env)=>Object.fromEntries(Object.entries(PROVIDERS).map(([name,p])=>[name,{role:p.role,bucket:(p.bucketVar&&env?.[p.bucketVar])||p.bucket,endpointKnown:!!resolveProvider(env,name),secretsPresent:!!(env?.[p.idVar]&&env?.[p.secretVar]),wired:!!(resolveProvider(env,name)&&env?.[p.idVar]&&env?.[p.secretVar])}]));
+const providerStatus=(env)=>Object.fromEntries(Object.entries(PROVIDERS).map(([name,p])=>[name,{role:p.role,bucket:cleanCred((p.bucketVar&&env?.[p.bucketVar])||p.bucket),endpointKnown:!!resolveProvider(env,name),secretsPresent:!!(cleanCred(env?.[p.idVar])&&cleanCred(env?.[p.secretVar])),wired:!!(resolveProvider(env,name)&&creds(env,p))}]));
 // formal207: console copy/paste of warehouse credentials often adds
 // surrounding whitespace/newlines or quotes. Signing with the raw
 // pasted secret yields SignatureDoesNotMatch even though the key
 // pair is right (B2 avatar upload, founder device 2026-12-25), so
 // normalize once here — the sole credential owner for every
 // provider. Real B2/Coritan keys never contain quotes or spaces.
-const cleanCred = v => String(v ?? "").trim()
-  .replace(/^(['"])([\s\S]*)\1$/, "$2").trim();
+// 2026-12-28: dashboard paste can also break a key across lines
+// (VCDN_API_KEY arrived with internal newlines/spaces), so strip
+// ALL whitespace anywhere in the value, not just the ends. No real
+// API key/token/base64 secret contains whitespace; every secret
+// env read in this bundle routes through cleanCred.
+const cleanCred = v => String(v ?? "").replace(/\s+/g, "")
+  .replace(/^(['"])([\s\S]*)\1$/, "$2").replace(/\s+/g, "");
 const creds = (env, p) => {
+  // Shadow gate (Filebase): provider stays dark until its gateVar
+  // is exactly "1"; missing/any other value = not wired, fail-soft.
+  if (p.gateVar && cleanCred(env?.[p.gateVar]) !== "1") return null;
   const id = cleanCred(env?.[p.idVar]);
   const secret = cleanCred(env?.[p.secretVar]);
   return id && secret ? { id, secret } : null;
@@ -301,9 +323,9 @@ const b64 = buf => { // chunked: spread on a big archive overflows the stack
 };
 const unb64 = s => Uint8Array.from(atob(s), ch => ch.charCodeAt(0));
 async function archiveKey(env) {
-  if (!env?.USER_ARCHIVE_KEY) return null;
+  if (!cleanCred(env?.USER_ARCHIVE_KEY)) return null;
   try {
-    const raw = unb64(env.USER_ARCHIVE_KEY);
+    const raw = unb64(cleanCred(env.USER_ARCHIVE_KEY));
     if (raw.length !== 32) return null;
     return crypto.subtle.importKey("raw", raw, "AES-GCM", false,
       ["encrypt", "decrypt"]);
@@ -373,7 +395,7 @@ async function restoreUserArchive(env, uid, fetchImpl, email) {
 // fail-soft 502, never an unhandled throw into the dispatch layer.
 const MEDIA_PREFIXES = ["media-v1/", "covers-v1/"]; // formal214: low rendition route deleted; original file only
 const uploadAuthorized = (req, env) => {
-  const want = env?.MEDIA_UPLOAD_SECRET;
+  const want = cleanCred(env?.MEDIA_UPLOAD_SECRET);
   const got = req.headers.get("x-media-upload-secret") || "";
   if (!want || got.length !== want.length) return false;
   let diff = 0;
@@ -398,7 +420,7 @@ async function handleStorageProbe(req, env, url, fetchImpl) {
   if (!privileged) return json({ error: "未登录" }, 401);
   const status = providerStatus(env);
   const out = { ok: true, providers: status,
-    archiveKeyPresent: !!env?.USER_ARCHIVE_KEY,
+    archiveKeyPresent: !!cleanCred(env?.USER_ARCHIVE_KEY),
     b2CredentialShape: credentialShape(env, PROVIDERS.b2) };
   if (url.searchParams.get("write") === "1") {
     const name = url.searchParams.get("provider") || "b2";
@@ -1209,6 +1231,517 @@ async function handlePoolAdmin(req, env, url, fetchImpl, ctx) {
   return json({ error: "not found" }, 404);
 }
 
+
+// ===== src/vcdn.js =====
+// VCDN unlimited warehouse — independent adapter (shadow merge
+// 2026-12-28, founder: 放R二里面 = into the total system).
+// VCDN is NOT S3: never a row in the SigV4 PROVIDERS table, no
+// MP4 direct link, playback is token HLS (/api/v1/*). This section is the
+// sole owner of VCDN API calls. Two hook points only:
+//   1. replica ingest  POST /api/admin/vcdn/replicate (admin)
+//   2. playback resolve GET /api/playback/resolve (auth)
+// Player core, recommendation mechanism and boards untouched.
+// VCDN_ENABLED defaults 0: every resolve falls back to the
+// original pool URL and the original warehouse stays primary.
+// Secrets from env only (VCDN_API_KEY secret; VCDN_API_BASE /
+// VCDN_PROJECT_ID / VCDN_EMBED_BASE vars). Missing key or any
+// VCDN-side failure = fail-soft to the pool, never broken
+// playback. Probe evidence 2026-12-28: upload->READY->embed
+// play->delete passed; console shows no quota cap ("unlimited"
+// is a website claim), mainland direct-connect untested.
+const VCDN_CHUNK_BYTES = 8 * 1024 * 1024; // documented part size
+const VCDN_TOKEN_TTL_MS = 3600 * 1000; // playback-token TTL (probe)
+const VCDN_TOKEN_REFRESH_BEFORE_MS = 300 * 1000; // refresh 5m early
+const VCDN_DEFAULT_MONTHLY_CAP_GB = 499.99; // founder guardrail
+const vcdnTrimSlash = (v) => cleanCred(v).replace(/\/+$/, "");
+
+function createVcdnAdapter(env = {}, opts = {}) {
+  const fetchImpl = opts.fetchImpl || fetch;
+  const now = opts.now || (() => Date.now());
+  const timeoutMs = opts.timeoutMs ?? 15000;
+  const apiBase = vcdnTrimSlash(env.VCDN_API_BASE) || "https://cdn.vcdn.me";
+  const embedBase = vcdnTrimSlash(env.VCDN_EMBED_BASE) ||
+    "https://embed.vcdn.me";
+  const apiKey = cleanCred(env.VCDN_API_KEY);
+  const projectId = cleanCred(env.VCDN_PROJECT_ID);
+  const enabled = String(env.VCDN_ENABLED ?? "0") === "1";
+  const grayPercent = Math.min(100, Math.max(0,
+    Number(env.VCDN_GRAY_PERCENT ?? 0) || 0));
+  const monthlyCapBytes = (Number(env.VCDN_MONTHLY_CAP_GB) > 0
+    ? Number(env.VCDN_MONTHLY_CAP_GB)
+    : VCDN_DEFAULT_MONTHLY_CAP_GB) * 1e9;
+  const tokenCache = new Map();
+  const tokenInflight = new Map();
+  let monthKey = "";
+  let monthEstimatedBytes = 0;
+  const configured = () => Boolean(apiKey);
+  const active = () => enabled && configured();
+  function monthOf(ts) {
+    const d = new Date(ts);
+    return `${d.getUTCFullYear()}-` +
+      `${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+  }
+  function trafficGuard(estimatedBytes = 0) {
+    const mk = monthOf(now());
+    if (mk !== monthKey) { monthKey = mk; monthEstimatedBytes = 0; }
+    if (monthEstimatedBytes + estimatedBytes > monthlyCapBytes)
+      return { ok: false, month: mk, usedBytes: monthEstimatedBytes,
+        capBytes: monthlyCapBytes };
+    monthEstimatedBytes += estimatedBytes;
+    return { ok: true, month: mk, usedBytes: monthEstimatedBytes,
+      capBytes: monthlyCapBytes };
+  }
+  async function api(path, { method = "GET", json: jsonBody, form } = {}) {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), timeoutMs);
+    try {
+      const headers = { "x-api-key": apiKey };
+      let body;
+      if (jsonBody !== undefined) {
+        headers["content-type"] = "application/json";
+        body = JSON.stringify(jsonBody);
+      } else if (form !== undefined) {
+        body = form; // FormData sets its own content-type
+      }
+      const res = await fetchImpl(apiBase + path,
+        { method, headers, body, signal: ctl.signal });
+      const text = await res.text().catch(() => "");
+      let data = null;
+      try { data = text ? JSON.parse(text) : null; } catch { /* null */ }
+      if (!res.ok) {
+        const err = new Error(`vcdn ${method} ${path} -> ${res.status}`);
+        err.status = res.status;
+        throw err;
+      }
+      return data;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  // Deterministic per video (poolHash01, same family as pool
+  // segment pick) so a work never flips source between swipes.
+  function inGray(videoId, userKey = "") {
+    if (!active() || grayPercent <= 0) return false;
+    if (grayPercent >= 100) return true;
+    return poolHash01(`${videoId}:${userKey}`) * 100 < grayPercent;
+  }
+  // Upload one work as a VCDN replica; original stays primary.
+  // `bytes` for tests/small files, `chunks` async iterable
+  // streamed in 8MiB parts so the worker never buffers a video.
+  async function uploadVideo({
+    videoId, filename, contentType = "video/mp4", size,
+    bytes, chunks, title, visibility = "private", ladder = "source",
+  }) {
+    if (!configured()) throw new Error("vcdn not configured");
+    if (!videoId || !filename || !(size > 0))
+      throw new Error("vcdn upload needs videoId, filename, size>0");
+    // Real ladder set (docs): source/standard/full/
+    // single_rendition — no fast/eco. Resolutions undocumented.
+    if (!["source", "standard", "full", "single_rendition"]
+        .includes(ladder))
+      throw new Error(`vcdn ladder not supported: ${ladder}`);
+    // Single-file cap: docs 2GiB vs upload page 5.4GB; use 2GiB.
+    if (size > 2 * 1024 * 1024 * 1024)
+      throw new Error("vcdn file over 2GiB cap");
+    const init = await api("/api/v1/uploads/init", {
+      method: "POST",
+      json: {
+        filename, contentType, fileSize: size,
+        title: title || videoId, visibility,
+        ladderProfile: ladder,
+      },
+    });
+    const uploadId = init?.uploadId;
+    const vcdnVideoId = init?.videoId;
+    if (!uploadId || !vcdnVideoId) throw new Error("vcdn init missing ids");
+    let index = 0;
+    let sent = 0;
+    const sendPart = async (part) => {
+      const form = new FormData();
+      form.append("part", new Blob([part], { type: contentType }), filename);
+      const r = await api(
+        `/api/v1/uploads/${encodeURIComponent(uploadId)}/chunk?index=${index}`,
+        { method: "POST", form });
+      index += 1;
+      sent += part.byteLength;
+      return r;
+    };
+    if (bytes) {
+      for (let off = 0; off < bytes.byteLength; off += VCDN_CHUNK_BYTES)
+        await sendPart(bytes.subarray(off, off + VCDN_CHUNK_BYTES));
+    } else if (chunks) {
+      let buf = new Uint8Array(0);
+      for await (const piece of chunks) {
+        const merged = new Uint8Array(buf.byteLength + piece.byteLength);
+        merged.set(buf); merged.set(piece, buf.byteLength);
+        buf = merged;
+        while (buf.byteLength >= VCDN_CHUNK_BYTES) {
+          await sendPart(buf.subarray(0, VCDN_CHUNK_BYTES));
+          buf = buf.slice(VCDN_CHUNK_BYTES);
+        }
+      }
+      if (buf.byteLength) await sendPart(buf);
+    } else {
+      throw new Error("vcdn upload needs bytes or chunks");
+    }
+    if (sent !== size)
+      throw new Error(`vcdn upload size mismatch sent=${sent} size=${size}`);
+    const done = await api(
+      `/api/v1/uploads/${encodeURIComponent(uploadId)}/complete`,
+      { method: "POST", json: {} });
+    return {
+      video_id: videoId, provider: "vcdn",
+      vcdn_video_id: vcdnVideoId, visibility, ladder,
+      state: done?.status || "processing", bytes: size,
+    };
+  }
+  async function fetchToken(vcdnVideoId) {
+    const data = await api(
+      `/api/v1/videos/${encodeURIComponent(vcdnVideoId)}/playback-token`,
+      { method: "POST", json: { ttlSeconds: 3600 } });
+    const url = data?.streamUrl || data?.url;
+    if (!url) throw new Error("vcdn playback-token missing streamUrl");
+    // Real response: token/exp/streamUrl/videoId (no expiresIn);
+    // exp is epoch seconds, TTL derived from it.
+    const expMs = Number(data?.exp) > 0 ? Number(data.exp) * 1000 : 0;
+    const ttlMs = expMs > now() ? expMs - now() : VCDN_TOKEN_TTL_MS;
+    const entry = { url, expiresAt: now() + ttlMs };
+    tokenCache.set(vcdnVideoId, entry);
+    return entry;
+  }
+  // Admin shadow probe: token issuance without opening the gray
+  // gate. Caller reports host/expiry only, never the token URL.
+  const probeToken = (vcdnVideoId) => fetchToken(vcdnVideoId);
+  // Any failure / disabled / gray miss / traffic cap returns the
+  // caller-supplied fallback (original pool URL).
+  async function getPlayback({
+    videoId, vcdnVideoId, fallback, userKey = "", estimatedBytes = 0,
+  }) {
+    const fb = () => ({ type: "fallback", provider: "pool",
+      video_id: videoId, url: fallback });
+    if (!vcdnVideoId || !inGray(videoId, userKey)) return fb();
+    if (!trafficGuard(estimatedBytes).ok) return fb();
+    try {
+      const cached = tokenCache.get(vcdnVideoId);
+      if (cached &&
+          cached.expiresAt - now() > VCDN_TOKEN_REFRESH_BEFORE_MS)
+        return { type: "hls", provider: "vcdn", video_id: videoId,
+          url: cached.url, expiresAt: cached.expiresAt, cached: true };
+      if (!tokenInflight.has(vcdnVideoId))
+        tokenInflight.set(vcdnVideoId,
+          fetchToken(vcdnVideoId).finally(() =>
+            tokenInflight.delete(vcdnVideoId)));
+      const entry = await tokenInflight.get(vcdnVideoId);
+      return { type: "hls", provider: "vcdn", video_id: videoId,
+        url: entry.url, expiresAt: entry.expiresAt, cached: false };
+    } catch {
+      return fb();
+    }
+  }
+  // Status polling (real fields): GET /api/v1/videos/{id}
+  // status lowercase uploading->uploaded->processing/
+  // transcoding->ready/failed. Upload-side:
+  // GET /api/v1/upload/{uploadId}/status.
+  async function getStatus(vcdnVideoId) {
+    if (!configured()) throw new Error("vcdn not configured");
+    const data = await api(
+      `/api/v1/videos/${encodeURIComponent(vcdnVideoId)}`);
+    return { vcdn_video_id: vcdnVideoId,
+      status: String(data?.status || "").toLowerCase() || null,
+      raw: data };
+  }
+  async function getUploadStatus(uploadId) {
+    if (!configured()) throw new Error("vcdn not configured");
+    return api(`/api/v1/upload/${encodeURIComponent(uploadId)}/status`);
+  }
+  // Presign direct upload (real fields): POST
+  // /api/v1/upload/presign, filename+size required; response
+  // kind/mode/uploadId/projectId/expiresAt/upload (single PUT
+  // or multipart chunk, then PUT .../direct or
+  // POST .../direct/chunk raw bytes). Not wired into replicate
+  // yet — chunked init flow above is the proven path.
+  async function presignUpload({ filename, size, contentType,
+      title, visibility = "private", ladder = "source" }) {
+    if (!configured()) throw new Error("vcdn not configured");
+    if (!filename || !(size > 0))
+      throw new Error("vcdn presign needs filename, size>0");
+    if (size > 2 * 1024 * 1024 * 1024)
+      throw new Error("vcdn file over 2GiB cap");
+    return api("/api/v1/upload/presign", {
+      method: "POST",
+      json: { filename, size,
+        ...(contentType ? { contentType } : {}),
+        ...(title ? { title } : {}),
+        visibility, ladderProfile: ladder },
+    });
+  }
+  async function deleteVideo(vcdnVideoId) {
+    if (!configured()) throw new Error("vcdn not configured");
+    tokenCache.delete(vcdnVideoId);
+    await api(`/api/v1/videos/${encodeURIComponent(vcdnVideoId)}`,
+      { method: "DELETE" });
+    return { deleted: true, vcdn_video_id: vcdnVideoId };
+  }
+  const embedUrl = (vcdnVideoId) =>
+    `${embedBase}/embed/${encodeURIComponent(vcdnVideoId)}`;
+  // Names/booleans only — safe for health/audit output.
+  const status = () => ({
+    provider: "vcdn", configured: configured(), enabled,
+    grayPercent, projectIdPresent: Boolean(projectId),
+    apiBase, embedBase,
+    monthlyCapGB: monthlyCapBytes / 1e9,
+    monthEstimatedBytes,
+  });
+  return { configured, active, inGray, uploadVideo, getPlayback,
+    probeToken, getStatus, getUploadStatus,
+    presignUpload, getStatus, getUploadStatus, presignUpload,
+    deleteVideo, embedUrl, trafficGuard, status };
+}
+
+// Per-isolate adapter singleton so the token cache survives
+// across requests; rebuilt when any VCDN env knob changes. The
+// signature carries only a hash of the key, never the key.
+let vcdnAdapterCache = null;
+let vcdnAdapterSig = "";
+function vcdnAdapterFor(env, fetchImpl) {
+  const key = cleanCred(env?.VCDN_API_KEY);
+  const sig = [env?.VCDN_ENABLED, env?.VCDN_GRAY_PERCENT,
+    env?.VCDN_MONTHLY_CAP_GB, env?.VCDN_API_BASE,
+    env?.VCDN_EMBED_BASE, env?.VCDN_PROJECT_ID ? 1 : 0,
+    key.length, key ? poolHash01(key) : 0].join("|");
+  if (!vcdnAdapterCache || sig !== vcdnAdapterSig) {
+    vcdnAdapterCache = createVcdnAdapter(env, { fetchImpl });
+    vcdnAdapterSig = sig;
+  }
+  return vcdnAdapterCache;
+}
+
+const vcdnEnsuredDbs = new WeakSet();
+async function ensureVcdnTables(env) {
+  if (!env?.DB || vcdnEnsuredDbs.has(env.DB)) return;
+  for (const sql of [
+    `CREATE TABLE IF NOT EXISTS video_vcdn(
+      video_id TEXT PRIMARY KEY,
+      provider TEXT NOT NULL DEFAULT 'vcdn',
+      vcdn_video_id TEXT,
+      visibility TEXT NOT NULL DEFAULT 'private',
+      ladder TEXT NOT NULL DEFAULT 'source',
+      state TEXT NOT NULL DEFAULT 'pending',
+      bytes INTEGER NOT NULL DEFAULT 0,
+      sha256 TEXT, error TEXT,
+      created_at INTEGER NOT NULL DEFAULT 0,
+      updated_at INTEGER NOT NULL DEFAULT 0)`,
+    `CREATE INDEX IF NOT EXISTS idx_video_vcdn_state
+      ON video_vcdn(state)`,
+    `CREATE TABLE IF NOT EXISTS vcdn_traffic_month(
+      month TEXT PRIMARY KEY,
+      estimated_bytes INTEGER NOT NULL DEFAULT 0,
+      token_issues INTEGER NOT NULL DEFAULT 0,
+      updated_at INTEGER NOT NULL DEFAULT 0)`,
+  ]) { try { await env.DB.prepare(sql).run(); } catch {} }
+  vcdnEnsuredDbs.add(env.DB);
+}
+const vcdnMonthKey = (ts = Date.now()) => {
+  const d = new Date(ts);
+  return `${d.getUTCFullYear()}-` +
+    `${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+};
+async function vcdnPrivileged(req, env) {
+  if (adminSecretOk(req, env)) return true;
+  const me = await authUser(env, req).catch(() => null);
+  return ["founder", "admin", "super_admin", "superadmin"]
+    .includes(String(me?.role || "").toLowerCase());
+}
+
+async function handleVcdn(req, env, url, fetchImpl, ctx) {
+  const p = url.pathname;
+  if (p !== "/api/admin/vcdn/status" &&
+      p !== "/api/admin/vcdn/replicate" &&
+      p !== "/api/admin/vcdn/probe-token" &&
+      p !== "/api/playback/resolve") return null;
+  if (req.method === "OPTIONS") return json({ ok: true });
+  const adapter = vcdnAdapterFor(env, fetchImpl);
+
+  if (p === "/api/admin/vcdn/status" && req.method === "GET") {
+    if (!(await vcdnPrivileged(req, env)))
+      return json({ error: "未登录" }, 401);
+    await ensureVcdnTables(env);
+    const agg = async (sql, ...bind) => {
+      try {
+        return (await env.DB.prepare(sql).bind(...bind).all())
+          .results || [];
+      } catch { return []; } };
+    const states = await agg(
+      `SELECT state, COUNT(*) n, COALESCE(SUM(bytes),0) b
+       FROM video_vcdn GROUP BY state`);
+    const traffic = (await agg(
+      `SELECT * FROM vcdn_traffic_month WHERE month=?`,
+      vcdnMonthKey()))[0] || null;
+    return json({ ok: true, vcdn: adapter.status(), states,
+      trafficMonth: traffic });
+  }
+
+  if (p === "/api/admin/vcdn/replicate" && req.method === "POST") {
+    if (!poolAdminOk(req, env))
+      return json({ error: "unauthorized" }, 401);
+    if (!adapter.configured())
+      return json({ ok: false, error: "vcdn not configured" }, 503);
+    const body = await req.json().catch(() => ({}));
+    const ids = Array.isArray(body.ids)
+      ? body.ids.map(String) : [];
+    if (!ids.length || ids.length > 10)
+      return json({ error: "ids 1..10 per call" }, 400);
+    await ensurePoolTables(env);
+    await ensureVcdnTables(env);
+    const results = [];
+    for (const id of ids) {
+      try {
+        if (!/^[A-Za-z0-9_-]+$/.test(id)) {
+          results.push({ id, ok: false, step: "validate" }); continue;
+        }
+        const existing = await env.DB.prepare(
+          "SELECT * FROM video_vcdn WHERE video_id=?").bind(id)
+          .first().catch(() => null);
+        if (existing?.state === "ready" && existing.vcdn_video_id) {
+          results.push({ id, ok: true, already: true,
+            vcdn_video_id: existing.vcdn_video_id }); continue;
+        }
+        const ptr = await poolPointer(env, id).catch(() => null);
+        if (!ptr || !(+ptr.bytes > 0)) {
+          results.push({ id, ok: false, step: "pointer-bytes" });
+          continue;
+        }
+        const now = Date.now();
+        await env.DB.prepare(
+          `INSERT INTO video_vcdn(video_id,state,bytes,sha256,
+            created_at,updated_at) VALUES(?,'uploading',?,?,?,?)
+           ON CONFLICT(video_id) DO UPDATE SET state='uploading',
+            bytes=excluded.bytes, sha256=excluded.sha256,
+            error=NULL, updated_at=excluded.updated_at`)
+          .bind(id, +ptr.bytes, ptr.sha256 || null, now, now).run();
+        // Source = existing pool path (primary->replica order),
+        // streamed; original warehouse copy is never touched.
+        const srcUrl = new URL(url);
+        srcUrl.pathname = `/media/pool/${id}.mp4`;
+        srcUrl.search = "";
+        const src = await servePoolMedia(
+          new Request(srcUrl.href, { method: "GET" }),
+          env, srcUrl, fetchImpl, ctx);
+        if (!src || !(src.status === 200 || src.status === 206)) {
+          try { await src?.body?.cancel(); } catch {}
+          throw new Error(`source pool -> ${src?.status || 0}`);
+        }
+        const row = await adapter.uploadVideo({
+          videoId: id, filename: `${id}.mp4`,
+          size: +ptr.bytes, chunks: src.body,
+        });
+        // One real status poll (lowercase status enum);
+        // fail-soft to processing, never blocks the replica row.
+        let state = /ready/i.test(String(row.state))
+          ? "ready" : "processing";
+        try {
+          const st = await adapter.getStatus(row.vcdn_video_id);
+          if (st.status === "ready") state = "ready";
+          else if (st.status === "failed") state = "failed";
+          else if (st.status) state = "processing";
+        } catch {}
+        await env.DB.prepare(
+          `UPDATE video_vcdn SET vcdn_video_id=?, visibility=?,
+            ladder=?, state=?, error=NULL, updated_at=?
+           WHERE video_id=?`)
+          .bind(row.vcdn_video_id, row.visibility, row.ladder,
+            state, Date.now(), id).run();
+        results.push({ id, ok: true, state,
+          vcdn_video_id: row.vcdn_video_id, bytes: +ptr.bytes });
+      } catch (e) {
+        const error = String(e?.message || e).slice(0, 160);
+        try {
+          await env.DB.prepare(
+            `UPDATE video_vcdn SET state='failed', error=?,
+              updated_at=? WHERE video_id=?`)
+            .bind(error, Date.now(), id).run();
+        } catch {}
+        results.push({ id, ok: false, error });
+      }
+    }
+    return json({ ok: results.every((r) => r.ok), results });
+  }
+
+  if (p === "/api/admin/vcdn/probe-token" && req.method === "POST") {
+    if (!poolAdminOk(req, env))
+      return json({ error: "unauthorized" }, 401);
+    if (!adapter.configured())
+      return json({ ok: false, error: "vcdn not configured" }, 503);
+    const body = await req.json().catch(() => ({}));
+    const id = String(body.id || "");
+    await ensureVcdnTables(env);
+    const row = await env.DB.prepare(
+      "SELECT * FROM video_vcdn WHERE video_id=?").bind(id)
+      .first().catch(() => null);
+    if (!row?.vcdn_video_id)
+      return json({ ok: false, error: "no vcdn replica" }, 404);
+    try {
+      const entry = await adapter.probeToken(row.vcdn_video_id);
+      let streamHost = "";
+      try { streamHost = new URL(entry.url).host; } catch {}
+      return json({ ok: true, id, state: row.state,
+        vcdn_video_id: row.vcdn_video_id, streamHost,
+        expiresAt: entry.expiresAt,
+        embedUrl: adapter.embedUrl(row.vcdn_video_id) });
+    } catch (e) {
+      return json({ ok: false, id,
+        error: String(e?.message || e).slice(0, 160) }, 502);
+    }
+  }
+
+  if (p === "/api/playback/resolve" && req.method === "GET") {
+    const id = String(url.searchParams.get("id") || "");
+    if (!/^[A-Za-z0-9_-]+$/.test(id))
+      return json({ error: "id required" }, 400);
+    const me = adminSecretOk(req, env) ? { id: "admin" }
+      : await authUser(env, req).catch(() => null);
+    if (!me) return json({ error: "未登录" }, 401);
+    const fallback = `/media/pool/${id}.mp4`;
+    const fb = (reason) => json({ ok: true, type: "fallback",
+      provider: "pool", video_id: id, url: fallback, reason });
+    // Switch off / no key: zero DB reads, original path as-is.
+    if (!adapter.active()) return fb("vcdn-disabled");
+    await ensureVcdnTables(env);
+    const row = await env.DB.prepare(
+      "SELECT * FROM video_vcdn WHERE video_id=? AND state='ready'")
+      .bind(id).first().catch(() => null);
+    if (!row?.vcdn_video_id) return fb("no-ready-replica");
+    const ptr = await poolPointer(env, id).catch(() => null);
+    const estimatedBytes = +ptr?.bytes || +row.bytes || 0;
+    // D1 ledger is the cross-isolate guardrail authority.
+    const month = vcdnMonthKey();
+    const ledger = await env.DB.prepare(
+      "SELECT * FROM vcdn_traffic_month WHERE month=?")
+      .bind(month).first().catch(() => null);
+    const capBytes = adapter.status().monthlyCapGB * 1e9;
+    if ((+ledger?.estimated_bytes || 0) + estimatedBytes > capBytes)
+      return fb("traffic-cap");
+    const out = await adapter.getPlayback({
+      videoId: id, vcdnVideoId: row.vcdn_video_id,
+      fallback, userKey: String(me.id || ""), estimatedBytes,
+    });
+    if (out.type === "hls") {
+      try {
+        await env.DB.prepare(
+          `INSERT INTO vcdn_traffic_month(month,estimated_bytes,
+             token_issues,updated_at) VALUES(?,?,1,?)
+           ON CONFLICT(month) DO UPDATE SET
+             estimated_bytes=estimated_bytes+excluded.estimated_bytes,
+             token_issues=token_issues+1,
+             updated_at=excluded.updated_at`)
+          .bind(month, estimatedBytes, Date.now()).run();
+      } catch {}
+    }
+    return json({ ok: true, ...out });
+  }
+  return json({ error: "not found" }, 404);
+}
+
 async function handleMedia(req, env, url, fetchImpl, ctx) {
   if (url.pathname.startsWith("/media/pool/"))
     return servePoolMedia(req, env, url, fetchImpl, ctx);
@@ -1256,7 +1789,7 @@ async function handleMedia(req, env, url, fetchImpl, ctx) {
     if (req.method === "DELETE") {
       // formal134: warehouse probe cleanup — same upload-secret
       // guard and media-prefix whitelist as PUT, never public.
-      if (!env?.MEDIA_UPLOAD_SECRET)
+      if (!cleanCred(env?.MEDIA_UPLOAD_SECRET))
         return new Response("upload not wired", { status: 503 });
       if (!uploadAuthorized(req, env))
         return new Response("unauthorized", { status: 401 });
@@ -1270,7 +1803,7 @@ async function handleMedia(req, env, url, fetchImpl, ctx) {
           headers: { "content-type": "application/json" } });
     }
     if (req.method === "PUT") {
-      if (!env?.MEDIA_UPLOAD_SECRET)
+      if (!cleanCred(env?.MEDIA_UPLOAD_SECRET))
         return new Response("upload not wired", { status: 503 });
       if (!uploadAuthorized(req, env))
         return new Response("unauthorized", { status: 401 });
@@ -1984,8 +2517,8 @@ const isMainlandEmail = (email) =>
 const EMAIL_FROM_DEFAULT =
   "Nexora <noreply@wanglingyouwelcomeyou.xyz>";
 const emailFrom = (env) => env?.EMAIL_FROM || EMAIL_FROM_DEFAULT;
-const resendConfigured = (env) => !!env?.RESEND_API_KEY;
-const brevoConfigured = (env) => !!env?.BREVO_API_KEY &&
+const resendConfigured = (env) => !!cleanCred(env?.RESEND_API_KEY);
+const brevoConfigured = (env) => !!cleanCred(env?.BREVO_API_KEY) &&
   String(env?.EMAIL_BREVO_DISABLED || "") !== "1";
 // Ordered provider list, sole routing owner. Each entry:
 // { name, mainland }. Empty list = no sender configured.
@@ -2137,7 +2670,7 @@ async function sendViaProvider(env, provider, email, subject,
   if (provider.name === "resend") {
     const r = await fetch("https://api.resend.com/emails", {
       method: "POST",
-      headers: { authorization: `Bearer ${env.RESEND_API_KEY}`,
+      headers: { authorization: `Bearer ${cleanCred(env.RESEND_API_KEY)}`,
         "content-type": "application/json",
         // One activation request = one Resend send, even if the
         // caller retries inside Resend's idempotency window.
@@ -2152,7 +2685,7 @@ async function sendViaProvider(env, provider, email, subject,
   if (provider.name === "brevo") {
     const r = await fetch("https://api.brevo.com/v3/smtp/email", {
       method: "POST",
-      headers: { "api-key": env.BREVO_API_KEY,
+      headers: { "api-key": cleanCred(env.BREVO_API_KEY),
         "content-type": "application/json",
         accept: "application/json" },
       body: JSON.stringify({ sender: brevoSender(env),
@@ -2174,8 +2707,8 @@ async function sendViaProvider(env, provider, email, subject,
   const cn = provider.name === "cn-webhook";
   const url = cn ? env.EMAIL_CN_SEND_WEBHOOK_URL
     : env.EMAIL_SEND_WEBHOOK_URL;
-  const secret = cn ? env.EMAIL_CN_SEND_WEBHOOK_SECRET
-    : env.EMAIL_SEND_WEBHOOK_SECRET;
+  const secret = cleanCred(cn ? env.EMAIL_CN_SEND_WEBHOOK_SECRET
+    : env.EMAIL_SEND_WEBHOOK_SECRET);
   const r = await fetch(url, { method: "POST",
     headers: { "content-type": "application/json",
       ...(secret ? { authorization: `Bearer ${secret}` } : {}) },
@@ -2239,8 +2772,8 @@ async function sendSecurityMail(env, email, subject, lines) {
   return deliverMail(env, email, subject, lines,
     { purpose: "security" });
 }
-const pepperOf = (env) => env.EMAIL_CODE_PEPPER ||
-  env.MEDIA_UPLOAD_SECRET || "nexora-email-code";
+const pepperOf = (env) => cleanCred(env.EMAIL_CODE_PEPPER) ||
+  cleanCred(env.MEDIA_UPLOAD_SECRET) || "nexora-email-code";
 const credHash = (env, kind, email, value) =>
   emailSha256(`${pepperOf(env)}:${kind}:${email}:${value}`);
 // Founder decision 2026-12-26: mailbox codes are 7 digits.
@@ -2341,8 +2874,8 @@ async function issueActivation(env, { email, userId = null,
     provider: mailProvider,
     mainlandDomain: isMainlandEmail(email),
     codeExpiresInSec: 600, linkExpiresInSec: 1800, cooldownSec: 60,
-    reverseAvailable: !!env?.EMAIL_INBOUND_WEBHOOK_SECRET,
-    ...(env?.EMAIL_INBOUND_WEBHOOK_SECRET ? { reverse: {
+    reverseAvailable: !!cleanCred(env?.EMAIL_INBOUND_WEBHOOK_SECRET),
+    ...(cleanCred(env?.EMAIL_INBOUND_WEBHOOK_SECRET) ? { reverse: {
       address: activationInboundAddress(env),
       subject: `NEXORA-ACTIVATE ${reverseCode}`,
       code: reverseCode } } : {}),
@@ -2694,9 +3227,9 @@ const timingSafeEq = (got, want) => {
 };
 // Returns "media-secret" | null. Single channel, single spelling.
 function adminAuthChannel(req, env) {
-  if (env?.MEDIA_UPLOAD_SECRET && timingSafeEq(
+  if (cleanCred(env?.MEDIA_UPLOAD_SECRET) && timingSafeEq(
       req.headers.get("x-media-upload-secret") || "",
-      env.MEDIA_UPLOAD_SECRET)) return "media-secret";
+      cleanCred(env.MEDIA_UPLOAD_SECRET))) return "media-secret";
   return null;
 }
 const adminSecretOk = (req, env) =>
@@ -2704,7 +3237,7 @@ const adminSecretOk = (req, env) =>
 // True when the admin secret channel is wired; endpoints fail
 // closed (503 admin not wired) when it is not set.
 const adminChannelWired = (env) =>
-  Boolean(env?.MEDIA_UPLOAD_SECRET);
+  Boolean(cleanCred(env?.MEDIA_UPLOAD_SECRET));
 
 // Audit actor naming, single definition: the secret channel is
 // exactly "media-secret"; a privileged session is
@@ -3782,8 +4315,9 @@ async function logAuthEvent(env, userId, event, detail = "") {
 // formal172: no known-string fallback pepper (anyone reading the
 // bundle could forge captcha MACs). Enforced without a real secret
 // fails closed as not-configured instead of faking verification.
-const captchaPepper = (env) => env.CAPTCHA_PEPPER ||
-  env.EMAIL_CODE_PEPPER || env.MEDIA_UPLOAD_SECRET || "";
+const captchaPepper = (env) => cleanCred(env.CAPTCHA_PEPPER) ||
+  cleanCred(env.EMAIL_CODE_PEPPER) ||
+  cleanCred(env.MEDIA_UPLOAD_SECRET) || "";
 const CAPTCHA_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 async function issueCaptcha(env) {
   // formal182 seal: never sign with an empty pepper (forgeable MAC).
@@ -3995,7 +4529,7 @@ async function handleAccount(req, env, url, ctx) {
         directRegister: { available: true,
           status: "pending_verification_first" },
         reverseMail: {
-          available: !!env?.EMAIL_INBOUND_WEBHOOK_SECRET,
+          available: !!cleanCred(env?.EMAIL_INBOUND_WEBHOOK_SECRET),
           address: activationInboundAddress(env) },
         invite: { available: true },
         qr: { available: true },
@@ -4423,12 +4957,12 @@ async function handleAccount(req, env, url, ctx) {
   }
   if (p === "/api/account/activate/inbound-email" &&
       req.method === "POST") {
-    if (!env.EMAIL_INBOUND_WEBHOOK_SECRET)
+    if (!cleanCred(env.EMAIL_INBOUND_WEBHOOK_SECRET))
       return json({ ok: false, code: "inbound_not_configured",
         error: "反向发信通道还没配置好" }, 503);
     const given = req.headers.get("x-email-inbound-secret") ||
       (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
-    if (given !== env.EMAIL_INBOUND_WEBHOOK_SECRET)
+    if (given !== cleanCred(env.EMAIL_INBOUND_WEBHOOK_SECRET))
       return json({ ok: false, code: "inbound_unauthorized",
         error: "入站邮件来源未授权" }, 401);
     const r = await handleReverseMailProof(env, body);
@@ -9349,7 +9883,7 @@ async function handleNotify(req, env, url, ctx) {
   // One-time stock alignment (secret-guarded, idempotent). Also
   // happens lazily on owner pulls; this is the explicit trigger.
   if (p === "/api/notify/admin/backfill" && req.method === "POST") {
-    const want = env?.MEDIA_UPLOAD_SECRET;
+    const want = cleanCred(env?.MEDIA_UPLOAD_SECRET);
     if (!want) return json({ error: "admin not wired" }, 503);
     if ((req.headers.get("x-media-upload-secret") || "") !== want)
       return json({ error: "unauthorized" }, 401);
@@ -9856,7 +10390,7 @@ async function handleAiAnalysis(req, env, url) {
   if (!env?.DB) return json({ error: "db unavailable" }, 503);
   await ensureAiAnalysis(env);
   const admin = () => {
-    const want = env?.MEDIA_UPLOAD_SECRET;
+    const want = cleanCred(env?.MEDIA_UPLOAD_SECRET);
     return !!want &&
       (req.headers.get("x-media-upload-secret") || "") === want;
   };
@@ -10279,8 +10813,8 @@ function normalizeGoogle(jsonBody) {
 // Batch POST {texts:[<=50],tl} shares the same path for comment
 // 文E; caption toggle uses GET. Honest 502, never fabricated.
 async function translateOne(env, q, tl, fetchImpl) {
-  const key = String(env?.GOOGLE_TRANSLATE_API_KEY ||
-    env?.GOOGLE_CLOUD_TRANSLATE_KEY || "").trim();
+  const key = cleanCred(env?.GOOGLE_TRANSLATE_API_KEY) ||
+    cleanCred(env?.GOOGLE_CLOUD_TRANSLATE_KEY);
   if (key) {
     try {
       const res = await fetchImpl(
@@ -10467,11 +11001,11 @@ async function handleMusic(req, env, url, fetchImpl = fetch) {
   }
   if (url.pathname !== "/api/music/tiktok/trending") return null;
   if (req.method !== "GET") return null;
-  if (!env?.TIKTOK_MUSIC_TOKEN || !env?.TIKTOK_MUSIC_ENDPOINT)
+  if (!cleanCred(env?.TIKTOK_MUSIC_TOKEN) || !env?.TIKTOK_MUSIC_ENDPOINT)
     return json({ error: "tiktok music not authorized", authorized: false }, 501);
   try {
     const res = await fetchImpl(env.TIKTOK_MUSIC_ENDPOINT, {
-      headers: { authorization: `Bearer ${env.TIKTOK_MUSIC_TOKEN}` } });
+      headers: { authorization: `Bearer ${cleanCred(env.TIKTOK_MUSIC_TOKEN)}` } });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const body = await res.json();
     const items = normalizeTracks(body?.items || body?.data?.list || body?.data);
@@ -16458,9 +16992,9 @@ const isJpeg = (bytes) => bytes.length > 3 &&
 async function imageKey(env) {
   // 独立密钥，与账号存档密钥分离：审核图密钥泄露不波及账号存档。
   // 未配置时 fail-closed（503），绝不明文存图、绝不借用存档密钥。
-  if (!env?.VERIFY_IMAGE_KEY) return null;
+  if (!cleanCred(env?.VERIFY_IMAGE_KEY)) return null;
   try {
-    const raw = unb64(env.VERIFY_IMAGE_KEY);
+    const raw = unb64(cleanCred(env.VERIFY_IMAGE_KEY));
     if (raw.length !== 32) return null;
     return crypto.subtle.importKey("raw", raw, "AES-GCM", false,
       ["encrypt", "decrypt"]);
@@ -16796,23 +17330,23 @@ const b64urlJson = part => JSON.parse(new TextDecoder().decode(
 
 function oauthProviderConfig(env, provider) {
   if (provider === "google") {
-    const clientId = env.GOOGLE_OAUTH_CLIENT_ID || "";
+    const clientId = cleanCred(env.GOOGLE_OAUTH_CLIENT_ID);
     return { provider, label: "Google", clientId,
-      clientSecret: env.GOOGLE_OAUTH_CLIENT_SECRET || "",
+      clientSecret: cleanCred(env.GOOGLE_OAUTH_CLIENT_SECRET),
       redirectUri: env.GOOGLE_OAUTH_REDIRECT_URI || "",
       authUrl: "https://accounts.google.com/o/oauth2/v2/auth",
       tokenUrl: "https://oauth2.googleapis.com/token",
       jwksUrl: "https://www.googleapis.com/oauth2/v3/certs",
       issuers: ["https://accounts.google.com", "accounts.google.com"],
       scope: "openid email profile",
-      enabled: !!(clientId && env.GOOGLE_OAUTH_CLIENT_SECRET &&
+      enabled: !!(clientId && cleanCred(env.GOOGLE_OAUTH_CLIENT_SECRET) &&
         env.GOOGLE_OAUTH_REDIRECT_URI) };
   }
   if (provider === "microsoft") {
     const tenant = env.MICROSOFT_OAUTH_TENANT || "common";
-    const clientId = env.MICROSOFT_OAUTH_CLIENT_ID || "";
+    const clientId = cleanCred(env.MICROSOFT_OAUTH_CLIENT_ID);
     return { provider, label: "Microsoft / Outlook", clientId,
-      clientSecret: env.MICROSOFT_OAUTH_CLIENT_SECRET || "",
+      clientSecret: cleanCred(env.MICROSOFT_OAUTH_CLIENT_SECRET),
       redirectUri: env.MICROSOFT_OAUTH_REDIRECT_URI || "",
       tenant,
       authUrl: `https://login.microsoftonline.com/${tenant}/oauth2/v2.0/authorize`,
@@ -16822,7 +17356,7 @@ function oauthProviderConfig(env, provider) {
       issuerPattern:
         /^https:\/\/login\.microsoftonline\.com\/[0-9a-f-]{36}\/v2\.0$/i,
       scope: "openid email profile",
-      enabled: !!(clientId && env.MICROSOFT_OAUTH_CLIENT_SECRET &&
+      enabled: !!(clientId && cleanCred(env.MICROSOFT_OAUTH_CLIENT_SECRET) &&
         env.MICROSOFT_OAUTH_REDIRECT_URI) };
   }
   return null;
@@ -16871,8 +17405,8 @@ async function ensureOAuth(env) {
   ]) { try { await env.DB.prepare(sql).run(); } catch {} }
   oauthSchemaReady = true;
 }
-const stateSecret = env => env.OAUTH_STATE_SECRET ||
-  env.MEDIA_UPLOAD_SECRET || "nexora-oauth-state";
+const stateSecret = env => cleanCred(env.OAUTH_STATE_SECRET) ||
+  cleanCred(env.MEDIA_UPLOAD_SECRET) || "nexora-oauth-state";
 async function pkceVerifier(env, state) {
   const digest = await crypto.subtle.digest("SHA-256",
     oauthEnc.encode(`${stateSecret(env)}:pkce:${state}`));
@@ -17796,6 +18330,7 @@ export default { async fetch(req, env, ctx) {
     (await handleHealthMaintenance(req, env, url)) ||
     (await handleStorageProbe(req, env, url)) ||
     (await handlePoolAdmin(req, env, url, undefined, ctx)) ||
+    (await handleVcdn(req, env, url, undefined, ctx)) ||
     (await handleProfileSocial(req, env, url)) ||
     (await handleMedia(req, env, url, undefined, ctx)) ||
     (await handlePublish(req, env, url, undefined, ctx)) ||
