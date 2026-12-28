@@ -1553,6 +1553,7 @@ async function vcdnPrivileged(req, env) {
     .includes(String(me?.role || "").toLowerCase());
 }
 
+async function handleUfoload(req, env, url) { const p = url.pathname; if (p !== "/api/admin/ufoload/status" && p !== "/api/admin/ufoload/probe") return null; if (req.method === "OPTIONS") return json({ ok: true }); if (!(await vcdnPrivileged(req, env))) return json({ error: "未登录" }, 401); const key = cleanCred(env.UFOLOAD_API_KEY || ""); const base = cleanCred(env.UFOLOAD_API_BASE || "https://ufoload.com").replace(/\/$/, ""); const enabled = String(env.UFOLOAD_ENABLED || "0") === "1"; if (p.endsWith("/status")) return json({ ok: true, configured: !!key, enabled, base, role: "720-storage-replica-only", playback: "embed-ads-never-app", trafficCapGB: 499.99 }); if (!key) return json({ error: "UFOLOAD_API_KEY not configured" }, 503); try { const r = await fetch(base + "/api/v1/files", { headers: { Authorization: "Bearer " + key } }); const t = await r.text(); return json({ ok: r.ok, listStatus: r.status, bodyBytes: t.length, enabled }); } catch (e) { return json({ error: String((e && e.message) || e) }, 502); } }
 async function handleVcdn(req, env, url, fetchImpl, ctx) {
   const p = url.pathname;
   if (p !== "/api/admin/vcdn/status" &&
@@ -18330,7 +18331,7 @@ export default { async fetch(req, env, ctx) {
     (await handleHealthMaintenance(req, env, url)) ||
     (await handleStorageProbe(req, env, url)) ||
     (await handlePoolAdmin(req, env, url, undefined, ctx)) ||
-    (await handleVcdn(req, env, url, undefined, ctx)) ||
+    (await handleUfoload(req, env, url)) || (await handleVcdn(req, env, url, undefined, ctx)) ||
     (await handleProfileSocial(req, env, url)) ||
     (await handleMedia(req, env, url, undefined, ctx)) ||
     (await handlePublish(req, env, url, undefined, ctx)) ||
