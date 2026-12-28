@@ -3373,7 +3373,8 @@ const OWN_WORK_COLS = [
   ["media_key", "TEXT"], ["media_keys", "TEXT"],
   ["cover_key", "TEXT"], ["media_type", "TEXT"],
   ["provider", "TEXT"], ["music", "TEXT"], ["city", "TEXT"],
-  ["reject_reason", "TEXT"], ["created_at", "INTEGER"]];
+  ["reject_reason", "TEXT"], ["created_at", "INTEGER"],
+  ["published_at", "INTEGER"]]; // 380 real publish time
 const ownWorksEnsuredDbs = new WeakSet();
 async function ensureOwnWorkCols(env) {
   if (ownWorksEnsuredDbs.has(env.DB)) return;
@@ -3404,7 +3405,7 @@ async function ownWorks(env, uid) {
     const rows = (await env.DB.prepare(
       `SELECT id,title,desc,topic,tags,status,visibility,featured,
         media_key,media_keys,cover_key,media_type,provider,music,
-        city,reject_reason,created_at
+        city,reject_reason,created_at,published_at
        FROM user_works WHERE user_id=? ORDER BY created_at DESC LIMIT 200`)
       .bind(uid).all()).results || [];
     return { works: rows, ...(await counts()) };
@@ -3428,9 +3429,22 @@ async function ownWorks(env, uid) {
 // spoofable and must never key rate limits / session ip_hash.
 const ipOf = (req) => req.headers.get("cf-connecting-ip") || "";
 const originOf = (req, url) => req.headers.get("origin") || url.origin;
+// 374 simplify (merged from 376 candidate): username/nickname
+// optional — auto-generated random (never email-derived, no
+// mailbox leak), editable later under existing 30-day cooldown.
+// Supplied values keep every existing format/moderation check.
+function autoUsername() {
+  const cs = "abcdefghjkmnpqrstuvwxyz23456789";
+  return "nx_" + Array.from(
+    crypto.getRandomValues(new Uint8Array(8)),
+    b => cs[b % cs.length]).join("");
+}
 function validateProfile(body, email) {
-  const username = String(body.username || "").trim();
-  const name = String(body.name || body.nickname || "").trim();
+  const username = String(body.username || "").trim() ||
+    autoUsername();
+  const name = String(body.name || body.nickname || "").trim() ||
+    "奈索拉用户" + String(1000 +
+      crypto.getRandomValues(new Uint16Array(1))[0] % 9000);
   const password = String(body.password || "");
   if (body.agree !== true && body.agree !== "true")
     return { ok: false, code: "agreement_required", status: 400,
@@ -4040,6 +4054,11 @@ async function handleAccount(req, env, url, ctx) {
       v.retryable ? 503 : 400);
     const profile = validateProfile(body, v.email);
     if (!profile.ok) return json(profile, profile.status);
+    // 374: auto-generated username collision regenerates server-
+    // side; only a user-supplied taken name answers 409.
+    for (let i = 0; i < 5 && !String(body.username || "").trim() &&
+        await usernameTaken(env, profile.username); i++)
+      profile.username = autoUsername();
     if (await usernameTaken(env, profile.username)) {
       await recordAuthAttempt(env, req, fmt.email, "probe");
       return json({ ok: false, code: "username_taken",
@@ -9397,7 +9416,13 @@ async function handleNotify(req, env, url, ctx) {
     // formal162: DM unread joins the bottom-tab badge (was
     // interaction-only, so a new 私信 never lit 消息）.
     const dmRow = await env.DB.prepare(
-      "SELECT COALESCE(SUM(unread_count),0) n FROM dm_conversations WHERE user_id=?")
+      `SELECT COALESCE(SUM(unread_count),0) n FROM dm_conversations
+       WHERE user_id=? AND peer_id<>user_id AND (last_at>0
+         OR unread_count>0 OR EXISTS (SELECT 1 FROM dm_messages m
+           WHERE (m.sender_id=dm_conversations.user_id
+                  AND m.peer_id=dm_conversations.peer_id)
+              OR (m.sender_id=dm_conversations.peer_id
+                  AND m.peer_id=dm_conversations.user_id)))`)
       .bind(me.id).first().catch(() => null);
     out.dm = dmRow?.n || 0;
     total += out.dm;
@@ -10027,7 +10052,12 @@ class PlazaRoom {
     // message is counted and an expired socket is disconnected,
     // not just checked once at upgrade.
     server.serializeAttachment({ lastAt: 0,
-      name: req.headers.get("x-nexora-plaza-name") || "奈索拉用户",
+      // 374: name arrives percent-encoded (Header values are
+      // ByteString; a raw Chinese nickname throws on set).
+      name: (() => { const v =
+          req.headers.get("x-nexora-plaza-name") || "";
+        try { return decodeURIComponent(v) || "奈索拉用户"; }
+        catch { return v || "奈索拉用户"; } })(),
       uid: req.headers.get("x-nexora-plaza-uid") || "",
       lang: plazaLang(req.headers.get("x-nexora-plaza-lang")),
       limited: req.headers.get("x-nexora-plaza-limited") === "1",
@@ -10036,7 +10066,11 @@ class PlazaRoom {
       gateHits: [] });
     const history = (await this.state.storage.get("history")) || [];
     server.send(JSON.stringify({ type: "history", messages: history }));
-    return new Response(null, { status: 101, webSocket: client });
+    // 373: browser WS requires the server to select one offered
+    // subprotocol; client offers ["nexora-plaza", token].
+    const proto = req.headers.get("x-nexora-plaza-protocol") || "";
+    return new Response(null, { status: 101, webSocket: client,
+      headers: proto ? { "sec-websocket-protocol": proto } : {} });
   }
 
   async webSocketMessage(ws, raw) {
@@ -10161,7 +10195,26 @@ async function handlePlaza(req, env, url) {
   if (!env?.PLAZA_ROOM || String(env.PLAZA_LIVE || "") !== "1")
     return json({ error: "plaza_live_not_open",
       message: "实时广场筹备中" }, 501);
-  const me = await authUser(env, req);
+  // 373: browser WebSocket cannot set Authorization; the client
+  // (plaza.js plazaWsProtocols, since 333) sends the session token
+  // as the second subprotocol value. The server never read it, so
+  // every real app plaza connection 401'd while Bearer curl worked
+  // (weekly healthcheck 2026-12-28 live proof). Accept it here,
+  // plaza upgrade only; token never logged or echoed (only the
+  // fixed "nexora-plaza" protocol name is echoed in the 101).
+  let authReq = req, plazaProtocol = "";
+  if (!req.headers.get("authorization")) {
+    const offered = String(req.headers.get("sec-websocket-protocol") || "")
+      .split(",").map((v) => v.trim()).filter(Boolean);
+    if (offered[0] === "nexora-plaza" && offered[1] &&
+        /^[A-Za-z0-9._~-]+$/.test(offered[1])) {
+      const h = new Headers(req.headers);
+      h.set("authorization", `Bearer ${offered[1]}`);
+      authReq = new Request(req, { headers: h });
+      plazaProtocol = "nexora-plaza";
+    }
+  }
+  const me = await authUser(env, authReq);
   if (!me) return json({ error: "未登录" }, 401);
   if (me.banned) return json({ error: "账号已被限制" }, 403);
   // Check only at upgrade (connecting burns no quota); each
@@ -10171,7 +10224,8 @@ async function handlePlaza(req, env, url) {
   const plazaDecision = emailGateDecision(env, me);
   const id = env.PLAZA_ROOM.idFromName("global");
   const headers = new Headers(req.headers);
-  headers.set("x-nexora-plaza-name", String(me.name || me.username || "奈索拉用户"));
+  headers.set("x-nexora-plaza-name", encodeURIComponent(
+    String(me.name || me.username || "奈索拉用户")));
   headers.set("x-nexora-plaza-uid", String(me.id || ""));
   headers.set("x-nexora-plaza-limited",
     plazaDecision.limited ? "1" : "");
@@ -10179,6 +10233,9 @@ async function handlePlaza(req, env, url) {
     plazaDecision.deadlineAt ? String(plazaDecision.deadlineAt) : "");
   // formal248: recipient language for plaza translation; explicit
   // ?lang= wins, then the account lang field if present.
+  // 374 hardening: always overwrite (never pass a client-supplied
+  // x-nexora-plaza-protocol through to the DO 101 echo).
+  headers.set("x-nexora-plaza-protocol", plazaProtocol);
   headers.set("x-nexora-plaza-lang",
     plazaLang(url.searchParams.get("lang")) ||
     plazaLang(me.lang || me.language || ""));
@@ -10243,15 +10300,42 @@ async function translateOne(env, q, tl, fetchImpl) {
       }
     } catch { /* fall through to gtx */ }
   }
-  const res = await fetchImpl(
-    "https://translate.googleapis.com/translate_a/single?client=gtx" +
-    `&sl=auto&tl=${encodeURIComponent(tl)}&dt=t&q=${encodeURIComponent(q)}`,
-    { headers: { "user-agent": "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36" },
-      signal: AbortSignal.timeout(6000) });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const got = normalizeGoogle(await res.json());
-  if (!got) throw new Error("empty");
-  return { ...got, engine: "google-gtx" };
+  try {
+    const res = await fetchImpl(
+      "https://translate.googleapis.com/translate_a/single?client=gtx" +
+      `&sl=auto&tl=${encodeURIComponent(tl)}&dt=t&q=${encodeURIComponent(q)}`,
+      { headers: { "user-agent": "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36" },
+        signal: AbortSignal.timeout(6000) });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const got = normalizeGoogle(await res.json());
+    if (!got) throw new Error("empty");
+    return { ...got, engine: "google-gtx" };
+  } catch (gtxErr) {
+    // 373: gtx from Worker egress is frequently blocked (live 502
+    // on en+ar, 2026-12-28). Fall back to the already-bound Workers
+    // AI m2m100 model; honest 502 if that also fails. Source lang
+    // unknown (auto) -> m2m100 needs it, so only attempt when the
+    // target is a supported code and let the model infer via
+    // source_lang omitted is not supported: use "en" unless target
+    // is en, then "zh". Imperfect for other sources, still better
+    // than guaranteed failure; detected reported as "auto".
+    const target = String(tl || "").split("-")[0].toLowerCase();
+    if (!env?.AI?.run || !target) throw gtxErr;
+    const scriptLang = /[\u0600-\u06FF]/.test(q) ? "ar"
+      : /[\u3040-\u30FF]/.test(q) ? "ja"
+      : /[\uAC00-\uD7AF]/.test(q) ? "ko"
+      : /[\u0400-\u04FF]/.test(q) ? "ru"
+      : /[\u0E00-\u0E7F]/.test(q) ? "th"
+      : /[\u0900-\u097F]/.test(q) ? "hi"
+      : /[\u4E00-\u9FFF]/.test(q) ? "zh" : "en";
+    const out = await env.AI.run("@cf/meta/m2m100-1.2b", {
+      text: q,
+      source_lang: scriptLang === target ? (target === "en" ? "zh" : "en") : scriptLang,
+      target_lang: target });
+    const text = String(out?.translated_text || "").trim();
+    if (!text) throw gtxErr;
+    return { text, detected: "auto", engine: "workers-ai-m2m100" };
+  }
 }
 async function handleTranslate(req, env, url, fetchImpl = fetch) {
   if (url.pathname !== "/api/translate") return null;
@@ -13227,6 +13311,7 @@ async function handleUserSearch(req, env, url) {
         code: "query_blocked" });
     const limit = Math.max(1, Math.min(50,
       Number(url.searchParams.get("limit")) || 30));
+    await ensureTable(env).catch(() => {}); // 380 published_at column
     const like = `%${likeEscape(q.toLowerCase())}%`;
     const rows = (await env.DB.prepare(
       `SELECT ${WORK_COLS} ${WORK_JOIN}
@@ -13847,8 +13932,11 @@ async function handleAdminDm(req, env, url) {
               c.last_at lastAt, c.unread_count unread,
               u.name peerName, u.username peerUsername
        FROM dm_conversations c LEFT JOIN users u ON u.id=c.peer_id
-       WHERE c.user_id=? AND (c.last_at>0 OR c.unread_count>0)
-       ORDER BY c.last_at DESC LIMIT 100`)
+       WHERE c.user_id=? AND c.peer_id<>c.user_id AND (c.last_at>0
+         OR c.unread_count>0 OR EXISTS (SELECT 1 FROM dm_messages m
+           WHERE (m.sender_id=c.user_id AND m.peer_id=c.peer_id)
+              OR (m.sender_id=c.peer_id AND m.peer_id=c.user_id)))
+       ORDER BY c.last_at DESC LIMIT 500`)
       .bind(xl.id).all()).results;
     return json({ ok: true, me: xl, conversations: rows,
       unreadTotal: rows.reduce((a, r) => a + (r.unread || 0), 0) });
@@ -13982,8 +14070,11 @@ async function handleDm(req, env, url) {
                 ORDER BY created_at DESC LIMIT 1) lastSender,
               ${PEER_COLS}
        FROM dm_conversations c LEFT JOIN users u ON u.id = c.peer_id
-       WHERE c.user_id=? AND (c.last_at>0 OR c.unread_count>0)
-       ORDER BY c.last_at DESC LIMIT 100`)
+       WHERE c.user_id=? AND c.peer_id<>c.user_id AND (c.last_at>0
+         OR c.unread_count>0 OR EXISTS (SELECT 1 FROM dm_messages m
+           WHERE (m.sender_id=c.user_id AND m.peer_id=c.peer_id)
+              OR (m.sender_id=c.peer_id AND m.peer_id=c.user_id)))
+       ORDER BY c.last_at DESC LIMIT 500`)
       .bind(me.id).all()).results;
     const conversations = rows.map((r) => ({
       peer: r.peer_id, peerAccount: dmPeerAccount(r),
@@ -14405,6 +14496,9 @@ async function ensureTable(env) {
   // promised 24h auto-hide, server used to drop both fields).
   try { await env.DB.prepare("ALTER TABLE user_works ADD COLUMN daily INTEGER DEFAULT 0").run(); } catch {}
   try { await env.DB.prepare("ALTER TABLE user_works ADD COLUMN expires_at INTEGER").run(); } catch {}
+  // 380: real publish time for user works (never randomised;
+  // seed/pool assigned dates live in rotation-manifest only).
+  try { await env.DB.prepare("ALTER TABLE user_works ADD COLUMN published_at INTEGER").run(); } catch {}
   await ensureIpLocationColumns(env, ["user_works", "users"]);
   ensured = true;
 }
@@ -14607,6 +14701,7 @@ const workRow = (r) => {
       : Math.min(2850, r.stats_shares || 0),
     viewCount: r.stats_views == null ? null : (r.stats_views || 0),
     city: r.city || "", createdAt: r.created_at,
+    publishedAt: r.published_at || r.created_at || null,
     ipLocation: publicIpLocation(r, "work_")
       || publicIpLocation(r, "author_"),
     daily: !!r.daily, expiresAt: r.expires_at || null,
@@ -14614,7 +14709,7 @@ const workRow = (r) => {
 };
 const WORK_COLS = `w.id,w.title,w.desc,w.topic,w.tags,w.media_key,
   w.cover_key,w.provider,w.featured,w.status,w.visibility,w.pinned,
-  w.created_at,w.media_keys,w.music,w.city,w.media_type,w.reject_reason,w.daily,w.expires_at,
+  w.created_at,w.published_at,w.media_keys,w.music,w.city,w.media_type,w.reject_reason,w.daily,w.expires_at,
   s.likes stats_likes,s.comments stats_comments,s.danmaku stats_danmaku,
   s.collects stats_collects,s.shares stats_shares,s.views stats_views,
   s.exposures stats_exposures,s.completes stats_completes,
@@ -15122,16 +15217,16 @@ async function handlePublish(req, env, url, fetchImpl, ctx) {
     await updateUserIpLocation(env, me.id, req);
     await env.DB.prepare(`INSERT INTO user_works(id,user_id,title,desc,topic,
       tags,partition,copyright,source,declaration,city,visibility,provider,
-      status,created_at,updated_at,music,daily,expires_at,
+      status,created_at,updated_at,published_at,music,daily,expires_at,
       ip_country,ip_region,ip_city,ip_dial,ip_location_updated_at)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
       .bind(id, me.id, clean(b.title, 80), clean(b.desc, 5000),
         clean(b.topic || b.partition || "日常", 40),
         JSON.stringify((Array.isArray(b.tags) ? b.tags : []).slice(0, 20).map((t) => clean(t, 40))),
         clean(b.partition, 40), clean(b.copyright, 10), clean(b.source, 200),
         clean(b.declaration, 80), clean(b.city, 40),
         b.visibility === "仅自己" ? "仅自己" : "公开", PUBLISH_PROVIDER,
-        "uploading", now, now, music, b.daily ? 1 : 0,
+        "uploading", now, now, now, music, b.daily ? 1 : 0,
         b.daily ? now + 24 * 3600e3 : null,
         ipLoc.country, ipLoc.region, ipLoc.city, ipLoc.dial, now).run();
     return json({ ok: true, workId: id, provider: PUBLISH_PROVIDER });

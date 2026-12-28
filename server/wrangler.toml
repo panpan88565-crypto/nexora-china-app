@@ -32,3 +32,11 @@ class_name = "PlazaRoom"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["PlazaRoom"]
+
+# 374: pin Workers Logs in config so Git deploys cannot silently
+# turn observability off (dashboard-only enable was overwritten).
+[observability.logs]
+enabled = true
+head_sampling_rate = 1
+invocation_logs = true
+persist = true
